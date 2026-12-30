@@ -1,0 +1,481 @@
+//! Projects, tasks and worktrees, with fake agents and real git repositories.
+
+mod common;
+
+use std::path::Path;
+
+use common::repository::{git, repository};
+use common::{App, Client, TestServer};
+use serde_json::{Value, json};
+use skipper_protocol::*;
+use skipper_server::agent_tools::{ToolCall, ToolResult};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+
+struct Setting {
+    server: TestServer,
+    client: Client,
+    project: ProjectId,
+    chat: ChatId,
+    calls: u32,
+}
+
+async fn begin(repositories: &[&str]) -> Setting {
+    let server = TestServer::start(5);
+    let device = server.pair().await;
+    let mut client = server.connect(&device, App::default()).await;
+    let place = std::path::PathBuf::from(server.folder());
+    let folders = repositories
+        .iter()
+        .map(|name| repository(&place, name).to_string_lossy().into_owned())
+        .collect();
+    let (project, chat) = client.create_project("fake", folders).await;
+    Setting {
+        server,
+        client,
+        project,
+        chat,
+        calls: 0,
+    }
+}
+
+impl Setting {
+    async fn trust(&mut self, trusted: bool) {
+        for id in self
+            .client
+            .app
+            .repositories
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+        {
+            let trust = TrustRepository {
+                repository_id: id,
+                trusted,
+            };
+            let outcome = self.client.command(Command::TrustRepository(trust)).await;
+            assert_eq!(outcome, CommandOutcome::Done);
+        }
+    }
+
+    async fn add_task(&mut self, title: &str) -> TaskId {
+        self.add_subtask(None, title).await
+    }
+
+    async fn add_subtask(&mut self, parent: Option<&TaskId>, title: &str) -> TaskId {
+        let create = CreateTask {
+            project_id: self.project.clone(),
+            parent_id: parent.cloned(),
+            title: title.into(),
+            description: "What to do".into(),
+            ticket_id: None,
+        };
+        match self.client.command(Command::CreateTask(create)).await {
+            CommandOutcome::TaskCreated(created) => created.task_id,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn start(&mut self, task: &TaskId) -> CommandOutcome {
+        let start = StartTask {
+            task_id: task.clone(),
+            agent_id: None,
+        };
+        self.client.command(Command::StartTask(start)).await
+    }
+
+    /// Adds a task, starts it, and waits until its agent has nothing left to do.
+    async fn worked_on(&mut self, title: &str) -> (TaskId, ChatId) {
+        let task = self.add_task(title).await;
+        let CommandOutcome::ChatCreated(created) = self.start(&task).await else {
+            panic!("the task did not start");
+        };
+        self.client
+            .until(|app| app.tasks[&task].status == TaskStatus::Paused)
+            .await;
+        (task, created.chat_id)
+    }
+
+    /// The key that the chat's running agent was given.
+    fn key(&self, chat: &ChatId) -> String {
+        let store =
+            skipper_server::store::Store::open(&self.server.data_dir().join("skipper.db")).unwrap();
+        let session = store.read(|tx| tx.live_session(chat)).unwrap().unwrap();
+        let file = self.server.data_dir().join("agents").join(session.id);
+        let json = std::fs::read(file.join("tools.json")).unwrap();
+        let json: Value = serde_json::from_slice(&json).unwrap();
+        let key = &json["mcpServers"]["skipper"]["env"]["SKIPPER_TOOLS_KEY"];
+        key.as_str().unwrap().to_owned()
+    }
+
+    async fn tool(&mut self, key: &str, tool: &str, arguments: Value) -> ToolResult {
+        self.calls += 1;
+        let call = ToolCall {
+            key: key.into(),
+            id: self.calls.to_string(),
+            tool: tool.into(),
+            arguments,
+        };
+        self.call(&call).await
+    }
+
+    async fn call(&self, call: &ToolCall) -> ToolResult {
+        let socket = self.server.data_dir().join("tools.sock");
+        let mut stream = UnixStream::connect(socket).await.unwrap();
+        let line = serde_json::to_string(call).unwrap() + "\n";
+        stream.write_all(line.as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        BufReader::new(stream).read_line(&mut answer).await.unwrap();
+        serde_json::from_str(&answer).unwrap()
+    }
+
+    async fn close(&mut self, task: &TaskId, closed: Option<TaskClosure>) {
+        let close = CloseTask {
+            task_id: task.clone(),
+            closed,
+        };
+        let outcome = self.client.command(Command::CloseTask(close)).await;
+        assert_eq!(outcome, CommandOutcome::Done);
+    }
+}
+
+fn only<K: Ord, V: Clone>(map: &std::collections::BTreeMap<K, V>) -> V {
+    assert_eq!(map.len(), 1);
+    map.values().next().unwrap().clone()
+}
+
+#[tokio::test]
+async fn no_agent_starts_before_the_user_trusts_the_repository() {
+    let mut set = begin(&["website"]).await;
+    let chat = set.chat.clone();
+    let repository = only(&set.client.app.repositories);
+    assert_eq!(repository.trust, RepositoryTrust::Undecided);
+    assert_eq!(repository.name, "website");
+
+    set.client.say(&chat, "Build a form").await;
+    let status = set.client.app.status(&chat);
+    assert_eq!(status, ChatStatus::NeedsYou);
+    // Named after the first message.
+    assert_eq!(set.client.app.projects[&set.project].title, "Build a form");
+    // The decision also holds after a restart.
+    set.server.restart();
+    let agents = set.server.data_dir().join("agents");
+    let device = set.server.pair().await;
+    set.client = set.server.connect(&device, App::default()).await;
+    assert_eq!(std::fs::read_dir(&agents).unwrap().count(), 0);
+
+    set.trust(true).await;
+    set.client.until_idle(&chat).await;
+    assert_eq!(set.client.app.said().len(), 1);
+}
+
+#[tokio::test]
+async fn a_task_is_worked_on_in_its_own_worktree() {
+    let mut set = begin(&["website", "server"]).await;
+    set.trust(true).await;
+    let (task, chat) = set.worked_on("Add a form").await;
+    assert_eq!(set.client.app.tasks[&task].status, TaskStatus::Paused);
+    let again = set.start(&task).await;
+    assert!(matches!(again, CommandOutcome::Failed(_)));
+
+    let key = set.key(&chat);
+    let made = set
+        .tool(&key, "create_worktree", json!({ "repository": "website" }))
+        .await;
+    assert!(!made.is_error, "{}", made.text);
+    let worktree = set.client.worktree_in(&task, WorktreeState::Ready).await;
+    assert!(made.text.contains(&worktree.folder));
+    assert!(worktree.branch.starts_with("add-a-form-"));
+    let folder = Path::new(&worktree.folder);
+    // Inside the folder the agent can edit freely.
+    assert!(folder.starts_with(&set.client.app.chats[&chat].folder));
+    assert!(folder.join("README.md").exists());
+
+    // Asking again gives the same one, and an unknown repository none.
+    let same = set
+        .tool(&key, "create_worktree", json!({ "repository": "website" }))
+        .await;
+    assert_eq!(same, made);
+    let unknown = set
+        .tool(&key, "create_worktree", json!({ "repository": "other" }))
+        .await;
+    assert!(unknown.is_error && unknown.text.contains("website, server"));
+
+    // Closed with a commit that is not pushed: nothing gets lost.
+    std::fs::write(folder.join("form.html"), "<form>").unwrap();
+    set.close(&task, Some(TaskClosure::Done)).await;
+    let kept = |state: &WorktreeState| matches!(state, WorktreeState::Kept(_));
+    set.client
+        .until(|app| kept(&app.worktrees[&worktree.id].state))
+        .await;
+    let WorktreeState::Kept(kept) = &set.client.app.worktrees[&worktree.id].state else {
+        unreachable!();
+    };
+    assert_eq!(kept.message, "It has 1 changed file that is not committed.");
+    assert!(folder.join("form.html").exists());
+
+    // Opened again, pushed, and closed: now it goes.
+    set.close(&task, None).await;
+    set.client.worktree_in(&task, WorktreeState::Ready).await;
+    git(folder, &["add", "."]);
+    git(folder, &["commit", "-q", "-m", "Add a form"]);
+    git(folder, &["push", "-q", "origin", "HEAD"]);
+    set.close(&task, Some(TaskClosure::Done)).await;
+    set.client.worktree_in(&task, WorktreeState::Removed).await;
+    assert!(!folder.exists());
+}
+
+#[tokio::test]
+async fn repositories_with_the_same_name_get_their_own_folders() {
+    let mut set = begin(&["a/website", "b/website"]).await;
+    set.trust(true).await;
+    let (task, chat) = set.worked_on("Add a form").await;
+    let key = set.key(&chat);
+    let folders: Vec<_> = set.client.app.repositories.values().cloned().collect();
+    assert_eq!(folders.len(), 2);
+    // Both are asked for before either has been made.
+    let ask = |id: &str, repository: &Repository| ToolCall {
+        key: key.clone(),
+        id: id.into(),
+        tool: "create_worktree".into(),
+        arguments: json!({ "repository": repository.folder }),
+    };
+    let (first, second) = (ask("first", &folders[0]), ask("second", &folders[1]));
+    let (first, second) = tokio::join!(set.call(&first), set.call(&second));
+    assert!(!first.is_error && !second.is_error);
+    set.client
+        .until(|app| {
+            let ready = |tree: &&Worktree| tree.state == WorktreeState::Ready;
+            app.worktrees.values().filter(ready).count() == 2
+        })
+        .await;
+    for worktree in set.client.app.worktrees.values() {
+        assert_eq!(worktree.task_id.as_ref(), Some(&task));
+        let ask = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+        let main = git(Path::new(&worktree.folder), &ask);
+        let repository = &set.client.app.repositories[&worktree.repository_id];
+        assert_eq!(main, format!("{}/.git", repository.folder));
+    }
+}
+
+#[tokio::test]
+async fn an_unpushed_commit_keeps_its_worktree() {
+    let mut set = begin(&["website"]).await;
+    set.trust(true).await;
+    let (task, chat) = set.worked_on("Add a form").await;
+    let key = set.key(&chat);
+    set.tool(&key, "create_worktree", json!({ "repository": "website" }))
+        .await;
+    let worktree = set.client.worktree_in(&task, WorktreeState::Ready).await;
+    let folder = Path::new(&worktree.folder);
+    git(folder, &["commit", "-q", "--allow-empty", "-m", "Work"]);
+    let remove = RemoveWorktree {
+        worktree_id: worktree.id.clone(),
+    };
+    set.client.command(Command::RemoveWorktree(remove)).await;
+    let expected = WorktreeState::Kept(KeptWorktree {
+        message: "It has 1 commit that is not pushed.".into(),
+    });
+    set.client.worktree_in(&task, expected).await;
+    assert!(folder.exists());
+}
+
+#[tokio::test]
+async fn a_key_only_opens_its_own_project() {
+    let mut set = begin(&[]).await;
+    let (task, chat) = set.worked_on("Mine").await;
+    let mine = set.key(&chat);
+    let (other_project, other_chat) = set.client.create_project("fake", vec![]).await;
+    set.client.say(&other_chat, "hello").await;
+    set.client.until_idle(&other_chat).await;
+    let theirs = set.key(&other_chat);
+
+    let list = set.tool(&theirs, "list_tasks", json!({})).await;
+    assert_eq!(list.text, "There are no tasks yet.");
+    for (tool, arguments) in [
+        ("start_task", json!({ "task": task.0 })),
+        (
+            "create_task",
+            json!({ "title": "x", "description": "", "parent": task.0 }),
+        ),
+        ("create_worktree", json!({ "repository": "website" })),
+        ("report_progress", json!({ "text": "x" })),
+        ("no_such_tool", json!({})),
+    ] {
+        let result = set.tool(&theirs, tool, arguments).await;
+        assert!(result.is_error, "{tool}: {}", result.text);
+    }
+
+    // Nor can it take a pull request from another project.
+    let url = json!({ "url": "https://github.com/example/website/pull/12" });
+    let linked = set.tool(&mine, "register_pull_request", url.clone()).await;
+    assert!(!linked.is_error);
+    let create = CreateTask {
+        project_id: other_project.clone(),
+        parent_id: None,
+        title: "Theirs".into(),
+        description: String::new(),
+        ticket_id: None,
+    };
+    let created = set.client.command(Command::CreateTask(create)).await;
+    let CommandOutcome::TaskCreated(created) = created else {
+        panic!("{created:?}");
+    };
+    let CommandOutcome::ChatCreated(started) = set.start(&created.task_id).await else {
+        panic!("the task did not start");
+    };
+    set.client.until_idle(&started.chat_id).await;
+    let their_task = set.key(&started.chat_id);
+    let taken = set.tool(&their_task, "register_pull_request", url).await;
+    assert!(taken.is_error, "{}", taken.text);
+    set.client
+        .until(|app| app.tasks[&task].status == TaskStatus::InReview)
+        .await;
+    assert_eq!(only(&set.client.app.pull_requests).task_id, Some(task));
+
+    let nobody = set.tool("a-guess", "list_tasks", json!({})).await;
+    assert!(nobody.is_error);
+    let list = set.tool(&mine, "list_tasks", json!({})).await;
+    assert!(list.text.contains("Mine"));
+
+    // Without its agent, a key opens nothing.
+    let edit = EditProject {
+        project_id: other_project,
+        title: None,
+        agent_id: None,
+        pinned: None,
+        archived: Some(true),
+    };
+    set.client.command(Command::EditProject(edit)).await;
+    for _ in 0..200 {
+        let gone = set.tool(&theirs, "list_tasks", json!({})).await;
+        if gone.is_error {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("the key still works");
+}
+
+#[tokio::test]
+async fn a_repeated_call_does_nothing_twice() {
+    let mut set = begin(&[]).await;
+    let chat = set.chat.clone();
+    set.client.say(&chat, "hello").await;
+    set.client.until_idle(&chat).await;
+    let call = ToolCall {
+        key: set.key(&chat),
+        id: "once".into(),
+        tool: "create_task".into(),
+        arguments: json!({ "title": "Only one", "description": "count 3" }),
+    };
+    let first = set.call(&call).await;
+    assert!(!first.is_error);
+    set.server.restart();
+    set.server.link().await;
+    assert_eq!(set.call(&call).await, first);
+    let device = set.server.pair().await;
+    set.client = set.server.connect(&device, App::default()).await;
+    let task = only(&set.client.app.tasks);
+    assert_eq!(task.title, "Only one");
+    set.client
+        .until(|app| app.tasks[&task.id].status == TaskStatus::Paused)
+        .await;
+}
+
+#[tokio::test]
+async fn a_task_shows_how_it_is_going() {
+    let mut set = begin(&[]).await;
+    let whole = set.add_task("Everything").await;
+    let (task, chat) = set.worked_on("Add a form").await;
+    let key = set.key(&chat);
+    set.tool(&key, "report_progress", json!({ "text": "Half\n  way" }))
+        .await;
+    let task_now = |set: &Setting| set.client.app.tasks[&task].clone();
+    set.client
+        .until(|app| app.tasks[&task].progress.as_deref() == Some("Half way"))
+        .await;
+
+    set.client.say(&chat, "permission").await;
+    set.client
+        .until(|app| app.tasks[&task].status == TaskStatus::NeedsYou)
+        .await;
+    set.client.answer(common::allow()).await;
+    set.client.until_idle(&chat).await;
+
+    let url = "https://github.com/example/website/pull/12";
+    let linked = set
+        .tool(&key, "register_pull_request", json!({ "url": url }))
+        .await;
+    assert!(!linked.is_error, "{}", linked.text);
+    set.client
+        .until(|app| app.tasks[&task].status == TaskStatus::InReview)
+        .await;
+    assert_eq!(only(&set.client.app.pull_requests).url, url);
+    // It is not done while the pull request is open.
+    let report = json!({ "text": "All done", "finished": true });
+    let told = set.tool(&key, "report_progress", report.clone()).await;
+    assert!(told.text.contains("merged"));
+    set.client
+        .until(|app| app.tasks[&task].progress.as_deref() == Some("All done"))
+        .await;
+    assert_eq!(task_now(&set).status, TaskStatus::InReview);
+    // Nobody works on this one, and nothing is part of it.
+    assert_eq!(set.client.app.tasks[&whole].status, TaskStatus::NotStarted);
+}
+
+#[tokio::test]
+async fn a_new_subtask_opens_a_finished_task_again() {
+    let mut set = begin(&[]).await;
+    let whole = set.add_task("Everything").await;
+    let first = set.add_subtask(Some(&whole), "First").await;
+    set.close(&first, Some(TaskClosure::Done)).await;
+    assert_eq!(set.client.app.tasks[&whole].status, TaskStatus::Done);
+    set.add_subtask(Some(&whole), "Second").await;
+    assert_eq!(set.client.app.tasks[&whole].status, TaskStatus::Paused);
+}
+
+#[tokio::test]
+async fn bad_commands_change_nothing() {
+    let mut set = begin(&[]).await;
+    let folder = set.server.folder();
+    let agent = || AgentId("fake".into());
+    for command in [
+        Command::CreateProject(CreateProject {
+            title: None,
+            agent_id: agent(),
+            ticket_id: None,
+            repository_folders: vec![folder.clone()],
+        }),
+        Command::CreateProject(CreateProject {
+            title: None,
+            agent_id: AgentId("nobody".into()),
+            ticket_id: None,
+            repository_folders: vec![],
+        }),
+        Command::AddRepository(AddRepository {
+            project_id: set.project.clone(),
+            folder: "relative".into(),
+        }),
+        Command::CreateChat(CreateChat {
+            agent_id: agent(),
+            folder,
+            title: None,
+            project_id: Some(set.project.clone()),
+            task_id: None,
+        }),
+        Command::CreateTask(CreateTask {
+            project_id: set.project.clone(),
+            parent_id: Some(TaskId("nobody".into())),
+            title: "x".into(),
+            description: String::new(),
+            ticket_id: None,
+        }),
+    ] {
+        let outcome = set.client.command(command.clone()).await;
+        assert!(matches!(outcome, CommandOutcome::Failed(_)), "{command:?}");
+    }
+    assert_eq!(set.client.app.projects.len(), 1);
+    assert_eq!(set.client.app.chats.len(), 1);
+    assert!(set.client.app.tasks.is_empty());
+}

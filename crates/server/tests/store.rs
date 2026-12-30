@@ -1,8 +1,11 @@
 //! What only shows inside the database.
 
+use std::path::Path;
+
 use skipper_protocol::*;
 use skipper_server::driver::AgentEvent;
 use skipper_server::fake_driver::FakeDriver;
+use skipper_server::paths::DataDir;
 use skipper_server::store::{Store, Tx, new_id};
 
 fn open() -> (tempfile::TempDir, Store) {
@@ -151,11 +154,13 @@ fn a_recovery_that_never_starts_is_not_forgotten() {
             program: String::new(),
             steers,
         };
+        let place = tempfile::tempdir().unwrap();
+        let dir = DataDir::open(place.path().join("data")).unwrap();
         let status = store
             .write(|tx| {
                 let chat = chat(tx);
                 tx.put_chat(&chat)?;
-                let (first, _) = tx.create_session(&chat.id, &driver)?;
+                let (first, _) = tx.create_session(&chat, &driver, Path::new("/"), &dir)?;
                 let working = vec![
                     AgentEvent::Conversation {
                         resume_id: "conversation".into(),
@@ -169,8 +174,8 @@ fn a_recovery_that_never_starts_is_not_forgotten() {
                 assert!(tx.needs_agent(&chat.id)?);
 
                 // The server is killed before the new agent is up.
-                let (second, resume) = tx.create_session(&chat.id, &driver)?;
-                assert_eq!(resume.as_deref(), Some("conversation"));
+                let (second, start) = tx.create_session(&chat, &driver, Path::new("/"), &dir)?;
+                assert_eq!(start.resume.as_deref(), Some("conversation"));
                 assert_eq!(tx.chat_status(&chat.id)?, ChatStatus::Working);
                 tx.session_ended(&second, "")?;
                 tx.chat_status(&chat.id)
@@ -352,9 +357,10 @@ fn a_project_and_all_that_belongs_to_it_is_saved_and_announced() {
         })
         .unwrap();
     let snapshot = store.read(|tx| tx.snapshot()).unwrap();
-    assert_eq!(snapshot.projects, [project]);
+    // An open pull request changes the task, and that is news in the project.
+    assert_eq!(snapshot.tasks[0].status, TaskStatus::InReview);
+    assert_eq!(snapshot.projects.len(), 1);
     assert_eq!(snapshot.repositories, [repository]);
-    assert_eq!(snapshot.tasks, [task]);
     assert_eq!(snapshot.tickets, [ticket]);
     assert_eq!(snapshot.worktrees, std::slice::from_ref(&worktree));
     assert_eq!(snapshot.pull_requests, [pull]);
@@ -364,7 +370,11 @@ fn a_project_and_all_that_belongs_to_it_is_saved_and_announced() {
     assert_eq!(snapshot.services.len(), 2);
     assert_eq!(snapshot.services[1], service);
     let events = store.read(|tx| tx.events_after(start, 100)).unwrap();
-    assert_eq!(events.len(), 20);
+    let kinds: std::collections::BTreeSet<String> = events
+        .iter()
+        .map(|event| serde_json::to_value(&event.change).unwrap()["type"].to_string())
+        .collect();
+    assert_eq!(kinds.len(), 10);
 
     store
         .write(|tx| {

@@ -79,7 +79,9 @@ async fn answer(
             "usage": { "input_tokens": 1000, "output_tokens": 1 },
         }}))
         .await?;
-    let calls: Vec<Value> = serde_json::from_str(&asked).unwrap_or_default();
+    // A task's title comes first.
+    let list = asked.rsplit("\n\n").next().unwrap_or_default();
+    let calls: Vec<Value> = serde_json::from_str(list).unwrap_or_default();
     let stop = if let Some(call) = calls.get(results) {
         events
             .block(
