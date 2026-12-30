@@ -499,12 +499,14 @@ async fn keeps_what_it_knew_while_github_is_away() {
 async fn waits_when_github_has_had_enough() {
     let github = StandIn::start();
     github.change(1, |_| {});
+    github.change(2, |_| {});
+    let followed = [1, 2].map(|it| Followed::PullRequest(id(it)));
     let limit = Failure {
         status: 403,
         headers: "Retry-After: 1\r\n",
         message: "You have exceeded a secondary rate limit",
     };
-    github.state().failures = vec![("/", limit)];
+    github.state().failures = vec![("pulls/2", limit)];
     let mut follower = Follower::new(github.gh.clone());
     // The follower's clock has to agree with the real one here.
     let now = skipper_server::store::now();
@@ -512,23 +514,23 @@ async fn waits_when_github_has_had_enough() {
         Some(Problem::Limited { until }) => until,
         other => panic!("{other:?}"),
     };
-    let first_wait = until(follower.round(&first(), now).await);
+    let first_wait = until(follower.round(&followed, now).await);
     assert!(first_wait >= now + MINUTE);
     github.take_requests();
-    until(follower.round(&first(), now + MINUTE / 2).await);
+    until(follower.round(&followed, now + MINUTE / 2).await);
     assert_eq!(github.take_requests().0.len(), 0, "it asks for nothing");
 
     let again = first_wait + 1;
-    let second_wait = until(follower.round(&first(), again).await);
+    let second_wait = until(follower.round(&followed, again).await);
     assert!(
         second_wait >= again + 2 * MINUTE,
         "it waits longer each time"
     );
 
     github.state().failures.clear();
-    let round = follower.round(&first(), second_wait).await;
+    let round = follower.round(&followed, second_wait).await;
     assert_eq!(round.problem, None);
-    assert!(round.pull_requests[0].pull_request.is_some());
+    assert!(round.pull_requests[1].pull_request.is_some());
 }
 
 /// Merges what a follower just saw, as the user would.

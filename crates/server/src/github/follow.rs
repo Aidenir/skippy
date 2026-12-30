@@ -104,7 +104,11 @@ impl Follower {
                 until: self.wait_until,
             })
         } else {
-            self.look(&followed, now).await.err()
+            let problem = self.look(&followed, now).await.err();
+            if !matches!(problem, Some(Problem::Limited { .. })) {
+                self.limits_in_a_row = 0;
+            }
+            problem
         };
         let ids = self.ids(&followed);
         self.pull_requests.retain(|id, _| ids.contains(id));
@@ -191,10 +195,7 @@ impl Follower {
         lost: &mut Option<Problem>,
     ) -> Result<Option<Problem>, Problem> {
         match result {
-            Ok(()) => {
-                self.limits_in_a_row = 0;
-                Ok(None)
-            }
+            Ok(()) => Ok(None),
             Err(Problem::Limited { until }) => {
                 // Waits longer each time, or GitHub may block the user.
                 let wait = (MINUTE_MS << self.limits_in_a_row.min(6)).min(LONGEST_WAIT_MS);
