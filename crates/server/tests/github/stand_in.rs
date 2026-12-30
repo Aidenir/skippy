@@ -54,6 +54,7 @@ pub struct Pull {
     pub owner: String,
     pub commit: String,
     pub created_at: &'static str,
+    pub updated_at: &'static str,
     pub mergeable: &'static str,
     pub merge_state: &'static str,
     pub review_decision: Option<&'static str>,
@@ -115,6 +116,7 @@ impl Default for Pull {
             owner: "acme".into(),
             commit: "commit-1".into(),
             created_at: "2026-12-30T10:00:00Z",
+            updated_at: "2026-12-30T10:00:00Z",
             mergeable: "MERGEABLE",
             merge_state: "CLEAN",
             review_decision: None,
@@ -377,6 +379,7 @@ impl Pull {
             "merged": self.state == "MERGED",
             "draft": self.is_draft,
             "created_at": self.created_at,
+            "updated_at": self.updated_at,
             "head": { "sha": self.commit, "ref": self.branch },
             // Resolving a thread changes nothing here. GitHub does not promise either way.
             "review_comments": self.threads.len(),

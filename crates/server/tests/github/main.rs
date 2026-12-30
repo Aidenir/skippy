@@ -277,6 +277,20 @@ async fn gives_checks_time_to_start_after_a_push() {
 }
 
 #[tokio::test]
+async fn knows_a_new_push_after_a_restart() {
+    let github = StandIn::start();
+    github.change(1, |it| {
+        it.checks.clear();
+        it.updated_at = "2026-12-30T11:00:00Z";
+    });
+    let mut follower = Follower::new(github.gh.clone());
+    let pushed = look(&mut follower, LATER + MINUTE).await;
+    assert_eq!(pushed.blockers, [Blocker::ChecksNotStarted]);
+    let without_checks = look(&mut follower, LATER + 2 * MINUTE).await;
+    assert!(without_checks.is_ready_to_merge());
+}
+
+#[tokio::test]
 async fn reads_long_lists_to_the_end() {
     let github = StandIn::start();
     github.change(1, |it| {

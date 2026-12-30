@@ -243,7 +243,7 @@ impl Branch {
             .as_array()
             .into_iter()
             .flatten()
-            .filter(|it| created_at(it) >= *since)
+            .filter(|it| time(it, "created_at") >= *since)
             .filter_map(|it| {
                 Some(PullRequestId {
                     repository: repository.clone(),
@@ -273,10 +273,10 @@ impl Watch {
             is_open = reply.body["state"] == "open";
             let commit = reply.body["head"]["sha"].as_str().unwrap_or_default();
             if commit != self.commit {
-                // One that is new to us, but not to GitHub, had time to start its checks.
+                // GitHub does not say when the push was, but it was no later than this.
                 self.commit_since = match self.pull_request {
                     Some(_) => now,
-                    None => created_at(&reply.body),
+                    None => time(&reply.body, "updated_at"),
                 };
                 self.commit = commit.to_owned();
                 self.checks = Marked::default();
@@ -331,8 +331,8 @@ fn path(repository: &Repository, rest: &str) -> String {
     format!("/repos/{}/{}/{rest}", repository.owner, repository.name)
 }
 
-fn created_at(pull_request: &Value) -> Timestamp {
-    let text = pull_request["created_at"].as_str();
+fn time(pull_request: &Value, name: &str) -> Timestamp {
+    let text = pull_request[name].as_str();
     text.and_then(parse_time).unwrap_or_default()
 }
 
