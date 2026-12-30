@@ -85,6 +85,20 @@ impl Tx<'_> {
         )
     }
 
+    /// Whether the chat has something to do, but its agent may not start until the user
+    /// has decided on a repository.
+    pub fn is_held_back(&self, chat: &ChatId) -> Result<bool> {
+        let project = self.chat(chat)?.and_then(|chat| chat.project_id);
+        Ok(match project {
+            Some(project) => {
+                self.live_session(chat)?.is_none()
+                    && self.needs_agent(chat)?
+                    && self.waits_for_trust(&project)?
+            }
+            None => false,
+        })
+    }
+
     /// An archived chat that has nothing left to do does not need its process.
     pub fn is_done_with_agent(&self, chat: &ChatId) -> Result<bool> {
         let chat = self.chat(chat)?.context("the chat is missing")?;
@@ -492,7 +506,9 @@ impl Tx<'_> {
     pub fn chat_status(&self, chat: &ChatId) -> Result<ChatStatus> {
         let id = [&chat.0];
         Ok(
-            if self.exists("SELECT 1 FROM requests WHERE chat_id = ?1 AND open", id)? {
+            if self.exists("SELECT 1 FROM requests WHERE chat_id = ?1 AND open", id)?
+                || self.is_held_back(chat)?
+            {
                 ChatStatus::NeedsYou
             } else if self.exists("SELECT 1 FROM chats WHERE id = ?1 AND failed", id)? {
                 ChatStatus::Failed
@@ -513,6 +529,9 @@ impl Tx<'_> {
             chat.status = status;
             chat.updated_at = self.now;
             self.put_chat(&chat)?;
+            if let Some(task) = &chat.task_id {
+                self.refresh_task(task)?;
+            }
         }
         Ok(())
     }

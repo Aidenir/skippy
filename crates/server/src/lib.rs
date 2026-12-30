@@ -2,6 +2,7 @@
 
 pub mod access;
 pub mod agent_events;
+pub mod agent_tools;
 pub mod chats;
 pub mod claude_driver;
 mod claude_output;
@@ -9,6 +10,7 @@ mod claude_tools;
 pub mod connection;
 pub mod driver;
 pub mod fake_driver;
+pub mod git;
 pub mod github;
 pub mod holder;
 pub mod identity;
@@ -25,4 +27,5 @@ pub mod store;
 pub mod tasks;
 pub mod terminals;
 pub mod tickets;
+pub mod tools_program;
 pub mod worktrees;

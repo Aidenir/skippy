@@ -297,13 +297,13 @@ impl SignedIn {
             if !tx.is_paired(&self.device)? {
                 return Ok(None);
             }
-            tx.run_command(&self.device, &call, &server.drivers)
+            tx.run_command(&self.device, &call, &server.drivers, &server.dir)
                 .map(Some)
         });
         let outcome = match result {
             Ok(None) => return Ok(Err(RefusedReason::DeviceRemoved)),
             Ok(Some((outcome, affected))) => {
-                if let Some(chat) = affected {
+                for chat in affected {
                     server.wake(&chat);
                 }
                 outcome
