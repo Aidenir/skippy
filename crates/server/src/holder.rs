@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use nix::sys::signal::{Signal, killpg};
@@ -127,7 +127,7 @@ async fn hold(files: &HolderFiles, launch: &Launch) -> Result<ExitStatus> {
     let status = wait(&mut child, group, stop.subscribe()).await;
     // Background commands of an agent that is gone have nobody left to report to.
     if let Some(group) = group {
-        let _ = killpg(group, Signal::SIGTERM);
+        end_group(group).await;
     }
     // Something that left the group can keep the pipe open, so this wait is limited.
     if tokio::time::timeout(Duration::from_secs(2), &mut copying)
@@ -138,6 +138,22 @@ async fn hold(files: &HolderFiles, launch: &Launch) -> Result<ExitStatus> {
     }
     serving.abort();
     status
+}
+
+/// Asks everything the agent started to end, and ends what is left after a while.
+async fn end_group(group: Pid) {
+    // An error means that nobody is left in the group.
+    if killpg(group, Signal::SIGTERM).is_err() {
+        return;
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        if killpg(group, None).is_err() {
+            return;
+        }
+    }
+    let _ = killpg(group, Signal::SIGKILL);
 }
 
 async fn wait(

@@ -88,3 +88,22 @@ async fn a_long_message_arrives_whole_when_the_server_leaves() {
     }
     panic!("the message was never confirmed");
 }
+
+#[tokio::test]
+async fn nothing_the_agent_started_outlives_it() {
+    let folder = folder();
+    // The command ignores the polite signal, like the shell that starts it.
+    let script = "trap '' TERM; sleep 60 & echo $!; exit 0";
+    let (files, mut link) = start(folder.path(), script).await;
+    let pid = output_with(&files, "\n").await;
+    while link.next().await.is_some() {}
+    assert!(Link::connect(&files, None).await.unwrap().is_none());
+
+    let state = std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", pid.trim()])
+        .output()
+        .unwrap();
+    let state = String::from_utf8(state.stdout).unwrap();
+    // A process that ended can be listed as Z until the system has cleaned it up.
+    assert!(state.trim().is_empty() || state.starts_with('Z'), "{state}");
+}
