@@ -7,8 +7,8 @@ use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
 use skipper_protocol::{
     AnswerPlace, AskedFirst, Change, ChatId, CommandOutcome, FailureReason, Item, ItemContent,
-    ItemId, LastingChoice, RemoveStandingAnswer, Sender, SetStandingAnswer, StandingAnswer,
-    StandingAnswerId, StandingAnswerNote, StandingAnswerRemoved, UsersWords,
+    ItemId, LastingChoice, PullRequest, RemoveStandingAnswer, Sender, SetStandingAnswer,
+    StandingAnswer, StandingAnswerId, StandingAnswerNote, StandingAnswerRemoved, UsersWords,
 };
 
 use crate::chats::failed;
@@ -46,6 +46,22 @@ impl Tx<'_> {
     /// Whether Skipper need not ask before this, in this chat.
     pub fn is_allowed(&self, action: AskedFirst, chat: &ChatId) -> Result<bool> {
         self.is_allowed_at(action, &AnswerPlace::Chat(chat.clone()))
+    }
+
+    /// Whether the user has allowed merging this pull request without being asked. This does
+    /// not say whether it is ready.
+    pub fn may_merge(&self, pull: &PullRequest) -> Result<bool> {
+        let place = match &pull.task_id {
+            None => AnswerPlace::Project(pull.project_id.clone()),
+            Some(task) => {
+                let chats = self.task_chats(task)?;
+                match chats.into_iter().find(|chat| !chat.archived) {
+                    Some(chat) => AnswerPlace::Chat(chat.id),
+                    None => AnswerPlace::Task(task.clone()),
+                }
+            }
+        };
+        self.is_allowed_at(AskedFirst::Merge, &place)
     }
 
     pub fn is_allowed_at(&self, action: AskedFirst, place: &AnswerPlace) -> Result<bool> {

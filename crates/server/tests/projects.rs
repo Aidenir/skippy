@@ -633,6 +633,44 @@ async fn only_the_users_own_words_allow_something() {
 }
 
 #[tokio::test]
+async fn a_pull_request_follows_the_answer_for_its_task() {
+    let mut set = begin(&[]).await;
+    let (task, chat) = set.worked_on("Add a form").await;
+    let database = set.server.data_dir().join("skipper.db");
+    let store = skipper_server::store::Store::open(&database).unwrap();
+    let with_task = store.write(|tx| {
+        let repository = GitHubRepository {
+            host: "github.com".into(),
+            name: "example/website".into(),
+        };
+        let task = tx.task(&task)?.unwrap();
+        tx.link_pull_request(&task, repository, 12)
+    });
+    let with_task = with_task.unwrap();
+    let without = PullRequest {
+        task_id: None,
+        ..with_task.clone()
+    };
+    let project = AnswerPlace::Project(set.project.clone());
+    for (place, allowed, expected) in [
+        (project.clone(), true, (true, true)),
+        (AnswerPlace::Chat(chat), false, (false, true)),
+        (AnswerPlace::Task(task), true, (true, true)),
+        (project, false, (false, false)),
+    ] {
+        let command = Command::SetStandingAnswer(SetStandingAnswer {
+            action: AskedFirst::Merge,
+            place: place.clone(),
+            allowed,
+        });
+        assert_eq!(set.client.command(command).await, CommandOutcome::Done);
+        let may_merge = |pull| store.read(|tx| tx.may_merge(pull)).unwrap();
+        let both = (may_merge(&with_task), may_merge(&without));
+        assert_eq!(both, expected, "{place:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_new_worktree_is_prepared_with_the_users_command() {
     let mut set = begin(&["website"]).await;
     set.trust(true).await;
