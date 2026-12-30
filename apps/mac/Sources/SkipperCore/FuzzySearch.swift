@@ -7,6 +7,19 @@ struct SearchableText: Sendable, Equatable {
         let start: Int
         /// Lowercase and without accents, one for each character.
         let letters: [Unicode.Scalar]
+        /// One bit for each letter that is in it. Rare letters share bits.
+        let kinds: UInt64
+
+        init(start: Int, letters: [Unicode.Scalar]) {
+            self.start = start
+            self.letters = letters
+            kinds = letters.reduce(0) { $0 | 1 << UInt64($1.value % 64) }
+        }
+
+        /// How many letters it needs at least that `other` does not have.
+        func missing(in other: Word) -> Int {
+            (kinds & ~other.kinds).nonzeroBitCount
+        }
     }
 
     let words: [Word]
@@ -58,9 +71,9 @@ extension SearchableText {
         var last = -1
         var isInOrder = true
         for word in query.words {
-            let own = best(for: word.letters, except: used)
+            let own = best(for: word, except: used)
             // What is not in the title counts for less, because the user can't see why it is there.
-            let other = others.lazy.compactMap { $0.best(for: word.letters, except: [])?.score }
+            let other = others.lazy.compactMap { $0.best(for: word, except: [])?.score }
                 .max().map { $0 * 0.8 }
             if let own, own.score >= other ?? 0 {
                 total += own.score
@@ -89,7 +102,8 @@ extension SearchableText {
         let words: Range<Int>
     }
 
-    private func best(for letters: [Unicode.Scalar], except used: Set<Int>) -> Fit? {
+    private func best(for typed: Word, except used: Set<Int>) -> Fit? {
+        let letters = typed.letters
         var best: Fit?
         func offer(_ score: Double, _ characters: Set<Int>, _ words: Range<Int>) {
             if score > best?.score ?? 0 {
@@ -97,7 +111,7 @@ extension SearchableText {
             }
         }
         for (index, word) in words.enumerated() where !used.contains(index) {
-            if let (score, places) = Self.fit(letters, in: word.letters) {
+            if let (score, places) = Self.fit(typed, in: word) {
                 offer(score, Set(places.map { word.start + $0 }), index..<index + 1)
             }
             if let (characters, words) = joined(letters, from: index) {
@@ -134,8 +148,14 @@ extension SearchableText {
 
     /// The score, and which letters of `word` were meant.
     private static func fit(
-        _ typed: [Unicode.Scalar], in word: [Unicode.Scalar]
+        _ typedWord: Word, in wholeWord: Word
     ) -> (Double, any Sequence<Int>)? {
+        let typed = typedWord.letters
+        let word = wholeWord.letters
+        let allowed = typed.count < 3 ? 0 : typed.count < 7 ? 1 : 2
+        // Every letter that the word does not have is an error. This rules out most words.
+        let missing = typedWord.missing(in: wholeWord)
+        if missing > allowed { return nil }
         if typed == word { return (100, 0..<word.count) }
         if word.starts(with: typed) {
             return (92 - Double(min(word.count - typed.count, 10)) * 0.2, 0..<typed.count)
@@ -146,7 +166,6 @@ extension SearchableText {
                 return (70, start..<start + typed.count)
             }
         }
-        let allowed = typed.count < 3 ? 0 : typed.count < 7 ? 1 : 2
         if allowed > 0, let (errors, end) = typos(typed, in: word, allowed: allowed) {
             // Most people get the first letter right.
             let start = typed[0] == word[0] ? 62.0 : 52.0

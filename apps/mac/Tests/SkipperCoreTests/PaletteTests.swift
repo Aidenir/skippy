@@ -97,7 +97,10 @@ func aMisspelledSearchFindsWhatWasMeant(_ text: String, _ title: String) {
                 .joined(separator: " "))
     }
     let index = PaletteIndex(entries)
-    let time = ContinuousClock().measure { _ = index.search("chekout blance") }
+    // The fastest of a few, because other tests run at the same time.
+    let time = (0..<3).map { _ in
+        ContinuousClock().measure { _ = index.search("chekout blance") }
+    }.min()!
     print("Searching 5000 entries took \(time)")
     // Builds for tests are many times slower than those for users.
     #expect(time < .seconds(2))
