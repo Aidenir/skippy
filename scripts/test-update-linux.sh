@@ -18,6 +18,7 @@ build() {
     mkdir "$work/$1"
     cp target/debug/skipper-server "$work/$1/skipper-server-$target"
 }
+cargo fetch --locked
 build 0.9.1
 build 0.9.2
 cargo test --test installed --no-run

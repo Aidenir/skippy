@@ -85,6 +85,7 @@ make_release() {
     release/package.sh "$app" "$work/servers" "$2/download/v$1" "$work/notes.md"
 }
 releases=$work/releases
+cargo fetch --locked
 make_release 0.9.1 "$releases"
 make_release 0.9.2 "$releases"
 make_release 0.9.3 "$releases"
