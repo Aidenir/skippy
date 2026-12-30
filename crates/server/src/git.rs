@@ -8,6 +8,9 @@ use skipper_protocol::GitHubRepository;
 
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(120);
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
+/// Git would look inside submodules with their own settings. It never removes a worktree
+/// that has any, so nothing in them gets lost.
+const STATUS: [&str; 3] = ["status", "--porcelain", "--ignore-submodules=dirty"];
 
 /// What git says about a folder in a repository.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,6 +25,8 @@ fn command(folder: &Path, arguments: &[&str]) -> std::process::Command {
     command
         .arg("-C")
         .arg(folder)
+        // Names a program that git starts to find changes. It only saves time.
+        .args(["-c", "core.fsmonitor=false"])
         .args(arguments)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("LC_ALL", "C")
@@ -34,15 +39,70 @@ fn command(folder: &Path, arguments: &[&str]) -> std::process::Command {
 }
 
 async fn git(folder: &Path, arguments: &[&str], timeout: Duration) -> Result<String> {
-    let mut command = tokio::process::Command::from(command(folder, arguments));
+    output_of(command(folder, arguments), arguments[0], timeout).await
+}
+
+async fn output_of(
+    command: std::process::Command,
+    name: &str,
+    timeout: Duration,
+) -> Result<String> {
+    let mut command = tokio::process::Command::from(command);
     let output = tokio::time::timeout(timeout, command.kill_on_drop(true).output())
         .await
-        .with_context(|| format!("git {} took too long", arguments[0]))??;
+        .with_context(|| format!("git {name} took too long"))??;
     if !output.status.success() {
         let error = String::from_utf8_lossy(&output.stderr);
         bail!("{}", error.trim());
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// What git keeps about a worktree, from the repository that it was made from. An agent can
+/// change everything inside the worktree, also what leads to its repository, and settings
+/// in a repository can start programs. So git is never asked to find it from there.
+pub(crate) async fn worktree_place(repository: &Path, folder: &Path) -> Result<Place> {
+    if folder.symlink_metadata()?.is_symlink() {
+        bail!("the worktree was replaced by a link");
+    }
+    let find = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+    let common = git(repository, &find, LOCAL_TIMEOUT).await?;
+    let known = std::fs::read_dir(Path::new(&common).join("worktrees"));
+    let real = folder.canonicalize()?;
+    for entry in known.into_iter().flatten() {
+        let git_dir = entry?.path();
+        let Ok(file) = std::fs::read_to_string(git_dir.join("gitdir")) else {
+            continue;
+        };
+        // The path of the file `.git` in the worktree.
+        let place = Path::new(file.trim_end()).parent();
+        if place.and_then(|place| place.canonicalize().ok()).as_ref() == Some(&real) {
+            return Ok(Place {
+                git_dir,
+                folder: folder.to_owned(),
+            });
+        }
+    }
+    bail!("the repository does not know this worktree")
+}
+
+pub(crate) struct Place {
+    pub git_dir: PathBuf,
+    folder: PathBuf,
+}
+
+impl Place {
+    pub fn command(&self, arguments: &[&str]) -> std::process::Command {
+        let mut command = command(&self.folder, arguments);
+        command
+            .env("GIT_DIR", &self.git_dir)
+            .env("GIT_WORK_TREE", &self.folder);
+        command
+    }
+
+    async fn git(&self, arguments: &[&str]) -> Result<String> {
+        output_of(self.command(arguments), arguments[0], LOCAL_TIMEOUT).await
+    }
 }
 
 /// Finds the repository a folder is in. Quick, because it does not read any files' state.
@@ -86,14 +146,30 @@ pub fn github_repository(url: &str) -> Option<GitHubRepository> {
     })
 }
 
+/// The newest commit of the main branch that is known here. Does not use the network.
+pub(crate) async fn main_commit(repository: &Path) -> Result<String> {
+    let find = |name| {
+        let arguments = ["rev-parse", "--verify", "--quiet", name];
+        async move { git(repository, &arguments, LOCAL_TIMEOUT).await }
+    };
+    match find("refs/remotes/origin/HEAD^{commit}").await {
+        Ok(commit) => Ok(commit),
+        Err(_) => find("HEAD^{commit}").await,
+    }
+    .context("the repository has no commits yet")
+}
+
 /// Makes a worktree with a new branch, from the newest state of the main branch.
 /// Works again after it was cut off half way.
 pub async fn add_worktree(repository: &Path, folder: &Path, branch: &str) -> Result<()> {
     let reference = format!("refs/heads/{branch}");
-    if git(folder, &["symbolic-ref", "HEAD"], LOCAL_TIMEOUT)
-        .await
-        .is_ok_and(|head| head == reference)
-        && git(folder, &["status", "--porcelain"], LOCAL_TIMEOUT)
+    if let Ok(place) = worktree_place(repository, folder).await
+        && place
+            .git(&["symbolic-ref", "HEAD"])
+            .await
+            .is_ok_and(|head| head == reference)
+        && place
+            .git(&STATUS)
             .await
             .is_ok_and(|changes| changes.is_empty())
     {
@@ -161,14 +237,11 @@ pub async fn add_worktree(repository: &Path, folder: &Path, branch: &str) -> Res
 }
 
 /// What would be lost if the worktree was removed, in words for the user.
-pub async fn unpushed(folder: &Path) -> Result<Option<String>> {
-    let changes = git(folder, &["status", "--porcelain"], LOCAL_TIMEOUT).await?;
-    let commits = git(
-        folder,
-        &["rev-list", "--count", "HEAD", "--not", "--remotes"],
-        LOCAL_TIMEOUT,
-    )
-    .await?;
+pub async fn unpushed(repository: &Path, folder: &Path) -> Result<Option<String>> {
+    let place = worktree_place(repository, folder).await?;
+    let changes = place.git(&STATUS).await?;
+    let commits = ["rev-list", "--count", "HEAD", "--not", "--remotes"];
+    let commits = place.git(&commits).await?;
     let commits: u32 = commits.parse().context("git gave no number")?;
     let mut parts = Vec::new();
     match changes.lines().count() {
