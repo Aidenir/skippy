@@ -41,6 +41,7 @@ private struct MessagesView: View {
                 ForEach(holder.timeline?.rows ?? []) { row in
                     TimelineRowView(row: row).equatable()
                 }
+                ForEach(undecided, id: \.id) { TrustCard(repository: $0) }
                 ForEach(session.overview.requests(in: chat.id), id: \.id) { request in
                     RequestCard(request: request)
                 }
@@ -56,6 +57,12 @@ private struct MessagesView: View {
         }
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.top, for: .alignment)
+    }
+
+    /// Repositories that keep this chat's agent from starting.
+    private var undecided: [Repository] {
+        guard let project = session.overview.project(of: chat) else { return [] }
+        return session.overview.repositories(of: project).filter { $0.trust == .undecided }
     }
 
     @ViewBuilder private var loading: some View {

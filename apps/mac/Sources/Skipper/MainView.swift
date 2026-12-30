@@ -4,6 +4,7 @@ import SwiftUI
 
 struct MainView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         @Bindable var model = model
@@ -21,23 +22,35 @@ struct MainView: View {
         .foregroundStyle(Theme.text)
         .tint(Theme.blue)
         .navigationTitle(title)
+        .navigationSubtitle(subtitle)
         .toolbar { toolbar }
         .toolbarBackground(Theme.sidebar, for: .windowToolbar)
         .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
+        .onChange(of: model.wantsSettings) {
+            guard model.wantsSettings else { return }
+            model.wantsSettings = false
+            openSettings()
+        }
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
-            case .newChat: NewChatView()
-            case .rename(let chat): RenameView(chat: chat)
+            case .newProject: NewWorkView(kind: .project)
+            case .newChat: NewWorkView(kind: .chat)
+            case .rename(let chat):
+                RenameView(heading: "Rename chat", title: chat.title) {
+                    .renameChat(RenameChat(chatId: chat.id, title: $0))
+                }
+            case .renameProject(let project):
+                RenameView(heading: "Rename project", title: project.title) {
+                    .editProject(
+                        EditProject(
+                            projectId: project.id, title: $0, agentId: nil, pinned: nil,
+                            archived: nil, automaticFixes: nil))
+                }
+            case .newTask(let project): TaskEditor(projectId: project.id, task: nil)
+            case .editTask(let task): TaskEditor(projectId: task.projectId, task: task)
             }
         }
-        .confirmationDialog(
-            model.confirmation?.title ?? "", isPresented: isPresented($model.confirmation),
-            presenting: model.confirmation
-        ) { confirmation in
-            Button(confirmation.button, role: .destructive, action: confirmation.run)
-        } message: {
-            Text($0.message)
-        }
+        .confirming($model.confirmation)
         .alert(
             "That did not work", isPresented: isPresented($model.alert), presenting: model.alert
         ) { _ in
@@ -59,15 +72,30 @@ struct MainView: View {
         if model.pairing != nil { return "Skipper" }
         return switch model.destination {
         case .needsYou: "Needs you"
+        case .allProjects: "All projects"
         case .allChats: "All chats"
-        case .chat, nil: model.chat?.title ?? "Skipper"
+        case .tasks: model.project?.name ?? "Tasks"
+        case .chat, nil: model.chat.flatMap { model.session?.overview.name(of: $0) } ?? "Skipper"
         }
+    }
+
+    /// The project a task's chat belongs to.
+    private var subtitle: String {
+        guard model.pairing == nil else { return "" }
+        if case .tasks = model.destination { return "Tasks" }
+        guard let chat = model.chat, chat.taskId != nil else { return "" }
+        return model.session?.overview.project(of: chat)?.name ?? ""
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
         if model.pairing == nil {
             ToolbarItem(placement: .navigation) {
                 actionButton(.toggleSidebar, "sidebar.leading")
+            }
+            if model.project != nil {
+                ToolbarItem(placement: .primaryAction) {
+                    actionButton(.toggleTasks, "checklist")
+                }
             }
             if model.chat != nil {
                 ToolbarItem(placement: .primaryAction) {
@@ -101,7 +129,14 @@ struct MainView: View {
     @ViewBuilder private func content(_ session: ServerSession) -> some View {
         switch model.destination {
         case .needsYou: NeedsYouView(session: session)
+        case .allProjects: AllProjectsView(session: session)
         case .allChats: AllChatsView(session: session)
+        case .tasks(let id):
+            if let project = session.overview.projects[id] {
+                TasksView(session: session, project: project).id(id)
+            } else {
+                emptyState(session)
+            }
         case .chat, nil:
             if let chat = model.chat {
                 PanelView(node: model.preferences.layout(for: chat.id), session: session, chat: chat)
@@ -117,10 +152,15 @@ struct MainView: View {
     @ViewBuilder private func emptyState(_ session: ServerSession) -> some View {
         if session.status == .online {
             VStack(spacing: 14) {
-                Text("No chats yet").font(.system(size: 16, weight: .semibold))
-                Text("Start one to give an agent some work.").foregroundStyle(Theme.muted)
-                Button("New chat") { AppAction.newChat.run(in: model) }
-                    .buttonStyle(PrimaryButton())
+                Text("Nothing here yet").font(.system(size: 16, weight: .semibold))
+                Text("A project splits work into tasks. A quick chat is for everything else.")
+                    .foregroundStyle(Theme.muted)
+                HStack(spacing: 10) {
+                    Button("New project") { AppAction.newProject.run(in: model) }
+                        .buttonStyle(PrimaryButton())
+                    Button("New chat") { AppAction.newChat.run(in: model) }
+                        .buttonStyle(SecondaryButton())
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {

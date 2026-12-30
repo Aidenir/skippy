@@ -7,18 +7,29 @@ import SwiftUI
 /// What the main part of the window shows.
 enum Destination: Hashable {
     case chat(ChatId)
+    /// Every task of a project.
+    case tasks(ProjectId)
     case needsYou
+    case allProjects
     case allChats
 }
 
 enum Sheet: Identifiable, Equatable {
+    case newProject
     case newChat
     case rename(Chat)
+    case renameProject(Project)
+    case newTask(Project)
+    case editTask(ProjectTask)
 
     var id: String {
         switch self {
+        case .newProject: "newProject"
         case .newChat: "newChat"
         case .rename(let chat): chat.id
+        case .renameProject(let project): project.id
+        case .newTask(let project): "newTask-\(project.id)"
+        case .editTask(let task): task.id
         }
     }
 }
@@ -28,13 +39,22 @@ struct Confirmation {
     let title: String
     let message: String
     let button: String
+    /// Something is lost or stopped.
+    var isDestructive = true
     let run: @MainActor () -> Void
 }
 
 @MainActor @Observable
 final class AppModel {
     private(set) var sessions: [ServerSession] = []
-    private(set) var selectedServerId: UUID?
+    private(set) var selectedServerId: UUID? {
+        // What was asked or filled in for the other server must not end up on this one.
+        didSet {
+            guard selectedServerId != oldValue else { return }
+            confirmation = nil
+            sheet = nil
+        }
+    }
     private var destinations: [UUID: Destination] = [:]
 
     /// The pairing screen covers the window while this is set.
@@ -43,6 +63,9 @@ final class AppModel {
     var confirmation: Confirmation?
     /// Something went wrong that belongs to no other place.
     var alert: String?
+    var settingsPage = SettingsPage.general
+    /// Set for a moment when something other than a view wants the settings window.
+    var wantsSettings = false
     var showsSidebar = true
     var showsChatSidebar = true
     var drafts: [ChatId: String] = [:]
@@ -80,6 +103,19 @@ final class AppModel {
         return session?.overview.chats[id]
     }
 
+    /// The project whose chat or tasks are on screen. A task's chat does not count.
+    var project: Project? {
+        guard let overview = session?.overview else { return nil }
+        switch destination {
+        case .tasks(let id): return overview.projects[id]
+        case .chat(let id):
+            return overview.chats[id].flatMap(overview.project(of:)).flatMap {
+                $0.chatId == id ? $0 : nil
+            }
+        default: return nil
+        }
+    }
+
     // MARK: Servers
 
     func start(arguments: [String]) async {
@@ -89,6 +125,7 @@ final class AppModel {
         if arguments.contains("--example") {
             await openExample()
             if arguments.contains("--pairing") { pairing = PairingDraft() }
+            await runActions(in: arguments)
             return
         }
         do {
@@ -100,6 +137,19 @@ final class AppModel {
         if sessions.isEmpty, pairing == nil { pairing = PairingDraft() }
     }
 
+    /// Runs the actions named in `--run=name`, for taking pictures. The name is not a word of
+    /// its own, because macOS would take that for a file to open, and show no window.
+    private func runActions(in arguments: [String]) async {
+        for argument in arguments where argument.hasPrefix("--run=") {
+            let name = String(argument.dropFirst("--run=".count))
+            for _ in 0..<50 where session?.status != .online {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            AppAction(rawValue: name)?.run(in: self)
+            if let page = SettingsPage(rawValue: name) { openSettings(page) }
+        }
+    }
+
     private static let connect: TransportFactory = {
         try WebSocketTransport(address: $0, fingerprint: $1)
     }
@@ -109,6 +159,11 @@ final class AppModel {
         sessions.append(session)
         if selectedServerId == nil { selectedServerId = server.id }
         session.start()
+    }
+
+    func openSettings(_ page: SettingsPage) {
+        settingsPage = page
+        wantsSettings = true
     }
 
     func select(_ server: SavedServer) {
@@ -149,16 +204,11 @@ final class AppModel {
             let example = try await ExampleServer.make()
             exampleId = example.saved.id
             add(example.saved, connect: example.connect)
-            session(example.saved.id)?.extras = example.extras
             selectedServerId = example.saved.id
             pairing = nil
         } catch {
             alert = "The example could not be opened. \(error.localizedDescription)"
         }
-    }
-
-    private func session(_ id: UUID) -> ServerSession? {
-        sessions.first { $0.server.id == id }
     }
 
     /// Asks the server to drop this Mac, and forgets the key either way.
@@ -204,8 +254,10 @@ final class AppModel {
     // MARK: Chats
 
     /// Runs a command and shows why if the server says no.
-    func perform(_ command: Command) {
-        guard let session else { return }
+    ///
+    /// It goes to the server on screen, unless the command follows up on another one's answer.
+    func perform(_ command: Command, on other: ServerSession? = nil) {
+        guard let session = other ?? session else { return }
         Task {
             if case .failed(let failure) = await session.perform(command) {
                 alert = failure.message
@@ -214,8 +266,9 @@ final class AppModel {
     }
 
     /// Returns what went wrong, if anything.
-    func createChat(agentId: AgentId, folder: String, message: String) async -> String? {
-        guard let session else { return nil }
+    func createChat(
+        on session: ServerSession, agentId: AgentId, folder: String?, message: String
+    ) async -> String? {
         let create = CreateChat(
             agentId: agentId, folder: folder, title: nil, projectId: nil, taskId: nil,
             settings: nil)
@@ -226,6 +279,74 @@ final class AppModel {
             return nil
         case .failed(let failure): return failure.message
         default: return nil
+        }
+    }
+
+    // MARK: Projects
+
+    /// Returns what went wrong, if anything.
+    func createProject(_ create: CreateProject, message: String) async -> String? {
+        guard let session else { return nil }
+        switch await session.perform(.createProject(create)) {
+        case .projectCreated(let created):
+            destinations[session.server.id] = .chat(created.chatId)
+            if !message.isEmpty { session.sendMessage(message, to: created.chatId) }
+            return nil
+        case .failed(let failure): return failure.message
+        default: return nil
+        }
+    }
+
+    /// Returns what went wrong, if anything.
+    func createTask(_ create: CreateTask, startsNow: Bool) async -> String? {
+        guard let session else { return nil }
+        switch await session.perform(.createTask(create)) {
+        case .taskCreated(let created):
+            if startsNow {
+                perform(.startTask(StartTask(taskId: created.taskId, agentId: nil)), on: session)
+            }
+            return nil
+        case .failed(let failure): return failure.message
+        default: return nil
+        }
+    }
+
+    /// Goes to the chat a task is worked on in, or to the list if it has none yet.
+    func open(_ task: ProjectTask) {
+        let chat = session?.overview.chats(of: task.id).first
+        destination = chat.map { .chat($0.id) } ?? .tasks(task.projectId)
+    }
+
+    /// Merging cannot be undone, so it takes a second yes.
+    func confirmMerge(_ pullRequest: PullRequest, with method: MergeMethod) {
+        guard let details = pullRequest.details else { return }
+        let how =
+            switch method {
+            case .merge: "with a merge commit"
+            case .squash: "as one commit"
+            case .rebase: "by rebasing"
+            }
+        confirmation = Confirmation(
+            title: "Merge #\(pullRequest.number) into \(details.targetBranch)?",
+            message:
+                "“\(details.title)” goes into \(pullRequest.repository.name) \(how).",
+            button: "Merge", isDestructive: false
+        ) { [weak self] in
+            self?.perform(
+                .mergePullRequest(
+                    MergePullRequest(
+                        pullRequestId: pullRequest.id, commit: details.commit, method: method)))
+        }
+    }
+
+    func confirmClose(_ task: ProjectTask, as closed: TaskClosure) {
+        confirmation = Confirmation(
+            title: closed == .done ? "Mark “\(task.title)” as done?" : "Cancel “\(task.title)”?",
+            message: "Its chats are archived. You can open the task again later.",
+            button: closed == .done ? "Mark as Done" : "Cancel Task",
+            isDestructive: closed == .canceled
+        ) { [weak self] in
+            self?.perform(.closeTask(CloseTask(taskId: task.id, closed: closed)))
         }
     }
 }
