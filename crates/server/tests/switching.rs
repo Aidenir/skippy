@@ -236,6 +236,17 @@ async fn claude_and_codex_take_turns() {
     assert_eq!(times(&codex_saw_again, apple), times(&codex_saw, apple));
     assert!(codex_saw_again.contains("- And a plum"));
 
+    // Without its conversation, it needs all of it again.
+    server.kill_agent();
+    std::fs::remove_dir_all(server.codex_home().join("sessions")).unwrap();
+    client.say(&chat, "And a nut").await;
+    client.until(|app| has_said(app, "Done: And a nut")).await;
+    client.until_idle(&chat).await;
+    let codex_saw_all = seen();
+    for part in ["Plant an apple", "- Now a pear", "- And a fig"] {
+        assert!(codex_saw_all.contains(part), "{part}");
+    }
+
     let briefs = briefs(&client.app);
     let sizes: Vec<usize> = briefs.iter().map(String::len).collect();
     let added = claude_saw.len() - claude_knew.len();

@@ -295,17 +295,19 @@ impl Tx<'_> {
 
     /// An agent that lost its conversation needs the whole account, if others worked here.
     pub(crate) fn brief_again(&self, chat: &ChatId, dir: &DataDir) -> Result<()> {
-        let others: Option<String> = self
+        let Some(chat) = self.chat(chat)? else {
+            return Ok(());
+        };
+        let other: Option<String> = self
             .sql
             .query_row(
-                "SELECT agent_id FROM conversations WHERE chat_id = ?1
-                     AND agent_id <> (SELECT chats.agent_id FROM chats WHERE id = ?1)
+                "SELECT agent_id FROM conversations WHERE chat_id = ?1 AND agent_id <> ?2
                  ORDER BY known DESC LIMIT 1",
-                [&chat.0],
+                [&chat.id.0, &chat.agent_id.0],
                 |row| row.get(0),
             )
             .optional()?;
-        if let (Some(from), Some(chat)) = (others, self.chat(chat)?) {
+        if let Some(from) = other {
             let brief = self.brief(&chat.id, &chat.folder, dir, &AgentId(from), 0)?;
             self.run(
                 "UPDATE chats SET brief = ?2 WHERE id = ?1",
