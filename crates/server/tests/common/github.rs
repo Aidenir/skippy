@@ -242,7 +242,7 @@ pub fn gh_with(config: &Path) -> Gh {
     Gh {
         program: None,
         environment,
-        login: None,
+        ..Gh::default()
     }
 }
 
@@ -275,6 +275,8 @@ async fn answer(stream: UnixStream, state: Arc<Mutex<State>>) -> Option<()> {
 
     let mut words = first.split(' ');
     let (method, target) = (words.next()?, words.next()?);
+    // Where a company's own GitHub has everything.
+    let target = target.strip_prefix("/api/v3").unwrap_or(target);
     let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
     let etag = headers.get("if-none-match").map(String::as_str);
     let (_, account) = headers["authorization"].split_once(TOKEN).unwrap();

@@ -1,11 +1,13 @@
 //! Talks to GitHub through the user's own `gh`. Skipper never stores a token. With more
 //! than one account it only hands `gh` the token that `gh` itself keeps.
 
+use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fmt;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::process::{Output, Stdio};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -15,6 +17,14 @@ use tokio::process::Command;
 
 use crate::programs::find_program;
 use crate::store::now;
+
+/// Tokens that `gh` takes from its environment.
+const TOKENS: [&str; 4] = [
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+];
 
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// GitHub asks for at least this when it does not say how long to wait.
@@ -28,6 +38,8 @@ pub struct Gh {
     pub environment: Vec<(String, OsString)>,
     /// The account to use, instead of the one that is active in `gh`.
     pub login: Option<Login>,
+    /// Hosts that turned out to be the user's own. See `knows`.
+    pub known: Arc<Mutex<HashSet<String>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,6 +177,9 @@ impl Gh {
         arguments: &[String],
         body: Option<&Value>,
     ) -> Result<Response, Problem> {
+        if !self.knows(host).await? {
+            return Err(Problem::NotSignedIn);
+        }
         let mut command = self.command();
         command.args(["api", "--include", "--hostname", host]);
         command.args(arguments);
@@ -185,6 +200,30 @@ impl Gh {
                 Problem::Unreachable(String::from_utf8_lossy(&output.stderr).trim().to_owned())
             }
         })
+    }
+
+    /// Whether the user has a login for this GitHub. Agents can name any address, and `gh`
+    /// would contact it, with a token from the environment if there is one.
+    async fn knows(&self, host: &str) -> Result<bool, Problem> {
+        if host == "github.com" || self.variable("GH_HOST").is_some_and(|own| own == host) {
+            return Ok(true);
+        }
+        let known = || self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        if known().contains(host) {
+            return Ok(true);
+        }
+        // This only looks at what `gh` has stored.
+        let mut command = self.command();
+        command.args(["auth", "token", "--hostname", host]);
+        for name in TOKENS {
+            command.env_remove(name);
+        }
+        let output = run(command, None).await?;
+        let is_known = output.status.success() && !output.stdout.trim_ascii().is_empty();
+        if is_known {
+            known().insert(host.to_owned());
+        }
+        Ok(is_known)
     }
 
     /// Fails when `gh` is not signed in to that account. It never takes another one.
@@ -209,12 +248,15 @@ impl Gh {
         } else {
             ["GH_TOKEN", "GITHUB_TOKEN"]
         };
-        names.iter().any(|name| {
-            let own = self.environment.iter().find(|(own, _)| own == name);
-            let value = own.map(|(_, value)| value.clone());
-            let value = value.or_else(|| std::env::var_os(name));
-            value.is_some_and(|value| !value.is_empty())
-        })
+        names.iter().any(|name| self.variable(name).is_some())
+    }
+
+    /// What `gh` finds in its environment.
+    fn variable(&self, name: &str) -> Option<OsString> {
+        let own = self.environment.iter().find(|(own, _)| own == name);
+        let value = own.map(|(_, value)| value.clone());
+        let value = value.or_else(|| std::env::var_os(name));
+        value.filter(|value| !value.is_empty())
     }
 
     fn command(&self) -> Command {
@@ -341,12 +383,6 @@ mod tests {
 
     #[test]
     fn a_token_for_another_github_does_not_decide_the_account() {
-        let names = [
-            "GH_TOKEN",
-            "GITHUB_TOKEN",
-            "GH_ENTERPRISE_TOKEN",
-            "GITHUB_ENTERPRISE_TOKEN",
-        ];
         for (given, here, at_a_company) in [
             ("GH_TOKEN", true, false),
             ("GITHUB_TOKEN", true, false),
@@ -355,7 +391,7 @@ mod tests {
         ] {
             let value = |name| if name == given { "example" } else { "" };
             let gh = Gh {
-                environment: names
+                environment: TOKENS
                     .map(|name| (name.to_owned(), value(name).into()))
                     .into(),
                 ..Gh::default()

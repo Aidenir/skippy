@@ -642,3 +642,29 @@ async fn passes_on_why_github_refused_to_merge() {
     let refused = Problem::Refused(queue.message.into());
     assert_eq!(merge_seen(&github, 1).await, Err(refused));
 }
+
+#[tokio::test]
+async fn contacts_only_hosts_the_user_has_signed_in_to() {
+    let github = StandIn::start();
+    let mut gh = github.gh.clone();
+    // `gh` would send this to any address that is not GitHub itself.
+    let token = gh.environment.iter_mut();
+    for (_, value) in token.filter(|(name, _)| name == "GH_ENTERPRISE_TOKEN") {
+        *value = "not-a-real-token-of-someone".into();
+    }
+    let mut address = address(1);
+    address.repository.host = "github.example.com".into();
+    let mut follower = Follower::new(gh.clone());
+    let round = follower
+        .round(&[Followed::PullRequest(address)], LATER)
+        .await;
+    assert_eq!(round.pull_requests[0].problem, Some(Problem::NotSignedIn));
+    assert!(gh.account("github.example.com").await.is_err());
+    assert_eq!(github.take_requests().0, Vec::<String>::new());
+
+    // Unless the user named it as theirs.
+    gh.environment
+        .push(("GH_HOST".into(), "github.example.com".into()));
+    let _ = gh.account("github.example.com").await;
+    assert_eq!(github.take_requests().0.len(), 1);
+}

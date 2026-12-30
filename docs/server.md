@@ -111,6 +111,8 @@ skipper-server github-account NAME
 
 A running server uses the new account within a minute. If the server was started with `GH_TOKEN` or `GITHUB_TOKEN`, that token decides instead.
 
+Besides github.com, Skipper only contacts a GitHub that `gh` has a login for or that `GH_HOST` names. Agents can name any address, and `gh` would send a token from the environment to it.
+
 About once a minute it asks GitHub whether a pull request or its checks changed. Those requests do not count towards the user's limit when nothing did. Only after a change does it read the whole pull request, which counts.
 
 Some changes do not show in the free requests, such as a comment that is resolved. So it also reads in full every minute while there are open comments or GitHub is still deciding, and otherwise every ten minutes.

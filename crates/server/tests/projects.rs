@@ -306,6 +306,11 @@ async fn a_key_only_opens_its_own_project() {
         assert!(result.is_error, "{tool}: {}", result.text);
     }
 
+    // It cannot make Skipper contact any address it likes.
+    let elsewhere = json!({ "url": "https://github.example.com/a/b/pull/1" });
+    let refused = set.tool(&mine, "register_pull_request", elsewhere).await;
+    assert!(refused.is_error);
+
     // Nor can it take a pull request from another project.
     let url = json!({ "url": "https://github.com/example/website/pull/12" });
     let linked = set.tool(&mine, "register_pull_request", url.clone()).await;
