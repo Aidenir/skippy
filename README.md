@@ -14,6 +14,7 @@ It is at an early stage and not ready to use.
 | `docs/protocol.md` | How the messages fit together |
 | `crates/server` | The server, and a fake agent to try it with |
 | `docs/server.md` | How the server works |
+| `release`, `docs/releases.md` | How releases are made, and how Skipper updates itself |
 | `docs/linear.md` | How tickets are kept in sync with Linear |
 
 ## Working on it
@@ -66,11 +67,11 @@ To use it, with the server on the same Mac:
 apps/mac/scripts/install.sh
 ```
 
-This builds both, puts `Skipper.app` in `/Applications`, starts the server at every login and opens the app to pair it. Run it again to update. To remove it, quit the app and run:
+This builds both, puts `Skipper.app` in `/Applications`, starts the server at every login and opens the app. Run it again for a new build. Once there are releases, the app updates itself. To remove it, quit the app and run:
 
 ```sh
-launchctl bootout gui/$(id -u)/io.github.aidenir.skipper.server
-rm -r /Applications/Skipper.app ~/Library/LaunchAgents/io.github.aidenir.skipper.server.plist
+~/.skipper/current/skipper-server uninstall
+rm -r /Applications/Skipper.app
 ```
 
 Your chats stay in `~/.skipper`.

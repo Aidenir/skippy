@@ -18,8 +18,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The Apple silicon runners were full for a quarter of an hour at a time.
-        os: [ubuntu-latest, macos-26-intel]
+        # Macs are few, so the server is tested on one after merging and before a release.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-26-intel"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
