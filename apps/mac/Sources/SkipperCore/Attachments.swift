@@ -23,6 +23,9 @@ public struct DraftAttachment: Identifiable, Equatable, Sendable {
 
 /// What the user has written in a chat but not sent.
 public struct Draft: Equatable, Sendable {
+    /// The server refuses a message with more.
+    public static let mostAttachments = 20
+
     public var text = ""
     public var attachments: [DraftAttachment] = []
 

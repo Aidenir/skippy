@@ -321,6 +321,10 @@ struct ComposerView: View {
             model.alert = "“\(name)” is larger than 20 MB."
             return
         }
+        guard draft.attachments.count < Draft.mostAttachments else {
+            model.alert = "One message can take \(Draft.mostAttachments) files."
+            return
+        }
         let file = DraftAttachment(
             name: name, mimeType: type.preferredMIMEType ?? "application/octet-stream", data: data)
         model.changeDraft(in: chat.id) { $0.attachments.append(file) }
