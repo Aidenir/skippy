@@ -1,0 +1,206 @@
+//! Keeps each chat's agent going. One task per chat with something to do.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use skipper_protocol::ChatId;
+use tokio::process::Child;
+use tokio::sync::Notify;
+use tracing::{error, info};
+
+use crate::agent_events::Session;
+use crate::driver::{Driver, Drivers};
+use crate::holder::{FromHolder, HolderFiles, ToHolder};
+use crate::link::{Holders, Link, ending, read_lines};
+use crate::paths::DataDir;
+use crate::store::Store;
+
+/// Output that arrives within this time becomes one event per text.
+const GATHER: Duration = Duration::from_millis(30);
+const RETRY: Duration = Duration::from_secs(5);
+
+/// Everything the parts of a server share.
+pub struct Server {
+    pub store: Store,
+    pub dir: DataDir,
+    pub drivers: Drivers,
+    pub holders: Holders,
+    pub runners: Runners,
+}
+
+#[derive(Default)]
+pub struct Runners(Mutex<HashMap<ChatId, Arc<Notify>>>);
+
+impl Server {
+    /// Finds the agents that kept running, and starts those that should be.
+    pub fn resume_all(self: &Arc<Self>) -> Result<()> {
+        for chat in self.store.read(|tx| tx.chats_with_work())? {
+            self.wake(&chat);
+        }
+        Ok(())
+    }
+
+    /// Makes sure someone looks at what this chat needs. What it needs is in the
+    /// database, so waking a chat too often does no harm.
+    pub fn wake(self: &Arc<Self>, chat: &ChatId) {
+        let mut runners = self.runners.lock();
+        if let Some(wake) = runners.get(chat) {
+            wake.notify_one();
+            return;
+        }
+        let wake = Arc::new(Notify::new());
+        runners.insert(chat.clone(), wake.clone());
+        let server = self.clone();
+        let chat = chat.clone();
+        tokio::spawn(async move {
+            while !server.retire(&chat) {
+                if let Err(error) = server.run_agent(&chat, &wake).await {
+                    error!("chat {}: {error:#}", chat.0);
+                    tokio::time::sleep(RETRY).await;
+                }
+            }
+        });
+    }
+
+    /// Ends the task if there is nothing to do. The check holds the same lock as
+    /// `wake`, so a wake either finds the task or starts a new one.
+    fn retire(&self, chat: &ChatId) -> bool {
+        let mut runners = self.runners.lock();
+        let has_work = self
+            .store
+            .read(|tx| Ok(tx.live_session(chat)?.is_some() || tx.needs_agent(chat)?))
+            // Trying again is safer than dropping work.
+            .unwrap_or(true);
+        if !has_work {
+            runners.remove(chat);
+        }
+        !has_work
+    }
+
+    fn files(&self, session: &Session) -> HolderFiles {
+        HolderFiles(self.dir.agent(&session.id))
+    }
+
+    /// Follows the chat's agent until its process ends, and starts it first if needed.
+    async fn run_agent(&self, chat: &ChatId, wake: &Notify) -> Result<()> {
+        let live = self.store.read(|tx| tx.live_session(chat))?;
+        let (mut session, started) = match live {
+            Some(session) => (session, None),
+            None => self.start_agent(chat)?,
+        };
+        let driver = self.drivers.get(&session.agent_id)?;
+        let files = self.files(&session);
+
+        let mut link = Link::connect(&files, started).await?;
+        while let Some(connected) = link {
+            self.follow(&mut session, &*driver, &files, connected, wake)
+                .await?;
+            // Finds nothing once the holder has let go, and then all output is saved.
+            link = Link::connect(&files, None).await?;
+        }
+        while self
+            .read_output(&mut session, &*driver, &files, true)
+            .await?
+        {}
+        let detail = ending(&files);
+        info!("chat {}: the agent ended: {detail}", chat.0);
+        self.store.write(|tx| tx.session_ended(&session, &detail))?;
+        let _ = std::fs::remove_dir_all(&files.0);
+        Ok(())
+    }
+
+    fn start_agent(&self, chat: &ChatId) -> Result<(Session, Option<Child>)> {
+        let settings = self
+            .store
+            .read(|tx| tx.chat(chat))?
+            .context("the chat is missing")?;
+        let driver = self.drivers.get(&settings.agent_id)?;
+        // Saved first. If the server dies here, the next one sees that nothing started.
+        let (session, resume) = self.store.write(|tx| tx.create_session(chat, &*driver))?;
+        let launch = driver.launch(&settings.folder, resume.as_deref());
+        let child = self.holders.start(&self.files(&session), &launch)?;
+        Ok((session, Some(child)))
+    }
+
+    /// Returns when the holder is gone.
+    async fn follow(
+        &self,
+        session: &mut Session,
+        driver: &dyn Driver,
+        files: &HolderFiles,
+        mut link: Link,
+        wake: &Notify,
+    ) -> Result<()> {
+        let mut sent = 0;
+        let mut stopping = false;
+        loop {
+            while self.read_output(session, driver, files, false).await? {}
+
+            let (inputs, done) = self.store.write(|tx| {
+                tx.hand_over_messages(session, driver)?;
+                Ok((
+                    tx.inputs_after(&session.id, sent)?,
+                    tx.is_done_with_agent(&session.chat_id)?,
+                ))
+            })?;
+            for input in inputs {
+                sent = input.seq;
+                let message = ToHolder::Input {
+                    seq: input.seq,
+                    data: input.data,
+                };
+                if link.send(&message).await.is_err() {
+                    return Ok(());
+                }
+            }
+            if done && !stopping {
+                stopping = true;
+                if link.send(&ToHolder::Stop).await.is_err() {
+                    return Ok(());
+                }
+            }
+
+            tokio::select! {
+                () = wake.notified() => {}
+                news = link.next() => match news {
+                    Some(FromHolder::OutputGrew) => tokio::time::sleep(GATHER).await,
+                    Some(FromHolder::InputWritten { seq }) => {
+                        self.store.write(|tx| tx.input_arrived(&session.id, seq))?;
+                    }
+                    None => return Ok(()),
+                },
+            }
+        }
+    }
+
+    /// Saves the next batch of output. Returns whether there was any.
+    async fn read_output(
+        &self,
+        session: &mut Session,
+        driver: &dyn Driver,
+        files: &HolderFiles,
+        finished: bool,
+    ) -> Result<bool> {
+        let (lines, offset) = read_lines(files, session.offset, finished).await?;
+        if offset == session.offset {
+            return Ok(false);
+        }
+        let mut next = session.clone();
+        next.offset = offset;
+        let events = lines
+            .iter()
+            .flat_map(|line| driver.read(&mut next.driver_state, line))
+            .collect();
+        self.store.write(|tx| tx.apply(&next, events))?;
+        *session = next;
+        Ok(true)
+    }
+}
+
+impl Runners {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<ChatId, Arc<Notify>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}

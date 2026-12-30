@@ -81,16 +81,14 @@ private struct UsageMeter: View {
     private func bar(_ limit: AgentUsage.Limit) -> some View {
         GeometryReader { space in
             ZStack(alignment: .leading) {
-                Capsule().fill(Theme.track)
-                Capsule().fill(color).frame(width: space.size.width * limit.used)
+                Capsule().fill(Theme.track).frame(height: 3)
+                Capsule().fill(color).frame(width: space.size.width * limit.used, height: 3)
                 Capsule().fill(Theme.text)
                     .frame(width: 2, height: 9)
                     .offset(x: (space.size.width - 2) * limit.elapsed(at: now))
             }
         }
-        .frame(height: 3)
-        .padding(.top, 4)
-        .padding(.bottom, 3)
+        .frame(height: 9)
         .accessibilityHidden(true)
     }
 

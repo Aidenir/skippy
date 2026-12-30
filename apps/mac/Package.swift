@@ -9,7 +9,6 @@ let package = Package(
     platforms: [.macOS(.v15)],
     products: [
         .executable(name: "Skipper", targets: ["Skipper"]),
-        .executable(name: "skipper-fake-server", targets: ["skipper-fake-server"]),
     ],
     dependencies: [
         .package(path: "../../swift/SkipperProtocol")
@@ -21,7 +20,8 @@ let package = Package(
         .target(name: "SkipperFake", dependencies: ["SkipperCore", skipperProtocol]),
         .executableTarget(
             name: "Skipper", dependencies: ["SkipperCore", "SkipperFake", skipperProtocol]),
-        .executableTarget(name: "skipper-fake-server", dependencies: ["SkipperFake"]),
+        // Runs against the server from crates/server when SKIPPER_SERVER says where it is.
+        .testTarget(name: "RealServerTests", dependencies: ["SkipperCore", skipperProtocol]),
         .testTarget(name: "SkipperCoreTests", dependencies: ["SkipperCore", skipperProtocol]),
         .testTarget(
             name: "SkipperFakeTests",

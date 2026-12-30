@@ -1,0 +1,136 @@
+//! What every kind of agent is translated to and from.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use skipper_protocol::{
+    Agent, AgentId, Answer, ContextUsage, ItemContent, ItemId, RequestContent, TurnEndReason,
+    TurnStart,
+};
+
+/// Translates between one kind of agent and Skipper.
+///
+/// A driver keeps nothing in memory. What it needs to remember goes in `state`,
+/// which is saved together with the events, so another server process can carry on
+/// at the exact same line.
+pub trait Driver: Send + Sync {
+    fn agent(&self) -> Agent;
+
+    /// How to start the agent. `resume` continues an earlier conversation.
+    fn launch(&self, folder: &str, resume: Option<&str>) -> Launch;
+
+    /// Translates one line of output. A line it cannot read should become a notice
+    /// or be skipped, and must not stop the chat.
+    fn read(&self, state: &mut Value, line: &str) -> Vec<AgentEvent>;
+
+    /// The input that gives the agent a user message. It is sent right away, also
+    /// during a turn. The agent has it once `AgentEvent::MessageTaken` arrives.
+    fn message(&self, id: &ItemId, text: &str) -> String;
+
+    /// The input that answers a request. `key` is the agent's own name for it.
+    fn answer(&self, key: &str, content: &RequestContent, answer: &Answer) -> String;
+
+    /// The input that interrupts the running turn.
+    fn interrupt(&self) -> String;
+
+    /// The input that makes a resumed agent pick up the turn it was cut off in, for
+    /// agents that do not do so by themselves.
+    fn recover(&self) -> Option<String>;
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Launch {
+    pub program: String,
+    pub arguments: Vec<String>,
+    pub environment: BTreeMap<String, String>,
+    pub folder: String,
+}
+
+/// Something an agent did. Keys are the agent's own names for things, and only have
+/// to be unique within one run of the agent.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum AgentEvent {
+    /// The name that continues this conversation later.
+    Conversation {
+        resume_id: String,
+    },
+    TurnStarted {
+        by: TurnStart,
+    },
+    TurnEnded {
+        reason: TurnEndReason,
+        message: Option<String>,
+    },
+    MessageTaken {
+        id: ItemId,
+    },
+    /// More text for a message or thought, which is created if it is new.
+    Text {
+        key: String,
+        parent: Option<String>,
+        thought: bool,
+        text: String,
+    },
+    TextDone {
+        key: String,
+    },
+    /// More output from a background shell.
+    ShellOutput {
+        key: String,
+        text: String,
+    },
+    /// Creates or replaces an item.
+    Item {
+        key: String,
+        parent: Option<String>,
+        content: ItemContent,
+    },
+    Asked {
+        key: String,
+        /// The subagent that asks.
+        parent: Option<String>,
+        tool_call: Option<String>,
+        content: RequestContent,
+    },
+    /// The agent no longer waits for an answer.
+    Withdrawn {
+        key: String,
+    },
+    Context {
+        usage: ContextUsage,
+    },
+}
+
+/// The agents this server offers.
+#[derive(Clone, Default)]
+pub struct Drivers(Vec<Arc<dyn Driver>>);
+
+impl Drivers {
+    pub fn add(&mut self, driver: impl Driver + 'static) {
+        self.0.push(Arc::new(driver));
+    }
+
+    pub fn agents(&self) -> Vec<Agent> {
+        self.0.iter().map(|driver| driver.agent()).collect()
+    }
+
+    pub fn find(&self, id: &AgentId) -> Option<Arc<dyn Driver>> {
+        self.0
+            .iter()
+            .find(|driver| driver.agent().id == *id)
+            .cloned()
+    }
+
+    pub fn get(&self, id: &AgentId) -> Result<Arc<dyn Driver>> {
+        self.find(id)
+            .ok_or_else(|| anyhow::anyhow!("the agent {} is not available", id.0))
+    }
+}
