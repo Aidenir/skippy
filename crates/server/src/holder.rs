@@ -194,12 +194,24 @@ async fn serve(
     }
 }
 
+async fn write_input(input: Arc<Mutex<AgentInput>>, seq: u64, data: String) -> Result<()> {
+    let mut input = input.lock().await;
+    if seq > input.last_seq {
+        input.pipe.write_all(data.as_bytes()).await?;
+        input.pipe.flush().await?;
+        input.last_seq = seq;
+    }
+    Ok(())
+}
+
 async fn serve_one(
     stream: UnixStream,
     input: Arc<Mutex<AgentInput>>,
     mut grew: watch::Receiver<u64>,
     stop: watch::Sender<bool>,
 ) -> Result<()> {
+    // The server may have looked at the output before this connection was accepted.
+    grew.mark_changed();
     let (reader, mut writer) = stream.into_split();
     let mut lines = BufReader::new(reader).lines();
     // Writing to a busy agent can block, which must not hold up news about output.
@@ -208,13 +220,9 @@ async fn serve_one(
         while let Some(line) = lines.next_line().await? {
             match serde_json::from_str(&line)? {
                 ToHolder::Input { seq, data } => {
-                    let mut input = input.lock().await;
-                    if seq > input.last_seq {
-                        // Counted first: half of it may be written if this fails.
-                        input.last_seq = seq;
-                        input.pipe.write_all(data.as_bytes()).await?;
-                        input.pipe.flush().await?;
-                    }
+                    // A task of its own, because it has to finish what it started even
+                    // if this connection ends halfway.
+                    tokio::spawn(write_input(input.clone(), seq, data)).await??;
                     written.send(seq)?;
                 }
                 ToHolder::Stop => {
