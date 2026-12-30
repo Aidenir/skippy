@@ -101,12 +101,12 @@ Each binary frame holds:
 
 ## Versions
 
-`hello` gives the range of versions the server speaks. The client picks the newest one it also speaks and names it in `signIn`. A server speaks the current version and the one before it.
+`hello` gives the range of versions the server speaks. The client picks the newest one it also speaks and names it in `signIn`. From the first release on, a server speaks the current version and the one before it.
 
 - **Same version:** adding an optional field, or adding a list that can be ignored. Both sides ignore fields they do not know.
 - **New version:** everything else, including a new `type` or a new value in a list of choices, because older clients cannot read those.
 
-Until the first release, version 1 can still change.
+Until the first release, a server speaks only the current version, which goes up when an app and a server from before and after a change cannot understand each other. The app then says which of the two to update.
 
 ## Agent Client Protocol
 
