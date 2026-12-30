@@ -48,8 +48,12 @@ struct Confirmation {
 final class AppModel {
     private(set) var sessions: [ServerSession] = []
     private(set) var selectedServerId: UUID? {
-        // A question about the other server's work must not be answered on this one.
-        didSet { if selectedServerId != oldValue { confirmation = nil } }
+        // What was asked or filled in for the other server must not end up on this one.
+        didSet {
+            guard selectedServerId != oldValue else { return }
+            confirmation = nil
+            sheet = nil
+        }
     }
     private var destinations: [UUID: Destination] = [:]
 

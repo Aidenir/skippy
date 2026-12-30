@@ -79,6 +79,8 @@ struct SettingsView: View {
         }
         .fixedSize()
         .padding(.top, 16)
+        // Another server would close the form that is open, with what was typed in it.
+        .disabled(model.sheet != nil)
     }
 }
 
