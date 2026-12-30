@@ -3349,13 +3349,16 @@ public enum PullRequestState: String, Codable, Sendable, Equatable {
 /// A review thread that is not resolved.
 public struct ReviewComment: Codable, Sendable, Equatable {
 	public let author: String
+	/// Agents act by themselves only on comments from people who can. False when unknown.
+	public let authorCanPush: Bool
 	public let text: String
 	public let path: String?
 	public let line: UInt32?
 	public let url: String
 
-	public init(author: String, text: String, path: String?, line: UInt32?, url: String) {
+	public init(author: String, authorCanPush: Bool, text: String, path: String?, line: UInt32?, url: String) {
 		self.author = author
+		self.authorCanPush = authorCanPush
 		self.text = text
 		self.path = path
 		self.line = line

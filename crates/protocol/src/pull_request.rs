@@ -92,6 +92,8 @@ pub enum CheckStatus {
 #[serde(rename_all = "camelCase")]
 pub struct ReviewComment {
     pub author: String,
+    /// Agents act by themselves only on comments from people who can. False when unknown.
+    pub author_can_push: bool,
     pub text: String,
     pub path: Option<String>,
     pub line: Option<u32>,

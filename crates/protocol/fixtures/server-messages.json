@@ -1266,6 +1266,7 @@
             "openComments": [
               {
                 "author": "example",
+                "authorCanPush": true,
                 "text": "Why two?",
                 "path": "form.html",
                 "line": 3,

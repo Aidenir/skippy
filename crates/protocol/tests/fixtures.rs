@@ -286,6 +286,7 @@ fn pull_request_details() -> PullRequestDetails {
         }],
         open_comments: vec![ReviewComment {
             author: "example".into(),
+            author_can_push: true,
             text: "Why two?".into(),
             path: Some("form.html".into()),
             line: Some(3),
