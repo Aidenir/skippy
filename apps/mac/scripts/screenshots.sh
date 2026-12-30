@@ -19,8 +19,8 @@ shoot() {
 }
 
 shoot chat --example
-shoot tasks --example --run toggleTasks
-shoot needs-you --example --run showNeedsYou
-shoot new-project --example --run newProject
-shoot connections --example --run connections
+shoot tasks --example --run=toggleTasks
+shoot needs-you --example --run=showNeedsYou
+shoot new-project --example --run=newProject
+shoot connections --example --run=connections
 shoot pairing --example --pairing

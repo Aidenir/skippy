@@ -129,9 +129,11 @@ final class AppModel {
         if sessions.isEmpty, pairing == nil { pairing = PairingDraft() }
     }
 
-    /// Runs the actions named after `--run`, for taking pictures.
+    /// Runs the actions named in `--run=name`, for taking pictures. The name is not a word of
+    /// its own, because macOS would take that for a file to open, and show no window.
     private func runActions(in arguments: [String]) async {
-        for (flag, name) in zip(arguments, arguments.dropFirst()) where flag == "--run" {
+        for argument in arguments where argument.hasPrefix("--run=") {
+            let name = String(argument.dropFirst("--run=".count))
             for _ in 0..<50 where session?.status != .online {
                 try? await Task.sleep(for: .milliseconds(100))
             }
