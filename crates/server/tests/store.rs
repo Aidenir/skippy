@@ -321,6 +321,8 @@ fn a_database_from_before_automatic_work_keeps_its_content() {
         delivery: Delivery::Delivered,
     };
     assert_eq!(items[0].content, ItemContent::UserMessage(message));
+    // What was said before is searched too.
+    assert_eq!(search(&store, "hej").len(), 1);
     assert_eq!(snapshot.running_work, items[1..]);
     // Numbers go on from before, but apps start over.
     assert_eq!(snapshot.cursor.seq, 1);
@@ -513,4 +515,38 @@ fn a_project_and_all_that_belongs_to_it_is_saved_and_announced() {
     let snapshot = store.read(|tx| tx.snapshot()).unwrap();
     assert!(snapshot.worktrees.is_empty() && snapshot.terminals.is_empty());
     assert!(snapshot.open_decisions.is_empty());
+}
+
+fn search(store: &Store, text: &str) -> Vec<SearchResult> {
+    let query = Query::Search(SearchQuery {
+        text: text.into(),
+        limit: 20,
+    });
+    let nobody = DeviceId("nobody".into());
+    match store.read(|tx| tx.run_query(&nobody, &query)).unwrap() {
+        QueryOutcome::SearchResults(found) => found.results,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn an_unfinished_message_is_not_searched() {
+    let (_folder, store) = open();
+    let chat = store
+        .write(|tx| {
+            let chat = chat(tx);
+            tx.put_chat(&chat)?;
+            tx.put_appended(&message(&chat, "One two", false), "One two")?;
+            Ok(chat)
+        })
+        .unwrap();
+    assert_eq!(search(&store, "two"), []);
+    let done = message(&chat, "One two three", true);
+    store.write(|tx| tx.put_item(&done)).unwrap();
+    assert_eq!(search(&store, "two").len(), 1);
+    // A changed text is found by its new words only.
+    let changed = message(&chat, "Four", true);
+    store.write(|tx| tx.put_item(&changed)).unwrap();
+    assert_eq!(search(&store, "two"), []);
+    assert_eq!(search(&store, "four").len(), 1);
 }

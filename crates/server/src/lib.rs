@@ -32,6 +32,7 @@ mod programs;
 pub mod projects;
 pub mod pull_requests;
 pub mod runner;
+mod search;
 pub mod services;
 pub mod settings;
 pub mod store;

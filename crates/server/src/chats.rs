@@ -412,6 +412,7 @@ impl Tx<'_> {
                 }))
             }
             Query::FindTickets(query) => self.find_tickets(query),
+            Query::Search(query) => self.search(query),
             // Folders and files are read without the database.
             Query::FindFolders(_)
             | Query::FindFiles(_)
@@ -420,8 +421,7 @@ impl Tx<'_> {
             | Query::AgentOptions(_)
             | Query::Attachment(_)
             | Query::ChangedFiles(_)
-            | Query::FileChange(_)
-            | Query::Search(_) => Ok(QueryOutcome::Failed(Failure {
+            | Query::FileChange(_) => Ok(QueryOutcome::Failed(Failure {
                 reason: FailureReason::Unsupported,
                 message: "This server cannot do that yet.".into(),
             })),

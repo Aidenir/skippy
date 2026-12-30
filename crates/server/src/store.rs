@@ -20,6 +20,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema/003_agent_tools.sql"),
     include_str!("schema/004_merges.sql"),
     include_str!("schema/005_automatic_work.sql"),
+    include_str!("schema/006_search.sql"),
 ];
 
 const LOCK_TIMEOUT: Duration = Duration::from_secs(10);
