@@ -36,6 +36,11 @@ jobs:
       # The version in claude_driver.rs. The tests need no account.
       - run: npm install --global @anthropic-ai/claude-code@2.1.358
       - run: cargo test -p skipper-server --test claude --locked -- --ignored
+      # The same for codex_driver.rs. Ubuntu does not let Codex's sandbox start by default.
+      - run: npm install --global @openai/codex@0.172.0
+      - if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: cargo test -p skipper-server --test codex --locked -- --ignored
 
   generated:
     name: Generated Swift is current
