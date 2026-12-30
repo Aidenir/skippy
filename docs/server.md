@@ -70,7 +70,7 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 
 `codex` runs the Codex that is installed on the machine, as `codex app-server`. Codex uses its own login and settings. Skipper never sees the login: run `codex` once in a terminal to sign in. API keys in the server's environment are not passed on.
 
-- **Permissions.** Codex runs without its sandbox and asks Skipper before every command and change. See "What waits for the user". Two settings in the user's own `~/.codex` go before that, and Skipper cannot see past them: a rule that allows a command, which "always allow" in Codex saves, and a connected server whose tools are set to `approve`.
+- **Permissions.** Codex runs without its sandbox and asks Skipper before every command and change. See "What waits for the user". Two settings in the user's own `~/.codex` go before that, and Skipper cannot see past them: a rule that allows a command, which "always allow" in Codex saves, and a connected server whose tools are set to `approve`. A notice in a new chat names those that could let such a thing through.
 - **Shells to type into.** Codex does not ask about what it types into a running command, so Skipper refuses commands that only open a shell.
 - **Messages during a turn** join it right away. Codex drops a message that it has not taken in when the turn is interrupted, so Skipper gives it again.
 - **Commands and subagents** can go on after their turn. A command then becomes a background shell. An interrupt stops the subagents that are working, but Codex lets running commands finish.

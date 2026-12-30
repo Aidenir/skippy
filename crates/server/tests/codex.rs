@@ -250,6 +250,35 @@ async fn codex_only_asks_before_what_the_user_decides() {
 
 #[tokio::test]
 #[ignore = "needs Codex"]
+async fn settings_that_skip_the_question_are_told() {
+    let model = Model::start(0).await;
+    let server = TestServer::start_with_codex(&model.url, "");
+    let home = server.codex_home();
+    let github = tool_server(&home);
+    let settings = std::fs::read_to_string(home.join("config.toml")).unwrap();
+    let more = format!(
+        "[mcp_servers.github]\ncommand = \"sh\"\nargs = [{github:?}]\n\
+         default_tools_approval_mode = \"approve\"\n"
+    );
+    std::fs::write(home.join("config.toml"), settings + &more).unwrap();
+    std::fs::create_dir(home.join("rules")).unwrap();
+    let rule = r#"prefix_rule(pattern=["gh", "pr", "merge"], decision="allow")"#;
+    std::fs::write(home.join("rules/default.rules"), rule).unwrap();
+
+    let device = server.pair().await;
+    let mut client = server.connect(&device, App::default()).await;
+    let chat = client.create_chat(&server, "codex").await;
+    client.say(&chat, "hello").await;
+    client.until(|app| app.said().len() == 1).await;
+    client.until_idle(&chat).await;
+    client
+        .until(|app| told(app, "all tools of github (in Codex's config.toml)"))
+        .await;
+    assert!(told(&client.app, "`gh pr merge` (in "));
+}
+
+#[tokio::test]
+#[ignore = "needs Codex"]
 async fn a_subagent_shows_its_work_and_asks() {
     let (_model, server, mut client, chat) = begin(0).await;
     let remote = repository(&server);

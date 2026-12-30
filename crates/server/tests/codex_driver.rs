@@ -119,7 +119,8 @@ fn codex_runs_unchanged_on_the_users_plan() {
 fn it_has_to_ask_about_everything() {
     for resume in [None, Some("earlier")] {
         let input = DRIVER.begin("/work", resume).input.unwrap();
-        let open: Value = serde_json::from_str(input.lines().last().unwrap()).unwrap();
+        // After two lines of greeting.
+        let open: Value = serde_json::from_str(input.lines().nth(2).unwrap()).unwrap();
         let params = &open["params"];
         assert_eq!(params["cwd"], "/work");
         assert_eq!(params["sandbox"], "danger-full-access");

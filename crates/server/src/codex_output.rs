@@ -17,9 +17,10 @@ use skipper_protocol::{
 use crate::asks_first::{Verdict, check_command, check_tool, opens_shell};
 use crate::claude_tools::on_one_line;
 use crate::codex_driver::{
-    ACCESS, COMMAND, FILES, INITIALIZE, MESSAGE, OPEN, QUESTIONS, RECOVER, TOOL_SERVER, allow,
-    deny, refuse,
+    ACCESS, COMMAND, FILES, INITIALIZE, MESSAGE, OPEN, QUESTIONS, RECOVER, SETTINGS, TOOL_SERVER,
+    allow, deny, refuse,
 };
+use crate::codex_gaps;
 use crate::codex_tools as tools;
 use crate::driver::{AgentEvent, Phase};
 
@@ -213,6 +214,19 @@ impl State {
                 self.thread = text_of(&message["result"]["thread"]["id"]);
                 if let Some(folder) = message["result"]["cwd"].as_str() {
                     self.folder = folder.to_owned();
+                }
+            }
+            SETTINGS => {
+                let folder = Path::new(&self.folder);
+                let mut gaps = codex_gaps::rules(folder);
+                gaps.extend(codex_gaps::tools(&message["result"]["config"], folder));
+                if !gaps.is_empty() {
+                    let text = format!(
+                        "Your own Codex settings allow things that Skipper would ask you about \
+                         first, such as merging. Codex can do these without a question: {}.",
+                        gaps.join(", ")
+                    );
+                    events.push(notice(NoticeLevel::Warning, text));
                 }
             }
             RECOVER if failed => self.give_up(&message["error"], events),

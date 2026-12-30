@@ -9,6 +9,7 @@ pub mod claude_driver;
 mod claude_output;
 mod claude_tools;
 pub mod codex_driver;
+mod codex_gaps;
 mod codex_output;
 mod codex_tools;
 pub mod connection;

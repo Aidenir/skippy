@@ -21,6 +21,7 @@ pub const TESTED_VERSION: &str = "0.172.0";
 
 // Codex repeats these in its responses, which is how they are recognised.
 pub(crate) const INITIALIZE: &str = "initialize";
+pub(crate) const SETTINGS: &str = "settings";
 pub(crate) const OPEN: &str = "open";
 const LIMITS: &str = "limits";
 pub(crate) const RECOVER: &str = "recover";
@@ -140,9 +141,14 @@ impl Driver for CodexDriver {
             }
             None => "thread/start",
         };
+        let mut input = greeting() + &call(OPEN, method, &open);
+        if resume.is_none() {
+            // For what these settings let through. Once per chat is enough.
+            input += &call(SETTINGS, "config/read", &json!({ "cwd": folder }));
+        }
         Beginning {
             state: State::new(folder, resume).save(),
-            input: Some(greeting() + &call(OPEN, method, &open)),
+            input: Some(input),
         }
     }
 
