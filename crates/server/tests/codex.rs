@@ -1,0 +1,445 @@
+//! Runs the real Codex, with a stand-in for the model. These tests need Codex and no
+//! account: `cargo test -p skipper-server --test codex -- --ignored`.
+
+mod common;
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use common::model::Model;
+use common::{App, Client, TestServer};
+use serde_json::{Value, json};
+use skipper_protocol::*;
+
+async fn begin_with(delay_ms: u64, settings: &str) -> (Model, TestServer, Client, ChatId) {
+    let model = Model::start(delay_ms).await;
+    let server = TestServer::start_with_codex(&model.url, settings);
+    let device = server.pair().await;
+    let mut client = server.connect(&device, App::default()).await;
+    let chat = client.create_chat(&server, "codex").await;
+    (model, server, client, chat)
+}
+
+async fn begin(delay_ms: u64) -> (Model, TestServer, Client, ChatId) {
+    begin_with(delay_ms, "").await
+}
+
+fn tool(namespace: Option<&str>, name: &str, arguments: &Value) -> Value {
+    let mut call = json!({
+        "type": "function_call", "name": name, "arguments": arguments.to_string(),
+    });
+    if let Some(namespace) = namespace {
+        call["namespace"] = namespace.into();
+    }
+    call
+}
+
+/// A command that Codex runs in its sandbox.
+fn run(command: &str) -> Value {
+    tool(None, "exec_command", &json!({ "cmd": command }))
+}
+
+/// A command that the model wants to run without the sandbox.
+fn run_outside(command: &str) -> Value {
+    let arguments = json!({
+        "cmd": command,
+        "sandbox_permissions": "require_escalated",
+        "justification": "It has to be there.",
+    });
+    tool(None, "exec_command", &arguments)
+}
+
+fn calls(calls: &[Value]) -> String {
+    json!(calls).to_string()
+}
+
+fn pick(option: &str) -> Answer {
+    Answer::Permission(PermissionAnswer {
+        option_id: option.into(),
+        note: None,
+    })
+}
+
+fn tools(app: &App) -> Vec<&ToolCall> {
+    let items = app.in_order().into_iter();
+    items
+        .filter_map(|item| match &item.content {
+            ItemContent::ToolCall(call) => Some(call),
+            _ => None,
+        })
+        .collect()
+}
+
+fn shells(app: &App) -> Vec<&BackgroundShell> {
+    let items = app.items.values();
+    items
+        .filter_map(|item| match &item.content {
+            ItemContent::Shell(shell) => Some(shell),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ends(app: &App) -> Vec<TurnEndReason> {
+    let ends = app.turns.values().filter_map(|turn| turn.end.as_ref());
+    ends.map(|end| end.reason).collect()
+}
+
+fn words(app: &App) -> usize {
+    app.said().join("").split_whitespace().count()
+}
+
+fn told(app: &App, text: &str) -> bool {
+    let mut items = app.items.values();
+    items.any(
+        |item| matches!(&item.content, ItemContent::Notice(notice) if notice.text.contains(text)),
+    )
+}
+
+fn title(request: &Request) -> &str {
+    match &request.content {
+        RequestContent::Permission(permission) => &permission.title,
+        other => panic!("expected a permission, got {other:?}"),
+    }
+}
+
+async fn asked(client: &mut Client) -> Request {
+    client.until(|app| app.open_request().is_some()).await;
+    client.app.open_request().unwrap().clone()
+}
+
+/// A place outside the chat's folder. Codex lets commands write in the temporary folder.
+fn outside() -> tempfile::TempDir {
+    tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()
+}
+
+fn sessions(server: &TestServer) -> PathBuf {
+    server.codex_home().join("sessions")
+}
+
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn a_conversation_streams_and_continues() {
+    let (model, server, mut client, chat) = begin(0).await;
+    let settings = std::fs::read(server.codex_home().join("config.toml")).unwrap();
+    client.say(&chat, "count 30").await;
+    client.until_idle(&chat).await;
+    let second = client.say(&chat, "hello").await;
+    client.until(|app| app.said().len() == 2).await;
+    client.until_idle(&chat).await;
+
+    let numbers: String = (1..=30).map(|number| format!("{number} ")).collect();
+    assert_eq!(client.app.said(), [numbers, "Done: hello".to_owned()]);
+    assert_eq!(client.app.delivery(&second), Some(Delivery::Delivered));
+    assert_eq!(client.app.turns_started_by(), [TurnStart::Message; 2]);
+    assert_eq!(ends(&client.app), [TurnEndReason::Finished; 2]);
+    assert!(model.seen.lock().unwrap().contains("count 30"));
+    let context = client.app.chats[&chat].context.clone().unwrap();
+    assert_eq!(context.used_tokens, 1020);
+    assert!(context.size_tokens >= 200_000);
+    // The user's own settings stay as they were.
+    let after = std::fs::read(server.codex_home().join("config.toml")).unwrap();
+    assert_eq!(after, settings);
+}
+
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn an_answer_continues_when_the_server_is_killed() {
+    let (_model, mut server, mut client, chat) = begin(20).await;
+    let device = server.pair().await;
+    client.say(&chat, "count 100000").await;
+    let mut seen = 0;
+    for _ in 0..2 {
+        client.until(|app| words(app) > seen + 10).await;
+        server.kill();
+        let app = client.leave();
+        seen = words(&app);
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        server.restart();
+        client = server.connect(&device, app).await;
+        seen = seen.max(words(&client.app));
+    }
+    client.until(|app| words(app) > seen + 10).await;
+    let interrupt = Command::Interrupt(Interrupt {
+        chat_id: chat.clone(),
+    });
+    assert_eq!(client.command(interrupt).await, CommandOutcome::Done);
+    client.until_idle(&chat).await;
+
+    let count = words(&client.app);
+    let numbers: String = (1..=count).map(|number| format!("{number} ")).collect();
+    assert_eq!(client.app.said(), [numbers]);
+    assert_eq!(client.app.turns_started_by(), [TurnStart::Message]);
+    assert_eq!(ends(&client.app), [TurnEndReason::Interrupted]);
+
+    client.say(&chat, "hello").await;
+    client.until(|app| app.said().len() == 2).await;
+    client.until_idle(&chat).await;
+    assert_eq!(client.app.said()[1], "Done: hello");
+}
+
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn codex_works_freely_in_the_folder_and_asks_outside_it() {
+    let (_model, mut server, mut client, chat) = begin(0).await;
+    let device = server.pair().await;
+    let inside = PathBuf::from(server.folder()).join("inside.txt");
+    let outside = outside();
+    let outside = outside.path().join("outside.txt");
+    let patch = |change: &str| {
+        run(&format!(
+            "apply_patch <<'EOF'\n*** Begin Patch\n{change}\n*** End Patch\nEOF"
+        ))
+    };
+    let write = format!("echo yes > {}", outside.display());
+    let message = calls(&[
+        patch("*** Add File: inside.txt\n+one"),
+        patch("*** Update File: inside.txt\n@@\n-one\n+two"),
+        run(&write),
+        run_outside(&write),
+        run_outside(&write),
+    ]);
+    client.say(&chat, &message).await;
+
+    let request = asked(&mut client).await;
+    assert_eq!(std::fs::read_to_string(&inside).unwrap(), "two\n");
+    assert!(!outside.exists(), "the sandbox let a command write outside");
+    assert_eq!(title(&request), write);
+    let pending = &client.app.items[request.tool_call_id.as_ref().unwrap()];
+    let ItemContent::ToolCall(pending) = &pending.content else {
+        panic!("expected a tool");
+    };
+    assert_eq!(pending.status, ToolStatus::Pending);
+    assert_eq!(client.answer(pick("deny")).await, CommandOutcome::Done);
+
+    // The next one is answered by a server that did not see the question.
+    client
+        .until(|app| app.open_request().is_some_and(|open| open.id != request.id))
+        .await;
+    assert!(!outside.exists());
+    server.restart();
+    let mut client = server.connect(&device, client.leave()).await;
+    assert_eq!(client.answer(pick("allow")).await, CommandOutcome::Done);
+    client.until_idle(&chat).await;
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "yes\n");
+
+    let tools = tools(&client.app);
+    let status: Vec<ToolStatus> = tools.iter().map(|tool| tool.status).collect();
+    use ToolStatus::{Failed, Succeeded};
+    // Some versions leave out the command that the sandbox stopped.
+    assert_eq!(status[..2], [Succeeded; 2]);
+    assert_eq!(status[status.len() - 2..], [Failed, Succeeded]);
+    assert_eq!(tools[1].kind, ToolKind::Edit);
+    let [Block::Diff(diff)] = tools[1].content.as_slice() else {
+        panic!("expected a change");
+    };
+    assert_eq!(
+        (diff.old_text.as_deref(), diff.new_text.as_str()),
+        (Some("one\n"), "two\n")
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn a_command_can_be_allowed_for_the_whole_chat() {
+    let (_model, _server, mut client, chat) = begin(0).await;
+    let outside = outside();
+    let count = outside.path().join("count");
+    let command = format!("echo x >> {}", count.display());
+    client
+        .say(
+            &chat,
+            &calls(&[run_outside(&command), run_outside(&command)]),
+        )
+        .await;
+    let request = asked(&mut client).await;
+    let RequestContent::Permission(permission) = &request.content else {
+        panic!("expected a permission");
+    };
+    let always = &permission.options[1];
+    assert_eq!(always.kind, PermissionKind::AllowAlways);
+    client.answer(pick(&always.id)).await;
+    client.until_idle(&chat).await;
+    assert_eq!(client.app.requests.len(), 1, "it asked again");
+    assert_eq!(std::fs::read_to_string(&count).unwrap(), "x\nx\n");
+}
+
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn a_subagent_shows_its_work_and_asks() {
+    let (_model, _server, mut client, chat) = begin(0).await;
+    let work = calls(&[run_outside("echo 7")]);
+    let start = json!({ "message": work, "agent_type": "default" });
+    let start = tool(Some("multi_agent_v1"), "spawn_agent", &start);
+    // The main turn ends long before the user answers.
+    client.say(&chat, &calls(&[start])).await;
+    client
+        .until(|app| ends(app).len() == 1 && app.open_request().is_some())
+        .await;
+    let request = client.app.open_request().unwrap().clone();
+    client.answer(pick("allow")).await;
+    let id = request.subagent_id.unwrap();
+    client
+        .until(|app| {
+            let content = &app.items[&id].content;
+            matches!(content, ItemContent::Subagent(agent) if agent.status != WorkStatus::Running)
+        })
+        .await;
+
+    let ItemContent::Subagent(subagent) = &client.app.items[&id].content else {
+        unreachable!();
+    };
+    assert_eq!(subagent.status, WorkStatus::Succeeded);
+    assert!(subagent.title.contains("echo 7"));
+    let tool = &client.app.items[&request.tool_call_id.unwrap()];
+    assert_eq!(tool.parent_id.as_ref(), Some(&id));
+    let said = client.app.items.values().any(|item| {
+        item.parent_id.as_ref() == Some(&id)
+            && matches!(&item.content, ItemContent::AgentMessage(text) if text.complete)
+    });
+    assert!(said, "the subagent's own words are missing");
+}
+
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn a_background_shell_outlives_the_turn() {
+    let (_model, _server, mut client, chat) = begin(0).await;
+    let command = "sleep 2; echo from the background; exit 3";
+    let arguments = json!({ "cmd": command, "yield_time_ms": 300 });
+    client
+        .say(&chat, &calls(&[tool(None, "exec_command", &arguments)]))
+        .await;
+    client.until(|app| ends(app).len() == 1).await;
+    assert_eq!(shells(&client.app)[0].status, WorkStatus::Running);
+    client
+        .until(|app| shells(app)[0].status != WorkStatus::Running)
+        .await;
+    let expected = BackgroundShell {
+        command: command.into(),
+        status: WorkStatus::Failed,
+        output: "from the background\n".into(),
+        exit_code: Some(3),
+    };
+    assert_eq!(shells(&client.app), [&expected]);
+    assert_eq!(tools(&client.app).len(), 1);
+}
+
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn a_message_during_a_turn_arrives_once() {
+    let (_model, _server, mut client, chat) = begin(0).await;
+    client.say(&chat, &calls(&[run("sleep 2")])).await;
+    client.until(|app| !tools(app).is_empty()).await;
+    let second = client.say(&chat, "and this").await;
+    client
+        .until(|app| app.delivery(&second) == Some(Delivery::Delivered))
+        .await;
+    client.until_idle(&chat).await;
+    assert_eq!(client.app.turns.len(), 1);
+    assert_eq!(client.app.said().last().unwrap(), "Done: and this");
+}
+
+/// Codex drops a message that it has not taken in when the turn is interrupted.
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn a_message_right_before_an_interrupt_is_not_lost() {
+    let (_model, _server, mut client, chat) = begin(0).await;
+    client.say(&chat, &calls(&[run("sleep 5")])).await;
+    client.until(|app| !tools(app).is_empty()).await;
+    let second = client.say(&chat, "still here").await;
+    let interrupt = Command::Interrupt(Interrupt {
+        chat_id: chat.clone(),
+    });
+    client.command(interrupt).await;
+    client
+        .until(|app| app.delivery(&second) == Some(Delivery::Delivered))
+        .await;
+    client.until(|app| ends(app).len() == 2).await;
+    client.until_idle(&chat).await;
+    assert_eq!(client.app.said(), ["Done: still here"]);
+}
+
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn codex_continues_after_its_process_is_killed() {
+    let (model, server, mut client, chat) = begin(20).await;
+    client.say(&chat, "count 100000").await;
+    client.until(|app| words(app) > 10).await;
+    server.kill_agent();
+    client.until(|app| ends(app).len() == 2).await;
+    client.until_idle(&chat).await;
+
+    assert_eq!(
+        client.app.turns_started_by(),
+        [TurnStart::Message, TurnStart::Recovery]
+    );
+    assert_eq!(
+        ends(&client.app),
+        [TurnEndReason::AgentLost, TurnEndReason::Finished]
+    );
+    assert!(client.app.said()[1].contains("You were interrupted"));
+    // It is the same conversation, and the user never sees Skipper's own message.
+    assert!(model.seen.lock().unwrap().contains("count 100000"));
+    let messages = client.app.items.values();
+    let messages = messages.filter(|item| matches!(item.content, ItemContent::UserMessage(_)));
+    assert_eq!(messages.count(), 1);
+}
+
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn a_lost_conversation_does_not_block_the_chat() {
+    let (_model, server, mut client, chat) = begin(0).await;
+    client.say(&chat, "one").await;
+    client.until_idle(&chat).await;
+    server.kill_agent();
+    std::fs::remove_dir_all(sessions(&server)).unwrap();
+
+    client.say(&chat, "two").await;
+    client.until(|app| app.said().len() == 2).await;
+    client.until_idle(&chat).await;
+    assert_eq!(client.app.said()[1], "Done: two");
+    assert!(told(&client.app, "does not remember it"));
+}
+
+/// Codex would not know what to continue with, so the user has to say it again.
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn a_turn_without_its_conversation_stops_and_says_so() {
+    let (_model, server, mut client, chat) = begin(20).await;
+    client.say(&chat, "count 100000").await;
+    client.until(|app| words(app) > 10).await;
+    std::fs::remove_dir_all(sessions(&server)).unwrap();
+    server.kill_agent();
+    client
+        .until(|app| app.status(&chat) == ChatStatus::Failed)
+        .await;
+    assert!(told(&client.app, "does not remember it"));
+    assert!(told(&client.app, "Send a message to try again"));
+
+    client.say(&chat, "hello").await;
+    client.until_idle(&chat).await;
+    assert_eq!(client.app.said().last().unwrap(), "Done: hello");
+}
+
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn an_error_of_the_model_ends_the_turn_with_its_reason() {
+    let (_model, _server, mut client, chat) = begin(0).await;
+    client.say(&chat, "fail").await;
+    client.until(|app| ends(app).len() == 1).await;
+    let end = client.app.turns.values().next().unwrap().end.clone();
+    let end = end.unwrap();
+    assert_eq!(end.reason, TurnEndReason::Failed);
+    assert!(end.message.unwrap().contains("The model said no"));
+}
+
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn settings_that_codex_cannot_read_are_explained() {
+    let (_model, _server, mut client, chat) = begin_with(0, "approval_policy = 7").await;
+    client.say(&chat, "hello").await;
+    client
+        .until(|app| app.status(&chat) == ChatStatus::Failed)
+        .await;
+    assert!(told(&client.app, "config.toml"));
+}

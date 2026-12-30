@@ -7,7 +7,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use skipper_protocol::{DeviceId, PairingLink};
-use skipper_server::claude_driver::{ClaudeDriver, TESTED_VERSION};
+use skipper_server::claude_driver::{self, ClaudeDriver};
+use skipper_server::codex_driver::{self, CodexDriver};
 use skipper_server::driver::Drivers;
 use skipper_server::fake_driver::FakeDriver;
 use skipper_server::identity::Identity;
@@ -46,6 +47,9 @@ enum Action {
         /// Where Claude Code is, if it is not in one of the usual places.
         #[arg(long)]
         claude: Option<PathBuf>,
+        /// Where Codex is, if it is not in one of the usual places.
+        #[arg(long)]
+        codex: Option<PathBuf>,
         /// Offer fake agents, for development. Give the path of skipper-fake-agent.
         #[arg(long)]
         fake_agent: Option<PathBuf>,
@@ -102,8 +106,16 @@ fn main() -> Result<()> {
             listen,
             name,
             claude,
+            codex,
             fake_agent,
-        } => tokio::runtime::Runtime::new()?.block_on(run(dir, listen, name, claude, fake_agent)),
+        } => tokio::runtime::Runtime::new()?.block_on(run(
+            dir,
+            listen,
+            name,
+            ClaudeDriver { program: claude },
+            CodexDriver { program: codex },
+            fake_agent,
+        )),
         Action::Pair { address } => pair(&dir, address),
         Action::Devices => {
             for device in Store::open(&dir.database())?.read(|tx| tx.devices(None))? {
@@ -127,7 +139,8 @@ async fn run(
     dir: DataDir,
     addresses: Vec<SocketAddr>,
     name: Option<String>,
-    claude: Option<PathBuf>,
+    claude: ClaudeDriver,
+    codex: CodexDriver,
     fake_agent: Option<PathBuf>,
 ) -> Result<()> {
     tracing_subscriber::fmt()
@@ -160,10 +173,14 @@ async fn run(
     })?;
 
     let mut drivers = Drivers::default();
-    drivers.add(ClaudeDriver {
-        program: claude.clone(),
+    drivers.add(claude.clone());
+    drivers.add(codex.clone());
+    tokio::spawn(async move {
+        let version = claude.version().await;
+        check_version("Claude Code", version, claude_driver::TESTED_VERSION);
+        let version = codex.version().await;
+        check_version("Codex", version, codex_driver::TESTED_VERSION);
     });
-    tokio::spawn(check_claude(ClaudeDriver { program: claude }));
     if let Some(program) = fake_agent {
         let program = program
             .canonicalize()
@@ -196,15 +213,15 @@ async fn run(
     }
 }
 
-/// Claude Code updates itself, and its scripted mode can change with it.
-async fn check_claude(driver: ClaudeDriver) {
-    match driver.version().await {
-        Ok(version) if version == TESTED_VERSION => info!("found Claude Code {version}"),
+/// Agents update themselves, and the way they are driven can change with it.
+fn check_version(name: &str, version: Result<String>, tested: &str) {
+    match version {
+        Ok(version) if version == tested => info!("found {name} {version}"),
         Ok(version) => warn!(
-            "found Claude Code {version}, but Skipper was tested with {TESTED_VERSION}. \
+            "found {name} {version}, but Skipper was tested with {tested}. \
              Most versions work, but look here first if something is odd."
         ),
-        Err(error) => warn!("Claude Code could not be started: {error:#}"),
+        Err(error) => warn!("{name} could not be started: {error:#}"),
     }
 }
 

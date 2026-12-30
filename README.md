@@ -33,10 +33,11 @@ scripts/generate-swift.sh
 UPDATE_FIXTURES=1 cargo test -p skipper-protocol
 ```
 
-Some tests run the real Claude Code against a stand-in for the model. They need Claude Code, but no account:
+Some tests run the real Claude Code and Codex against a stand-in for the model. They need those programs, but no account:
 
 ```sh
 cargo test -p skipper-server --test claude -- --ignored
+cargo test -p skipper-server --test codex -- --ignored
 ```
 
 To try the server without a real agent:
@@ -49,7 +50,7 @@ target/debug/skipper-server --data-dir /tmp/skipper pair   # in another terminal
 
 The second command prints a link that pairs one device. What the fake agent does depends on the message, such as `count 20`, `permission`, `subagent`, `question`, `shell` or `crash`.
 
-If Claude Code is installed and signed in, the server offers it too. `docs/server.md` says what it may do.
+If Claude Code or Codex is installed and signed in, the server offers it too. `docs/server.md` says what they may do.
 
 ### Mac app
 

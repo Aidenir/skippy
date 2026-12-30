@@ -201,7 +201,7 @@ impl Tx<'_> {
         };
         match drivers.find(&chat.agent_id) {
             Some(driver) if driver.agent().abilities.interrupt => {
-                self.add_input(&session.id, &driver.interrupt())?;
+                self.add_input(&session.id, &driver.interrupt(&session.driver_state))?;
                 Ok(CommandOutcome::Done)
             }
             _ => Ok(failed(

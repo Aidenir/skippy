@@ -9,7 +9,7 @@ use skipper_protocol::{
     TurnId, TurnStart, WorkStatus,
 };
 
-use crate::driver::{AgentEvent, Driver};
+use crate::driver::{AgentEvent, Beginning, Driver, Phase};
 use crate::store::{Tx, new_id};
 
 /// One run of an agent process.
@@ -102,20 +102,31 @@ impl Tx<'_> {
             [&chat.0],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
+        let folder = self.chat(chat)?.context("the chat is missing")?.folder;
+        let Beginning { state, input } = driver.begin(&folder, resume_id.as_deref());
         let session = Session {
             // Short, because it is part of a socket's path.
             id: new_id().split_off(20),
             chat_id: chat.clone(),
             agent_id: driver.agent().id,
             offset: 0,
-            driver_state: Value::Null,
+            driver_state: state,
         };
         self.run(
-            "INSERT INTO sessions (id, chat_id, agent_id, live) VALUES (?1, ?2, ?3, 1)",
-            params![session.id, chat.0, session.agent_id.0],
+            "INSERT INTO sessions (id, chat_id, agent_id, live, driver_state)
+             VALUES (?1, ?2, ?3, 1, ?4)",
+            params![
+                session.id,
+                chat.0,
+                session.agent_id.0,
+                session.driver_state.to_string()
+            ],
         )?;
+        if let Some(input) = input {
+            self.add_input(&session.id, &input)?;
+        }
         // The chat stays marked until a turn starts, so that a start that fails is noticed.
-        if recover && let Some(input) = driver.recover() {
+        if recover && let Some(input) = driver.recover(&session.driver_state) {
             self.add_input(&session.id, &input)?;
         }
         Ok((session, resume_id))
@@ -133,6 +144,9 @@ impl Tx<'_> {
 
     /// Queues the messages that this process has not been given yet.
     pub fn hand_over_messages(&self, session: &Session, driver: &dyn Driver) -> Result<()> {
+        if driver.phase(&session.driver_state) != Phase::Ready {
+            return Ok(());
+        }
         let waiting: Vec<Item> = self.many(
             "SELECT value FROM items
              WHERE chat_id = ?1 AND waiting AND session_id IS NOT ?2 ORDER BY position",
@@ -140,7 +154,8 @@ impl Tx<'_> {
         )?;
         for item in waiting {
             if let ItemContent::UserMessage(message) = &item.content {
-                self.add_input(&session.id, &driver.message(&item.id, &message.text))?;
+                let input = driver.message(&session.driver_state, &item.id, &message.text);
+                self.add_input(&session.id, &input)?;
             }
             self.run(
                 "UPDATE items SET session_id = ?2 WHERE id = ?1",
@@ -218,6 +233,14 @@ impl Tx<'_> {
                 self.end_turn(&session.chat_id, reason, message)
             }
             AgentEvent::MessageTaken { id } => self.take_message(session, &id),
+            AgentEvent::MessageLost { id } => {
+                self.run(
+                    "UPDATE items SET session_id = NULL WHERE id = ?1 AND session_id = ?2 AND waiting",
+                    [&id.0, &session.id],
+                )?;
+                Ok(())
+            }
+            AgentEvent::Send { input } => self.add_input(&session.id, &input),
             AgentEvent::Text {
                 key,
                 parent,
@@ -308,10 +331,13 @@ impl Tx<'_> {
         let Some(mut turn) = self.running_turn(chat)? else {
             return Ok(());
         };
-        self.withdraw(
-            "open AND chat_id = ?1 AND value ->> 'turnId' = ?2",
-            &[&chat.0, &turn.id.0],
-        )?;
+        // A subagent can go on after a normal end, and still needs its answer.
+        let condition = if reason == TurnEndReason::Finished {
+            "open AND chat_id = ?1 AND value ->> 'turnId' = ?2 AND value ->> 'subagentId' IS NULL"
+        } else {
+            "open AND chat_id = ?1 AND value ->> 'turnId' = ?2"
+        };
+        self.withdraw(condition, &[&chat.0, &turn.id.0])?;
         let unfinished: Vec<Item> = self.many(
             "SELECT value FROM items WHERE chat_id = ?1 AND unfinished
                  AND value ->> 'turnId' = ?2 ORDER BY position",
