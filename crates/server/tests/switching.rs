@@ -81,6 +81,27 @@ async fn an_agent_that_comes_back_only_hears_what_it_missed() {
 }
 
 #[tokio::test]
+async fn the_next_agent_can_read_files_that_were_attached_before() {
+    let (_server, mut client, chat) = begin(1).await;
+    client.send_files(&chat).await;
+    client.until_idle(&chat).await;
+    switch(&mut client, &chat, "fake-steering", false).await;
+    client
+        .until(|app| is_with(app, &chat, "fake-steering"))
+        .await;
+    let brief = briefs(&client.app).remove(0);
+    let (_, attached) = brief.split_once("attached these files:\n").unwrap();
+    let paths = attached.lines().map_while(|line| line.strip_prefix("- "));
+    let paths: Vec<&str> = paths
+        .map(|line| line.rsplit_once(": ").unwrap().1)
+        .collect();
+    assert_eq!(paths.len(), 2, "{brief}");
+    for path in paths {
+        assert!(std::path::Path::new(path).exists(), "{path}");
+    }
+}
+
+#[tokio::test]
 async fn the_next_agent_takes_over_when_the_turn_ends() {
     let (_server, mut client, chat) = begin(5).await;
     client.say(&chat, "count 100").await;

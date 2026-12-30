@@ -1,12 +1,13 @@
 //! Tells an agent what happened in a chat before it took over. No model writes this, so it
 //! costs nothing to make, and it stays short however long the chat is.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use rusqlite::params;
 use skipper_protocol::{AgentId, ChatId, Item, ItemContent, PlanStatus, Turn, TurnEndReason};
 
+use crate::paths::DataDir;
 use crate::store::Tx;
 
 const MAX_GOAL: usize = 2_000;
@@ -14,6 +15,8 @@ const MAX_MESSAGE: usize = 600;
 const MAX_MESSAGES: usize = 4_000;
 const MAX_REPLY: usize = 4_000;
 const MAX_FILES: usize = 40;
+const MAX_ATTACHED: usize = 10;
+const MAX_NAME: usize = 80;
 
 /// What the user calls an agent.
 fn name(agent: &AgentId) -> String {
@@ -42,16 +45,19 @@ fn indent(text: &str) -> String {
 struct Parts {
     asked: Vec<String>,
     reply: Option<String>,
+    /// What the user sent, with the places where it can be read.
+    attached: Vec<(String, PathBuf)>,
     files: Vec<String>,
     open_steps: Vec<String>,
     was_cut_off: bool,
 }
 
 impl Parts {
-    fn new(items: Vec<Item>, folder: &str, was_cut_off: bool) -> Self {
+    fn new(items: Vec<Item>, folder: &str, dir: &DataDir, was_cut_off: bool) -> Self {
         let mut parts = Self {
             asked: Vec::new(),
             reply: None,
+            attached: Vec::new(),
             files: Vec::new(),
             open_steps: Vec::new(),
             was_cut_off,
@@ -60,9 +66,11 @@ impl Parts {
             match item.content {
                 ItemContent::UserMessage(message) => {
                     let mut text = message.text;
-                    let names: Vec<_> = message.attachments.into_iter().map(|it| it.name).collect();
-                    if !names.is_empty() {
-                        text.push_str(&format!(" (with the files {})", names.join(", ")));
+                    let files = message.attachments.iter();
+                    let files = files.map(|file| (file.name.clone(), dir.attachment(file)));
+                    parts.attached.extend(files);
+                    if text.trim().is_empty() {
+                        text = "(only files)".into();
                     }
                     parts.asked.push(text);
                 }
@@ -129,6 +137,17 @@ impl Parts {
             }
             text.extend(later.into_iter().rev());
         }
+        if !self.attached.is_empty() {
+            text.push_str("\n\nThe user attached these files:");
+            let more = self.attached.len().saturating_sub(MAX_ATTACHED);
+            for (name, path) in &self.attached[more..] {
+                let name = shorten(name, MAX_NAME);
+                text.push_str(&format!("\n- {name}: {}", path.display()));
+            }
+            if more > 0 {
+                text.push_str(&format!("\n- and {more} others before them"));
+            }
+        }
         if !self.files.is_empty() {
             let more = self.files.len().saturating_sub(MAX_FILES);
             let files = self.files[more..].join("\n- ");
@@ -161,6 +180,7 @@ impl Tx<'_> {
         &self,
         chat: &ChatId,
         folder: &str,
+        dir: &DataDir,
         from: &AgentId,
         known: u64,
     ) -> Result<Option<String>> {
@@ -186,7 +206,7 @@ impl Tx<'_> {
         )?;
         let end = last.and_then(|turn| turn.end);
         let was_cut_off = end.is_some_and(|end| end.reason != TurnEndReason::Finished);
-        let parts = Parts::new(items, folder, was_cut_off);
+        let parts = Parts::new(items, folder, dir, was_cut_off);
         Ok(Some(parts.write(&name(from), known > 0)))
     }
 }
@@ -199,6 +219,7 @@ mod tests {
         Parts {
             asked: asked.iter().map(|text| (*text).to_owned()).collect(),
             reply: Some("I added it.".into()),
+            attached: vec![("plan.pdf".into(), "/data/1.pdf".into())],
             files: vec!["src/form.rs".into()],
             open_steps: vec!["Test it".into()],
             was_cut_off: false,
@@ -212,6 +233,7 @@ mod tests {
             "until now, Claude worked",
             "began with this message:\n  Build a form",
             "after that:\n- Make it blue",
+            "attached these files:\n- plan.pdf: /data/1.pdf",
             "changed these files:\n- src/form.rs",
             "were open:\n- Test it",
             "Claude wrote:\n  I added it.",
@@ -234,9 +256,10 @@ mod tests {
         let mut parts = parts(&vec![long.as_str(); 300]);
         parts.reply = Some(long.clone());
         parts.files = (0..500).map(|number| format!("{number}.rs")).collect();
+        parts.attached = vec![(long.clone(), "/data/1.pdf".into()); 50];
         parts.open_steps = vec![long; 20];
         let text = parts.write("Claude", false);
-        assert!(text.chars().count() < 13_000, "{}", text.chars().count());
+        assert!(text.chars().count() < 14_000, "{}", text.chars().count());
         assert!(text.contains("older messages are left out"));
         assert!(text.contains("499.rs"));
         assert!(!text.contains("\n- 1.rs"));

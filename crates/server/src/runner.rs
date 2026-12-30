@@ -116,7 +116,7 @@ impl Server {
         let detail = ending(&files);
         info!("chat {}: the agent ended: {detail}", chat.0);
         self.store
-            .write(|tx| tx.session_ended(&session, &detail, &self.drivers))?;
+            .write(|tx| tx.session_ended(&session, &detail, &self.drivers, &self.dir))?;
         let _ = std::fs::remove_dir_all(&files.0);
         Ok(())
     }
@@ -212,7 +212,7 @@ impl Server {
             .iter()
             .flat_map(|line| driver.read(&mut next.driver_state, line))
             .collect();
-        self.store.write(|tx| tx.apply(&next, events))?;
+        self.store.write(|tx| tx.apply(&next, events, &self.dir))?;
         *session = next;
         Ok(true)
     }

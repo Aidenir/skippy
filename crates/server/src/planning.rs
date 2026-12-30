@@ -75,8 +75,7 @@ pub fn tool_only_looks(tool: &str) -> bool {
 }
 
 fn looks(simple: &Simple) -> bool {
-    // `2>&1` reads as a file with the name 1.
-    let is_nothing = |file: &Word| ["1", "2", "/dev/null"].contains(&file.text.as_str());
+    let is_nothing = |file: &Word| file.text == "/dev/null" && !file.unsure;
     let Some((first, arguments)) = simple.words.split_first() else {
         return simple.files.iter().all(is_nothing);
     };
@@ -87,8 +86,7 @@ fn looks(simple: &Simple) -> bool {
     if ONLY_LOOK.contains(&first.text.as_str()) {
         return true;
     }
-    let could_write = |text: &&str| WRITES.iter().any(|option| text.starts_with(option));
-    if arguments.iter().any(|word| word.unsure) || texts.iter().any(could_write) {
+    if arguments.iter().any(|word| word.unsure) || texts.iter().any(|text| could_write(text)) {
         return false;
     }
     match first.text.as_str() {
@@ -101,6 +99,14 @@ fn looks(simple: &Simple) -> bool {
         }),
         _ => false,
     }
+}
+
+fn could_write(text: &str) -> bool {
+    // `--out=a` is enough for `--output=a`.
+    let name = text.split('=').next().unwrap_or_default();
+    let is_long = name.starts_with("--") && name.len() > 2;
+    let begins = |option: &&str| text.starts_with(option) || is_long && option.starts_with(name);
+    WRITES.iter().any(begins)
 }
 
 /// Whether this has the short option in it, also together with others as in `-uo`.
@@ -150,6 +156,8 @@ mod tests {
             "find . -name '*.rs' | sort | head",
             "sed -n '1,40p' src/main.rs",
             "cd src; pwd",
+            "ls a &>/dev/null; echo $?",
+            "ls a >/dev/null 2>&1 && echo yes 1>&2",
             "gh pr view 12",
             "git branch --show-current",
             "for f in a b; do cat $f; done",
@@ -164,6 +172,15 @@ mod tests {
             "touch a",
             "echo a > b",
             "cat a >> b",
+            "echo a &> b",
+            "echo a &>> b",
+            "echo a >& b",
+            "echo a >| b",
+            "echo a > 1",
+            "echo a &>1",
+            "echo a >&1b",
+            "sort --o=a b",
+            "git diff --out=a",
             "echo $(touch a)",
             "ls; rm a",
             "find . -delete",

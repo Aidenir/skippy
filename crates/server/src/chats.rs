@@ -161,7 +161,7 @@ impl Tx<'_> {
             }
             Command::AnswerRequest(answer) => self.answer_request(answer, drivers),
             Command::AnswerDecision(command) => self.answer_decision(command, drivers, dir),
-            Command::SwitchAgent(command) => self.switch_agent(command, drivers),
+            Command::SwitchAgent(command) => self.switch_agent(command, drivers, dir),
             Command::ContinueAutomaticWork(command) => {
                 self.continue_automatic_work(&command.agent_id, drivers, dir)
             }

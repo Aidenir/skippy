@@ -11,6 +11,7 @@ use skipper_protocol::{
 use crate::agent_events::Session;
 use crate::chats::{Affected, failed};
 use crate::driver::Drivers;
+use crate::paths::DataDir;
 use crate::store::{Tx, new_id, to_json};
 
 impl Tx<'_> {
@@ -18,6 +19,7 @@ impl Tx<'_> {
         &self,
         command: &SwitchAgent,
         drivers: &Drivers,
+        dir: &DataDir,
     ) -> Result<(CommandOutcome, Affected)> {
         let fail = |reason, message| Ok((failed(reason, message), Vec::new()));
         let Some(mut chat) = self.chat(&command.chat_id)? else {
@@ -45,7 +47,7 @@ impl Tx<'_> {
                 "SELECT 1 FROM chats WHERE id = ?1 AND recover",
                 [&chat.id.0],
             )?;
-            self.switch_now(chat, was_cut_off, drivers)?;
+            self.switch_now(chat, was_cut_off, drivers, dir)?;
             return done;
         };
         let Some(driver) = drivers.find(&session.agent_id) else {
@@ -113,6 +115,7 @@ impl Tx<'_> {
         mut chat: Chat,
         was_cut_off: bool,
         drivers: &Drivers,
+        dir: &DataDir,
     ) -> Result<()> {
         let Some(to) = chat.next_agent_id.take() else {
             return Ok(());
@@ -120,7 +123,7 @@ impl Tx<'_> {
         let from = std::mem::replace(&mut chat.agent_id, to.clone());
         let earlier = self.conversation(&chat.id, &to)?;
         let known = earlier.as_ref().map_or(0, |earlier| earlier.known);
-        let brief = self.brief(&chat.id, &chat.folder, &from, known)?;
+        let brief = self.brief(&chat.id, &chat.folder, dir, &from, known)?;
         let item = Item {
             id: ItemId(new_id()),
             chat_id: chat.id.clone(),
@@ -291,7 +294,7 @@ impl Tx<'_> {
     }
 
     /// An agent that lost its conversation needs the whole account, if others worked here.
-    pub(crate) fn brief_again(&self, chat: &ChatId) -> Result<()> {
+    pub(crate) fn brief_again(&self, chat: &ChatId, dir: &DataDir) -> Result<()> {
         let others: Option<String> = self
             .sql
             .query_row(
@@ -303,7 +306,7 @@ impl Tx<'_> {
             )
             .optional()?;
         if let (Some(from), Some(chat)) = (others, self.chat(chat)?) {
-            let brief = self.brief(&chat.id, &chat.folder, &AgentId(from), 0)?;
+            let brief = self.brief(&chat.id, &chat.folder, dir, &AgentId(from), 0)?;
             self.run(
                 "UPDATE chats SET brief = ?2 WHERE id = ?1",
                 params![chat.id.0, brief],

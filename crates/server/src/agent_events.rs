@@ -313,9 +313,9 @@ impl Tx<'_> {
 
     /// Saves what the agent did, together with how far its output was read, so that
     /// nothing is lost or handled twice when the server is killed.
-    pub fn apply(&self, session: &Session, events: Vec<AgentEvent>) -> Result<()> {
+    pub fn apply(&self, session: &Session, events: Vec<AgentEvent>, dir: &DataDir) -> Result<()> {
         for event in merge_text(events) {
-            self.apply_one(session, event)?;
+            self.apply_one(session, event, dir)?;
         }
         self.run(
             "UPDATE sessions SET read_offset = ?2, driver_state = ?3 WHERE id = ?1",
@@ -328,7 +328,7 @@ impl Tx<'_> {
         self.refresh_status(&session.chat_id)
     }
 
-    fn apply_one(&self, session: &Session, mut event: AgentEvent) -> Result<()> {
+    fn apply_one(&self, session: &Session, mut event: AgentEvent, dir: &DataDir) -> Result<()> {
         if let AgentEvent::MessageTaken { id }
         | AgentEvent::MessageReturned { id }
         | AgentEvent::MessageKept { id }
@@ -355,7 +355,7 @@ impl Tx<'_> {
                     "UPDATE chats SET resume_id = NULL, losses = 0 WHERE id = ?1",
                     [&session.chat_id.0],
                 )?;
-                self.brief_again(&session.chat_id)
+                self.brief_again(&session.chat_id, dir)
             }
             AgentEvent::TurnStarted { by } => self.start_turn(session, by),
             AgentEvent::TurnEnded { reason, message } => {
@@ -704,7 +704,13 @@ impl Tx<'_> {
 
     /// Settles everything after an agent's process ended. If it was cut off, it gets
     /// one new start. After a second time in a row, the user has to step in.
-    pub fn session_ended(&self, session: &Session, detail: &str, drivers: &Drivers) -> Result<()> {
+    pub fn session_ended(
+        &self,
+        session: &Session,
+        detail: &str,
+        drivers: &Drivers,
+        dir: &DataDir,
+    ) -> Result<()> {
         let was_recovering = self.exists(
             "SELECT 1 FROM chats WHERE id = ?1 AND recover",
             [&session.chat_id.0],
@@ -729,7 +735,7 @@ impl Tx<'_> {
         if let Some(chat) = self.chat(&session.chat_id)?
             && chat.next_agent_id.is_some()
         {
-            return self.switch_now(chat, was_running, drivers);
+            return self.switch_now(chat, was_running, drivers, dir);
         }
         if was_cut_off {
             self.after_loss(session, was_running, detail)?;

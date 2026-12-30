@@ -101,7 +101,7 @@ Claude Code marks this question as experimental. If it stops working after an up
 
 The user can give a chat to another agent. If one is working, the switch waits for the end of its turn, unless the user also interrupts it. Messages that it has not read go to the next one. `switching.rs` does this, and `brief.rs` writes what the new agent is told.
 
-- **The brief comes with the next message.** It has the first message, what the user wrote since, the files that were changed, the open steps of the plan and the last reply. No model writes it, long texts are shortened, and outputs are left out, because the agent can look those up. It stays below about 13,000 characters.
+- **The brief comes with the next message.** It has the first message, what the user wrote since, the attached files with their places, the files that were changed, the open steps of the plan and the last reply. No model writes it, long texts are shortened, and outputs are left out, because the agent can look those up. It stays below about 14,000 characters.
 - **An agent that comes back continues its own conversation**, and hears only what it missed. If that conversation is lost, it gets a brief of the whole chat.
 - **Choices belong to the agent.** Each keeps its model and effort in a chat, and starts with the user's defaults. Whether to plan first stays with the chat, unless the new agent cannot do that.
 - If the old agent's process died while it worked, the new one goes on with that work right away.
