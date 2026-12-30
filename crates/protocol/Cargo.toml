@@ -1,0 +1,18 @@
+[package]
+name = "skipper-protocol"
+description = "The messages Skipper's server and clients exchange"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+typeshare = "1.0.5"
+
+[dev-dependencies]
+serde_json = "1"
+
+[lints]
+workspace = true

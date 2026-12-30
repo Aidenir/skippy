@@ -1,0 +1,988 @@
+[
+  {
+    "type": "hello",
+    "data": {
+      "oldestProtocol": 1,
+      "newestProtocol": 1,
+      "challenge": "example-challenge"
+    }
+  },
+  {
+    "type": "paired",
+    "data": {
+      "deviceId": "device-1"
+    }
+  },
+  {
+    "type": "welcome",
+    "data": {
+      "serverName": "Example server",
+      "serverVersion": "0.1.0",
+      "logId": "log-1",
+      "agents": [
+        {
+          "id": "fake",
+          "name": "Fake agent",
+          "abilities": {
+            "interrupt": true,
+            "steer": false,
+            "resume": true
+          }
+        }
+      ]
+    }
+  },
+  {
+    "type": "refused",
+    "data": {
+      "reason": "pairingFailed"
+    }
+  },
+  {
+    "type": "snapshot",
+    "data": {
+      "cursor": {
+        "logId": "log-1",
+        "seq": 41
+      },
+      "chats": [
+        {
+          "id": "chat-1",
+          "title": "Fix the login page",
+          "agentId": "fake",
+          "folder": "/work/example",
+          "status": "needsYou",
+          "archived": false,
+          "context": {
+            "usedTokens": 12000,
+            "sizeTokens": 200000,
+            "cost": {
+              "amount": 0.25,
+              "currency": "USD"
+            }
+          },
+          "createdAt": 1800000000000,
+          "updatedAt": 1800000001000
+        }
+      ],
+      "runningTurns": [
+        {
+          "id": "turn-1",
+          "chatId": "chat-1",
+          "agentId": "fake",
+          "startedBy": "message",
+          "startedAt": 1800000000000,
+          "end": null
+        }
+      ],
+      "openRequests": [
+        {
+          "id": "request-1",
+          "chatId": "chat-1",
+          "turnId": "turn-1",
+          "subagentId": "item-5",
+          "toolCallId": "item-3",
+          "createdAt": 1800000000000,
+          "content": {
+            "type": "permission",
+            "data": {
+              "title": "Run npm test",
+              "options": [
+                {
+                  "id": "yes",
+                  "label": "Allow",
+                  "kind": "allowOnce"
+                },
+                {
+                  "id": "no",
+                  "label": "Reject",
+                  "kind": "rejectOnce"
+                }
+              ]
+            }
+          },
+          "state": {
+            "type": "open"
+          }
+        },
+        {
+          "id": "request-1",
+          "chatId": "chat-1",
+          "turnId": "turn-1",
+          "subagentId": "item-5",
+          "toolCallId": "item-3",
+          "createdAt": 1800000000000,
+          "content": {
+            "type": "questions",
+            "data": {
+              "questions": [
+                {
+                  "id": "q1",
+                  "text": "Which database?",
+                  "options": [
+                    {
+                      "id": "sqlite",
+                      "label": "SQLite",
+                      "description": "One file"
+                    }
+                  ],
+                  "allowsSeveral": false,
+                  "allowsText": true
+                }
+              ]
+            }
+          },
+          "state": {
+            "type": "open"
+          }
+        }
+      ]
+    }
+  },
+  {
+    "type": "caughtUp"
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 42,
+      "at": 1800000000000,
+      "change": {
+        "type": "chat",
+        "data": {
+          "id": "chat-1",
+          "title": "Fix the login page",
+          "agentId": "fake",
+          "folder": "/work/example",
+          "status": "idle",
+          "archived": false,
+          "context": {
+            "usedTokens": 12000,
+            "sizeTokens": 200000,
+            "cost": {
+              "amount": 0.25,
+              "currency": "USD"
+            }
+          },
+          "createdAt": 1800000000000,
+          "updatedAt": 1800000001000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 43,
+      "at": 1800000000000,
+      "change": {
+        "type": "turn",
+        "data": {
+          "id": "turn-1",
+          "chatId": "chat-1",
+          "agentId": "fake",
+          "startedBy": "agent",
+          "startedAt": 1800000000000,
+          "end": {
+            "reason": "agentLost",
+            "at": 1800000002000,
+            "message": null
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 44,
+      "at": 1800000000000,
+      "change": {
+        "type": "textAppended",
+        "data": {
+          "chatId": "chat-1",
+          "itemId": "item-2",
+          "text": " More"
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 45,
+      "at": 1800000000000,
+      "change": {
+        "type": "request",
+        "data": {
+          "id": "request-1",
+          "chatId": "chat-1",
+          "turnId": "turn-1",
+          "subagentId": "item-5",
+          "toolCallId": "item-3",
+          "createdAt": 1800000000000,
+          "content": {
+            "type": "permission",
+            "data": {
+              "title": "Run npm test",
+              "options": [
+                {
+                  "id": "yes",
+                  "label": "Allow",
+                  "kind": "allowOnce"
+                },
+                {
+                  "id": "no",
+                  "label": "Reject",
+                  "kind": "rejectOnce"
+                }
+              ]
+            }
+          },
+          "state": {
+            "type": "answered",
+            "data": {
+              "type": "permission",
+              "data": {
+                "optionId": "yes",
+                "note": null
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 46,
+      "at": 1800000000000,
+      "change": {
+        "type": "request",
+        "data": {
+          "id": "request-1",
+          "chatId": "chat-1",
+          "turnId": "turn-1",
+          "subagentId": "item-5",
+          "toolCallId": "item-3",
+          "createdAt": 1800000000000,
+          "content": {
+            "type": "questions",
+            "data": {
+              "questions": [
+                {
+                  "id": "q1",
+                  "text": "Which database?",
+                  "options": [
+                    {
+                      "id": "sqlite",
+                      "label": "SQLite",
+                      "description": "One file"
+                    }
+                  ],
+                  "allowsSeveral": false,
+                  "allowsText": true
+                }
+              ]
+            }
+          },
+          "state": {
+            "type": "answered",
+            "data": {
+              "type": "questions",
+              "data": {
+                "answers": [
+                  {
+                    "questionId": "q1",
+                    "optionIds": [
+                      "sqlite"
+                    ],
+                    "text": "In one file"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 47,
+      "at": 1800000000000,
+      "change": {
+        "type": "request",
+        "data": {
+          "id": "request-1",
+          "chatId": "chat-1",
+          "turnId": "turn-1",
+          "subagentId": "item-5",
+          "toolCallId": "item-3",
+          "createdAt": 1800000000000,
+          "content": {
+            "type": "permission",
+            "data": {
+              "title": "Run npm test",
+              "options": [
+                {
+                  "id": "yes",
+                  "label": "Allow",
+                  "kind": "allowOnce"
+                },
+                {
+                  "id": "no",
+                  "label": "Reject",
+                  "kind": "rejectOnce"
+                }
+              ]
+            }
+          },
+          "state": {
+            "type": "withdrawn"
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 48,
+      "at": 1800000000000,
+      "change": {
+        "type": "item",
+        "data": {
+          "id": "item-1",
+          "chatId": "chat-1",
+          "turnId": null,
+          "parentId": null,
+          "position": 1,
+          "createdAt": 1800000000000,
+          "content": {
+            "type": "userMessage",
+            "data": {
+              "text": "Hej! 👋 \"quotes\" and\nnew lines",
+              "delivery": "waiting"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 49,
+      "at": 1800000000000,
+      "change": {
+        "type": "item",
+        "data": {
+          "id": "item-2",
+          "chatId": "chat-1",
+          "turnId": "turn-1",
+          "parentId": null,
+          "position": 2,
+          "createdAt": 1800000000000,
+          "content": {
+            "type": "agentMessage",
+            "data": {
+              "text": "Done.",
+              "attachments": [
+                {
+                  "type": "text",
+                  "data": {
+                    "text": "2 files"
+                  }
+                },
+                {
+                  "type": "image",
+                  "data": {
+                    "mimeType": "image/png",
+                    "data": "iVBORw0KGgo="
+                  }
+                },
+                {
+                  "type": "link",
+                  "data": {
+                    "uri": "file:///work/example/a.txt",
+                    "name": "a.txt"
+                  }
+                },
+                {
+                  "type": "diff",
+                  "data": {
+                    "path": "/work/example/a.txt",
+                    "oldText": null,
+                    "newText": "hello\n"
+                  }
+                },
+                {
+                  "type": "other",
+                  "data": {
+                    "kind": "audio",
+                    "json": "{}"
+                  }
+                }
+              ],
+              "complete": true
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 50,
+      "at": 1800000000000,
+      "change": {
+        "type": "item",
+        "data": {
+          "id": "item-3",
+          "chatId": "chat-1",
+          "turnId": "turn-1",
+          "parentId": null,
+          "position": 3,
+          "createdAt": 1800000000000,
+          "content": {
+            "type": "toolCall",
+            "data": {
+              "name": "Read",
+              "title": "Read a.txt",
+              "kind": "read",
+              "status": "succeeded",
+              "content": [
+                {
+                  "type": "text",
+                  "data": {
+                    "text": "2 files"
+                  }
+                },
+                {
+                  "type": "image",
+                  "data": {
+                    "mimeType": "image/png",
+                    "data": "iVBORw0KGgo="
+                  }
+                },
+                {
+                  "type": "link",
+                  "data": {
+                    "uri": "file:///work/example/a.txt",
+                    "name": "a.txt"
+                  }
+                },
+                {
+                  "type": "diff",
+                  "data": {
+                    "path": "/work/example/a.txt",
+                    "oldText": null,
+                    "newText": "hello\n"
+                  }
+                },
+                {
+                  "type": "other",
+                  "data": {
+                    "kind": "audio",
+                    "json": "{}"
+                  }
+                }
+              ],
+              "locations": [
+                {
+                  "path": "/work/example/a.txt",
+                  "line": 3
+                }
+              ],
+              "inputJson": "{\"path\":\"a.txt\"}",
+              "outputJson": null
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 51,
+      "at": 1800000000000,
+      "change": {
+        "type": "item",
+        "data": {
+          "id": "item-4",
+          "chatId": "chat-1",
+          "turnId": "turn-1",
+          "parentId": null,
+          "position": 4,
+          "createdAt": 1800000000000,
+          "content": {
+            "type": "plan",
+            "data": {
+              "entries": [
+                {
+                  "text": "Read the code",
+                  "priority": "high",
+                  "status": "inProgress"
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 52,
+      "at": 1800000000000,
+      "change": {
+        "type": "item",
+        "data": {
+          "id": "item-5",
+          "chatId": "chat-1",
+          "turnId": "turn-1",
+          "parentId": null,
+          "position": 5,
+          "createdAt": 1800000000000,
+          "content": {
+            "type": "subagent",
+            "data": {
+              "title": "Search the tests",
+              "status": "running"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 53,
+      "at": 1800000000000,
+      "change": {
+        "type": "item",
+        "data": {
+          "id": "item-6",
+          "chatId": "chat-1",
+          "turnId": "turn-1",
+          "parentId": null,
+          "position": 6,
+          "createdAt": 1800000000000,
+          "content": {
+            "type": "shell",
+            "data": {
+              "command": "npm test",
+              "status": "failed",
+              "output": "1 failed\n",
+              "exitCode": 1
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 54,
+      "at": 1800000000000,
+      "change": {
+        "type": "item",
+        "data": {
+          "id": "item-7",
+          "chatId": "chat-1",
+          "turnId": "turn-1",
+          "parentId": null,
+          "position": 7,
+          "createdAt": 1800000000000,
+          "content": {
+            "type": "notice",
+            "data": {
+              "level": "warning",
+              "text": "The agent was restarted."
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 55,
+      "at": 1800000000000,
+      "change": {
+        "type": "item",
+        "data": {
+          "id": "item-8",
+          "chatId": "chat-1",
+          "turnId": "turn-1",
+          "parentId": "item-5",
+          "position": 8,
+          "createdAt": 1800000000000,
+          "content": {
+            "type": "thought",
+            "data": {
+              "text": "Looking",
+              "attachments": [],
+              "complete": false
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 56,
+      "at": 1800000000000,
+      "change": {
+        "type": "item",
+        "data": {
+          "id": "item-9",
+          "chatId": "chat-1",
+          "turnId": "turn-1",
+          "parentId": null,
+          "position": 9,
+          "createdAt": 1800000000000,
+          "content": {
+            "type": "other",
+            "data": {
+              "kind": "compaction",
+              "json": "{\"a\":1}"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "commandResult",
+    "data": {
+      "id": "command-1",
+      "outcome": {
+        "type": "done"
+      }
+    }
+  },
+  {
+    "type": "commandResult",
+    "data": {
+      "id": "command-1",
+      "outcome": {
+        "type": "chatCreated",
+        "data": {
+          "chatId": "chat-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "commandResult",
+    "data": {
+      "id": "command-1",
+      "outcome": {
+        "type": "messageSaved",
+        "data": {
+          "itemId": "item-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "commandResult",
+    "data": {
+      "id": "command-1",
+      "outcome": {
+        "type": "failed",
+        "data": {
+          "reason": "notFound",
+          "message": "That chat does not exist."
+        }
+      }
+    }
+  },
+  {
+    "type": "queryResult",
+    "data": {
+      "id": "query-1",
+      "outcome": {
+        "type": "chatItems",
+        "data": {
+          "chatId": "chat-1",
+          "items": [
+            {
+              "id": "item-1",
+              "chatId": "chat-1",
+              "turnId": null,
+              "parentId": null,
+              "position": 1,
+              "createdAt": 1800000000000,
+              "content": {
+                "type": "userMessage",
+                "data": {
+                  "text": "Hej! 👋 \"quotes\" and\nnew lines",
+                  "delivery": "waiting"
+                }
+              }
+            },
+            {
+              "id": "item-2",
+              "chatId": "chat-1",
+              "turnId": "turn-1",
+              "parentId": null,
+              "position": 2,
+              "createdAt": 1800000000000,
+              "content": {
+                "type": "agentMessage",
+                "data": {
+                  "text": "Done.",
+                  "attachments": [
+                    {
+                      "type": "text",
+                      "data": {
+                        "text": "2 files"
+                      }
+                    },
+                    {
+                      "type": "image",
+                      "data": {
+                        "mimeType": "image/png",
+                        "data": "iVBORw0KGgo="
+                      }
+                    },
+                    {
+                      "type": "link",
+                      "data": {
+                        "uri": "file:///work/example/a.txt",
+                        "name": "a.txt"
+                      }
+                    },
+                    {
+                      "type": "diff",
+                      "data": {
+                        "path": "/work/example/a.txt",
+                        "oldText": null,
+                        "newText": "hello\n"
+                      }
+                    },
+                    {
+                      "type": "other",
+                      "data": {
+                        "kind": "audio",
+                        "json": "{}"
+                      }
+                    }
+                  ],
+                  "complete": true
+                }
+              }
+            },
+            {
+              "id": "item-3",
+              "chatId": "chat-1",
+              "turnId": "turn-1",
+              "parentId": null,
+              "position": 3,
+              "createdAt": 1800000000000,
+              "content": {
+                "type": "toolCall",
+                "data": {
+                  "name": "Read",
+                  "title": "Read a.txt",
+                  "kind": "read",
+                  "status": "succeeded",
+                  "content": [
+                    {
+                      "type": "text",
+                      "data": {
+                        "text": "2 files"
+                      }
+                    },
+                    {
+                      "type": "image",
+                      "data": {
+                        "mimeType": "image/png",
+                        "data": "iVBORw0KGgo="
+                      }
+                    },
+                    {
+                      "type": "link",
+                      "data": {
+                        "uri": "file:///work/example/a.txt",
+                        "name": "a.txt"
+                      }
+                    },
+                    {
+                      "type": "diff",
+                      "data": {
+                        "path": "/work/example/a.txt",
+                        "oldText": null,
+                        "newText": "hello\n"
+                      }
+                    },
+                    {
+                      "type": "other",
+                      "data": {
+                        "kind": "audio",
+                        "json": "{}"
+                      }
+                    }
+                  ],
+                  "locations": [
+                    {
+                      "path": "/work/example/a.txt",
+                      "line": 3
+                    }
+                  ],
+                  "inputJson": "{\"path\":\"a.txt\"}",
+                  "outputJson": null
+                }
+              }
+            },
+            {
+              "id": "item-4",
+              "chatId": "chat-1",
+              "turnId": "turn-1",
+              "parentId": null,
+              "position": 4,
+              "createdAt": 1800000000000,
+              "content": {
+                "type": "plan",
+                "data": {
+                  "entries": [
+                    {
+                      "text": "Read the code",
+                      "priority": "high",
+                      "status": "inProgress"
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "id": "item-5",
+              "chatId": "chat-1",
+              "turnId": "turn-1",
+              "parentId": null,
+              "position": 5,
+              "createdAt": 1800000000000,
+              "content": {
+                "type": "subagent",
+                "data": {
+                  "title": "Search the tests",
+                  "status": "running"
+                }
+              }
+            },
+            {
+              "id": "item-6",
+              "chatId": "chat-1",
+              "turnId": "turn-1",
+              "parentId": null,
+              "position": 6,
+              "createdAt": 1800000000000,
+              "content": {
+                "type": "shell",
+                "data": {
+                  "command": "npm test",
+                  "status": "failed",
+                  "output": "1 failed\n",
+                  "exitCode": 1
+                }
+              }
+            },
+            {
+              "id": "item-7",
+              "chatId": "chat-1",
+              "turnId": "turn-1",
+              "parentId": null,
+              "position": 7,
+              "createdAt": 1800000000000,
+              "content": {
+                "type": "notice",
+                "data": {
+                  "level": "warning",
+                  "text": "The agent was restarted."
+                }
+              }
+            },
+            {
+              "id": "item-8",
+              "chatId": "chat-1",
+              "turnId": "turn-1",
+              "parentId": "item-5",
+              "position": 8,
+              "createdAt": 1800000000000,
+              "content": {
+                "type": "thought",
+                "data": {
+                  "text": "Looking",
+                  "attachments": [],
+                  "complete": false
+                }
+              }
+            },
+            {
+              "id": "item-9",
+              "chatId": "chat-1",
+              "turnId": "turn-1",
+              "parentId": null,
+              "position": 9,
+              "createdAt": 1800000000000,
+              "content": {
+                "type": "other",
+                "data": {
+                  "kind": "compaction",
+                  "json": "{\"a\":1}"
+                }
+              }
+            }
+          ],
+          "hasMore": true
+        }
+      }
+    }
+  },
+  {
+    "type": "queryResult",
+    "data": {
+      "id": "query-1",
+      "outcome": {
+        "type": "devices",
+        "data": {
+          "devices": [
+            {
+              "id": "device-1",
+              "name": "Example Mac",
+              "pairedAt": 1800000000000,
+              "lastUsedAt": null,
+              "isThisDevice": true
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "type": "queryResult",
+    "data": {
+      "id": "query-1",
+      "outcome": {
+        "type": "failed",
+        "data": {
+          "reason": "notFound",
+          "message": "That chat does not exist."
+        }
+      }
+    }
+  }
+]

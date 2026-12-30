@@ -1,0 +1,192 @@
+[
+  {
+    "type": "pair",
+    "data": {
+      "code": "example-code",
+      "deviceName": "Example Mac",
+      "publicKey": "BAEC"
+    }
+  },
+  {
+    "type": "signIn",
+    "data": {
+      "deviceId": "device-1",
+      "protocol": 1,
+      "signature": "MEUC"
+    }
+  },
+  {
+    "type": "subscribe",
+    "data": {
+      "after": null
+    }
+  },
+  {
+    "type": "subscribe",
+    "data": {
+      "after": {
+        "logId": "log-1",
+        "seq": 41
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-0",
+      "command": {
+        "type": "createChat",
+        "data": {
+          "agentId": "fake",
+          "folder": "/work/example",
+          "title": null
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-1",
+      "command": {
+        "type": "renameChat",
+        "data": {
+          "chatId": "chat-1",
+          "title": "New title"
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-2",
+      "command": {
+        "type": "archiveChat",
+        "data": {
+          "chatId": "chat-1",
+          "archived": true
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-3",
+      "command": {
+        "type": "sendMessage",
+        "data": {
+          "chatId": "chat-1",
+          "text": "Hello"
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-4",
+      "command": {
+        "type": "interrupt",
+        "data": {
+          "chatId": "chat-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-5",
+      "command": {
+        "type": "answerRequest",
+        "data": {
+          "requestId": "request-1",
+          "answer": {
+            "type": "permission",
+            "data": {
+              "optionId": "yes",
+              "note": null
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-6",
+      "command": {
+        "type": "answerRequest",
+        "data": {
+          "requestId": "request-2",
+          "answer": {
+            "type": "questions",
+            "data": {
+              "answers": [
+                {
+                  "questionId": "q1",
+                  "optionIds": [
+                    "sqlite"
+                  ],
+                  "text": "In one file"
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-7",
+      "command": {
+        "type": "removeDevice",
+        "data": {
+          "deviceId": "device-2"
+        }
+      }
+    }
+  },
+  {
+    "type": "query",
+    "data": {
+      "id": "query-0",
+      "query": {
+        "type": "chatItems",
+        "data": {
+          "chatId": "chat-1",
+          "before": 200,
+          "limit": 50
+        }
+      }
+    }
+  },
+  {
+    "type": "query",
+    "data": {
+      "id": "query-1",
+      "query": {
+        "type": "chatItems",
+        "data": {
+          "chatId": "chat-1",
+          "before": null,
+          "limit": 50
+        }
+      }
+    }
+  },
+  {
+    "type": "query",
+    "data": {
+      "id": "query-2",
+      "query": {
+        "type": "devices"
+      }
+    }
+  }
+]
