@@ -81,6 +81,7 @@ pub struct CheckRun {
     pub started_at: Option<&'static str>,
     pub completed_at: Option<&'static str>,
     pub app: &'static str,
+    pub workflow: &'static str,
     pub suite_status: &'static str,
 }
 
@@ -93,6 +94,7 @@ impl CheckRun {
             started_at: Some("2026-12-30T10:00:00Z"),
             completed_at: Some("2026-12-30T10:01:00Z"),
             app: "github-actions",
+            workflow: "W_1",
             suite_status: "COMPLETED",
         }
     }
@@ -441,7 +443,7 @@ impl Pull {
                     "status": check.suite_status,
                     "app": { "slug": check.app },
                     "workflowRun": (check.app == "github-actions")
-                        .then(|| json!({ "event": "push", "workflow": { "name": "Checks" } })),
+                        .then(|| json!({ "event": "push", "workflow": { "id": check.workflow } })),
                 },
             })
         });

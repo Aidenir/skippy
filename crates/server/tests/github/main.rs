@@ -163,6 +163,15 @@ async fn checks_with_the_same_name_stay_apart() {
         blockers(|it| it.checks = two_apps).await,
         [Blocker::ChecksFailed]
     );
+    let other_workflow = CheckRun {
+        workflow: "W_2",
+        ..CheckRun::done("test", "SUCCESS")
+    };
+    let two_workflows = vec![CheckRun::done("test", "FAILURE"), other_workflow];
+    assert_eq!(
+        blockers(|it| it.checks = two_workflows).await,
+        [Blocker::ChecksFailed]
+    );
     let with_status = |it: &mut Pull| {
         it.checks = vec![from("one", "FAILURE")];
         it.statuses = vec![("test", "SUCCESS")];

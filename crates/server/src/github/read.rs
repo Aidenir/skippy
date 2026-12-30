@@ -207,7 +207,7 @@ struct WorkflowRun {
 
 #[derive(Deserialize)]
 struct Workflow {
-    name: String,
+    id: String,
 }
 
 impl PullRequestNode {
@@ -394,7 +394,7 @@ fn checks(contexts: Vec<Context>) -> (Vec<Check>, bool) {
                 let (workflow, event) = match check_suite.workflow_run {
                     Some(run) => {
                         unfinished |= check_suite.status != "COMPLETED";
-                        (run.workflow.name, run.event)
+                        (run.workflow.id, run.event)
                     }
                     None => Default::default(),
                 };
