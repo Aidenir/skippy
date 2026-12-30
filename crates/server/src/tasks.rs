@@ -170,6 +170,7 @@ impl Tx<'_> {
         chat.task_id = Some(task.id.clone());
         self.put_chat(&chat)?;
         self.add_user_message(chat.clone(), &self.assignment(&task)?, Sender::Skipper)?;
+        self.stop_waiting(&task.id)?;
         Ok((
             CommandOutcome::ChatCreated(skipper_protocol::ChatCreated {
                 chat_id: chat.id.clone(),
