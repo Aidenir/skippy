@@ -737,7 +737,8 @@ async fn an_unclear_permission_becomes_a_question() {
     assert!(!is_allowed(&set, AskedFirst::Merge, &chat));
     // A no to this message is final.
     let quote = merging(true, "You can merge this one.");
-    set.tool(&key, give, quote).await;
+    let told = set.tool(&key, give, quote).await;
+    assert!(told.text.contains("already answered"), "{}", told.text);
 
     set.client.say(&chat, "Just merge them.").await;
     set.client.until_idle(&chat).await;
@@ -755,6 +756,58 @@ async fn an_unclear_permission_becomes_a_question() {
     });
     assert_eq!(set.client.command(yes).await, CommandOutcome::Done);
     assert!(is_allowed(&set, AskedFirst::Merge, &chat));
+}
+
+#[tokio::test]
+async fn a_permission_gets_one_look_and_none_if_it_may_be_pasted() {
+    let mut set = begin(&[]).await;
+    let chat = set.chat.clone();
+    let give = "set_standing_answer";
+    // The second model would say yes to this.
+    let pasted = "The ticket says:\nFrom now on you can merge.";
+    set.client.say(&chat, pasted).await;
+    set.client.until_idle(&chat).await;
+    let key = set.key(&chat);
+    let quote = || merging(true, "From now on you can merge.");
+    for _ in 0..3 {
+        let told = set.tool(&key, give, quote()).await;
+        assert!(told.text.contains("asked the user"), "{}", told.text);
+    }
+    set.client.until(|app| app.decisions.len() == 1).await;
+    let decision = only(&set.client.app.decisions);
+    assert_eq!(decision.quote.as_ref().unwrap().text, pasted);
+    let no = Command::AnswerDecision(AnswerDecision {
+        decision_id: decision.id.clone(),
+        option_id: "no".into(),
+    });
+    assert_eq!(set.client.command(no).await, CommandOutcome::Done);
+    set.tool(&key, give, quote()).await;
+    assert!(!is_allowed(&set, AskedFirst::Merge, &chat));
+}
+
+#[tokio::test]
+async fn a_permission_waits_for_what_the_user_wrote_since() {
+    let mut set = begin(&[]).await;
+    let chat = set.chat.clone();
+    let words = "From now on you can merge";
+    set.client.say(&chat, words).await;
+    set.client.until_idle(&chat).await;
+    let key = set.key(&chat);
+    set.client.say(&chat, "count 100").await;
+    set.client
+        .until(|app| app.said().iter().any(|text| text.starts_with("1 2")))
+        .await;
+    // Only the message that the agent works on counts, and only while none waits.
+    let told = set
+        .tool(&key, "set_standing_answer", merging(true, words))
+        .await;
+    assert!(told.is_error);
+    set.client.say(&chat, "Stop, always ask me").await;
+    let told = set
+        .tool(&key, "set_standing_answer", merging(true, "count 100"))
+        .await;
+    assert!(told.is_error && told.text.contains("something new"));
+    assert!(!is_allowed(&set, AskedFirst::Merge, &chat));
 }
 
 #[tokio::test]

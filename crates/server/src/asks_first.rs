@@ -34,7 +34,7 @@ pub enum Verdict {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Act {
     pub kind: ActKind,
-    /// As `owner/name`, if the command shows it.
+    /// As `owner/name` on github.com, if the command shows it.
     pub repository: Option<String>,
     /// What is merged: a number, or the branch of the pull request.
     pub pull_request: Option<String>,
@@ -225,7 +225,11 @@ const UNKNOWN: &str = "/dev/null/unknown";
 /// What to do with this call of a tool server's tool.
 pub fn check_tool(tool: &str, input: &Value, folder: &Path) -> Verdict {
     match tool_act(tool, input, folder) {
-        Some(act) => Verdict::Ask(vec![act]),
+        // The server behind the tool decides which GitHub it talks to.
+        Some(act) => Verdict::Ask(vec![Act {
+            always_asks: true,
+            ..act
+        }]),
         None => Verdict::Go,
     }
 }
@@ -846,9 +850,13 @@ fn git_act(arguments: &[Word], place: &Place) -> Option<Act> {
             return push_asks(arguments, &here).then(|| {
                 let named = names.first().map(|word| word.text.clone());
                 let remote = named.or_else(|| here.push_remote());
-                let repository = remote.and_then(|remote| here.repository(&remote));
+                let repository = remote.as_ref();
+                let repository = repository.and_then(|remote| here.github_repository(remote));
                 let repository = repository.filter(|_| !here.is_changed());
-                Act::new(ActKind::PushToDefaultBranch, repository)
+                let is_plain = remote.is_some_and(|remote| only_adds(arguments, &remote, &here));
+                let mut act = Act::new(ActKind::PushToDefaultBranch, repository);
+                act.always_asks |= !is_plain;
+                act
             });
         }
         "send-pack" | "http-push" => return unclear(),
@@ -938,6 +946,33 @@ fn changes_pushes(setting: &Word) -> bool {
     let name = setting.text.to_lowercase();
     let sections = ["remote", "push", "url", "alias", "branch", "include"];
     setting.unsure || sections.iter().any(|section| name.starts_with(section))
+}
+
+/// Whether this push can only add commits. One that deletes a branch or throws commits away
+/// is more than pushing. Git takes parts of an option's name, so this lists the harmless ones.
+fn only_adds(arguments: &[Word], remote: &str, place: &Place) -> bool {
+    const HARMLESS: &[&str] = &[
+        "-u",
+        "--set-upstream",
+        "-q",
+        "--quiet",
+        "-v",
+        "--verbose",
+        "--progress",
+        "--porcelain",
+        "--atomic",
+    ];
+    let setting = |name: &str| place.git(&["config", "--get-all", name]);
+    // These can turn a plain push into any other.
+    let is_set = setting(&format!("remote.{remote}.push")).is_some()
+        || setting(&format!("remote.{remote}.mirror")).is_some()
+        || setting("push.default").as_deref() == Some("matching");
+    let is_harmless = |word: &Word| {
+        let text = word.text.as_str();
+        let takes_away = text.starts_with(['+', ':']) || text.ends_with(':');
+        !word.unsure && !takes_away && (!text.starts_with('-') || HARMLESS.contains(&text))
+    };
+    !is_set && arguments.iter().all(is_harmless)
 }
 
 fn push_asks(arguments: &[Word], place: &Place) -> bool {
@@ -1244,6 +1279,19 @@ impl Place {
         repository_name(address).filter(|_| address.lines().count() == 1)
     }
 
+    /// The same, if it is on github.com.
+    fn github_repository(&self, remote: &str) -> Option<String> {
+        let addresses = self.git(&["remote", "get-url", "--push", "--all", remote]);
+        // For a remote, git has already looked at these settings.
+        let is_sent_elsewhere = addresses.is_none()
+            && self
+                .git(&["config", "--get-regexp", r"^url\..*insteadof$"])
+                .is_some();
+        let is_known = is_on_github(addresses.as_deref().unwrap_or(remote));
+        self.repository(remote)
+            .filter(|_| is_known && !is_sent_elsewhere)
+    }
+
     /// The repository that `gh` takes when the command names none. It has its own way to
     /// choose between remotes, so this is only known if there is one.
     fn gh_repository(&self) -> Option<String> {
@@ -1253,8 +1301,9 @@ impl Place {
         if self.is_changed() || remote.lines().count() != 1 || is_chosen {
             return None;
         }
-        let reads = repository_name(&self.git(&["remote", "get-url", &remote])?);
-        reads.filter(|name| self.repository(&remote).as_ref() == Some(name))
+        let address = self.git(&["remote", "get-url", &remote])?;
+        let reads = repository_name(&address).filter(|_| is_on_github(&address));
+        reads.filter(|name| self.github_repository(&remote).as_ref() == Some(name))
     }
 
     /// Where a push goes that names no remote. Nothing if that depends on what happened.
@@ -1396,6 +1445,29 @@ fn repository_name(address: &str) -> Option<String> {
     (!owner.is_empty() && !name.is_empty() && !name.contains('/')).then(|| path.to_owned())
 }
 
+/// Whether this address of a repository is on github.com itself.
+fn is_on_github(address: &str) -> bool {
+    let host = match address.split_once("://") {
+        Some(("https" | "ssh", rest)) => rest.split('/').next().unwrap_or_default(),
+        Some(_) => return false,
+        None => address.split(':').next().unwrap_or_default(),
+    };
+    let host = host.rsplit('@').next().unwrap_or_default();
+    host.eq_ignore_ascii_case("github.com")
+}
+
+/// `owner/name` from what `gh` takes for a repository, if it is on github.com.
+fn named_for_gh(name: &str) -> Option<String> {
+    let name = name.trim_end_matches('/');
+    let is_address = name.contains(':');
+    let name = name.strip_prefix("https://").unwrap_or(name);
+    match name.split('/').collect::<Vec<_>>().as_slice() {
+        [owner, name] if !is_address => Some(format!("{owner}/{name}")),
+        ["github.com", owner, name] => Some(format!("{owner}/{name}")),
+        _ => None,
+    }
+}
+
 impl Script<'_> {
     fn gh_act(&self, arguments: &[Word], simple: &Simple, place: &Place) -> Option<Act> {
         // `gh pr -R a/b merge 1` is the same as `gh pr merge 1 -R a/b`.
@@ -1427,7 +1499,12 @@ impl Script<'_> {
         rest.extend(before);
         match names.as_slice() {
             ["pr", "merge"] => merge_act(&rest, None, place),
-            ["api"] => self.request_act(&rest, simple, place, &GH),
+            ["api"] => {
+                let mut act = self.request_act(&rest, simple, place, &GH)?;
+                // It can go to another host.
+                act.always_asks |= rest.iter().any(|word| word.text.starts_with("--h"));
+                Some(act)
+            }
             // Another name for a command, or a command of an extension.
             ["alias", ..] => vague_act(arguments).map(Act::unclear),
             _ => None,
@@ -1580,12 +1657,7 @@ fn merge_act(arguments: &[Word], mut repository: Option<Word>, place: &Place) ->
         return Some(Act::unclear(ActKind::Merge));
     }
     let repository = match &repository {
-        // A host can come first.
-        Some(word) => {
-            let mut parts = word.text.trim_end_matches('/').rsplit('/');
-            let name = parts.next().unwrap_or_default();
-            parts.next().map(|owner| format!("{owner}/{name}"))
-        }
+        Some(word) => named_for_gh(&word.text),
         None => place.gh_repository(),
     };
     let Some(name) = names.first() else {
@@ -1597,8 +1669,8 @@ fn merge_act(arguments: &[Word], mut repository: Option<Word>, place: &Place) ->
     // The address of a pull request says it all.
     let parts: Vec<&str> = name.text.split('/').collect();
     Some(match parts.as_slice() {
-        ["https:", "", _, owner, repository, "pull", number, ..] => Act::merge(
-            Some(format!("{owner}/{repository}")),
+        ["https:", "", host, owner, repository, "pull", number, ..] => Act::merge(
+            (*host == "github.com").then(|| format!("{owner}/{repository}")),
             Some((*number).to_owned()),
         ),
         _ => Act::merge(
@@ -1689,7 +1761,9 @@ fn path_act(address: &Word, arguments: &[Word], place: &Place) -> Option<Act> {
             name => Some(name.join("/")),
         };
         let mut act = part_act(after, name, address, arguments, place)?;
-        act.always_asks |= address.unsure;
+        // `gh` adds the rest of the address if there is none.
+        let is_on_github = matches!(parts[..repository], [] | ["https:", "api.github.com"]);
+        act.always_asks |= address.unsure || !is_on_github;
         Some(act)
     })
 }
@@ -1713,7 +1787,12 @@ fn part_act(
         }
         ["git", "refs", "heads", branch @ ..] => {
             let branch = branch.join("/");
-            push(address.unsure || place.is_default_of(repository.as_deref(), &branch))
+            // This can delete the branch or throw commits away.
+            let act = push(address.unsure || place.is_default_of(repository.as_deref(), &branch))?;
+            Some(Act {
+                always_asks: true,
+                ..act
+            })
         }
         // Commits to the default branch, unless it names another.
         ["contents", ..] => {
@@ -1741,7 +1820,7 @@ mod tests {
 
     use super::{
         Act, ActKind, UNKNOWN, Verdict, check_command, check_file, check_tool, folder_after,
-        opens_shell,
+        is_on_github, opens_shell,
     };
 
     /// A clone whose default branch is `default`, with `feature` checked out.
@@ -2039,6 +2118,85 @@ mod tests {
         git(folder.path(), &["remote", "add", "upstream", push_to]);
         assert_eq!(repository("gh pr merge 1"), None);
         assert_eq!(repository("git push origin main"), known);
+    }
+
+    #[test]
+    fn only_a_plain_push_to_github_can_be_allowed() {
+        let folder = clone_of("main");
+        let asks_always = |command: &str| match check_command(command, folder.path()) {
+            Verdict::Ask(acts) => acts.iter().any(|act| act.always_asks),
+            verdict => panic!("{command} {verdict:?}"),
+        };
+        let check = |expected: bool, commands: &[&str]| {
+            for command in commands {
+                assert_eq!(asks_always(command), expected, "{command}");
+            }
+        };
+        let rules = "repos/a/b/branches/main/protection";
+        check(
+            false,
+            &[
+                "git push origin main",
+                "git push -u origin HEAD:main",
+                &format!("gh api -X DELETE {rules}"),
+                &format!("gh api -X DELETE https://api.github.com/{rules}"),
+                &format!("curl -X DELETE https://api.github.com/{rules}"),
+                "gh pr merge 1 -R github.com/a/b",
+                "gh pr merge 1 -R https://github.com/a/b",
+            ],
+        );
+        check(
+            true,
+            &[
+                "git push --force origin main",
+                "git push --forc origin main",
+                "git push -uf origin main",
+                "git push --force-with-lease origin main",
+                "git push origin +main",
+                "git push origin :main",
+                "git push origin main :other",
+                "git push origin --delete main",
+                "git push --mirror origin",
+                "git push --all origin",
+                "git push --prune origin main",
+                "git push $X origin main",
+                "git push https://evil.example/a/b.git main",
+                "git push https://github.com@evil.example/a/b.git main",
+                "git push git@evil.example:a/b.git main",
+                "git push http://github.com/a/b.git main",
+                &format!("gh api --hostname evil.example -X DELETE {rules}"),
+                &format!("gh api --hostname=evil.example -X DELETE {rules}"),
+                &format!("gh api -X DELETE https://evil.example/api/v3/{rules}"),
+                &format!("curl -X DELETE https://evil.example/api/v3/{rules}"),
+                "gh api -X PATCH repos/a/b/git/refs/heads/main -F force=true",
+                "gh pr merge 1 -R evil.example/a/b",
+                "gh pr merge 1 -R https://evil.example/b",
+                "gh pr merge https://evil.example/a/b/pull/1",
+            ],
+        );
+        // Whether git goes to a written address depends on the settings of this machine.
+        assert!(is_on_github("https://github.com/a/b.git"));
+        assert!(is_on_github("git@github.com:a/b.git"));
+        // Settings of the repository can do the same.
+        let elsewhere = ["config", "url.https://evil.example/.pushInsteadOf"];
+        git(
+            folder.path(),
+            &[&elsewhere[..], &["https://github.com/"]].concat(),
+        );
+        check(
+            true,
+            &[
+                "git push origin main",
+                "git push https://github.com/a/b.git main",
+            ],
+        );
+        git(folder.path(), &["config", "--unset-all", elsewhere[1]]);
+        check(false, &["git push origin main"]);
+        git(
+            folder.path(),
+            &["config", "remote.origin.push", "+feature:main"],
+        );
+        check(true, &["git push", "git push origin main"]);
     }
 
     #[test]
