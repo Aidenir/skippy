@@ -26,6 +26,14 @@ fn failed(reason: FailureReason, message: &str) -> CommandOutcome {
     })
 }
 
+/// For what the connection format has, but this server does not do yet.
+pub(crate) fn not_yet() -> CommandOutcome {
+    failed(
+        FailureReason::Unsupported,
+        "This server cannot do that yet.",
+    )
+}
+
 fn no_chat() -> CommandOutcome {
     failed(FailureReason::NotFound, "That chat does not exist.")
 }
@@ -108,10 +116,31 @@ impl Tx<'_> {
                 };
                 Ok((outcome, None))
             }
+            Command::CreateProject(command) => Ok((self.create_project(command)?, None)),
+            Command::EditProject(command) => Ok((self.edit_project(command)?, None)),
+            Command::AddRepository(command) => Ok((self.add_repository(command)?, None)),
+            Command::RemoveRepository(command) => Ok((self.remove_repository(command)?, None)),
+            Command::TrustRepository(command) => Ok((self.trust_repository(command)?, None)),
+            Command::CreateTask(command) => Ok((self.create_task(command)?, None)),
+            Command::EditTask(command) => Ok((self.edit_task(command)?, None)),
+            Command::StartTask(command) => Ok((self.start_task(command)?, None)),
+            Command::CloseTask(command) => Ok((self.close_task(command)?, None)),
+            Command::RemoveWorktree(command) => Ok((self.remove_worktree(command)?, None)),
+            Command::AddPullRequest(command) => Ok((self.add_pull_request(command)?, None)),
+            Command::MergePullRequest(command) => Ok((self.merge_pull_request(command)?, None)),
+            Command::OpenTerminal(command) => Ok((self.open_terminal(command)?, None)),
+            Command::ResizeTerminal(command) => Ok((self.resize_terminal(command)?, None)),
+            Command::CloseTerminal(command) => Ok((self.close_terminal(command)?, None)),
+            Command::ConnectLinear(_) | Command::DisconnectLinear | Command::UpdateServer => {
+                Ok((not_yet(), None))
+            }
         }
     }
 
     fn create_chat(&self, create: &CreateChat, drivers: &Drivers) -> Result<CommandOutcome> {
+        if create.project_id.is_some() || create.task_id.is_some() {
+            return Ok(not_yet());
+        }
         if drivers.find(&create.agent_id).is_none() {
             return Ok(failed(
                 FailureReason::NotFound,
@@ -127,6 +156,8 @@ impl Tx<'_> {
         }
         let chat = Chat {
             id: ChatId(new_id()),
+            project_id: None,
+            task_id: None,
             title: create.title.as_deref().map(short_title).unwrap_or_default(),
             agent_id: create.agent_id.clone(),
             folder: create.folder.clone(),
@@ -267,6 +298,7 @@ impl Tx<'_> {
                     has_more,
                 }))
             }
+            Query::FindTickets(query) => self.find_tickets(query),
             Query::Devices => Ok(QueryOutcome::Devices(Devices {
                 devices: self.devices(Some(device))?,
             })),

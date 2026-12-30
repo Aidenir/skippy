@@ -55,6 +55,61 @@ pub struct QueryId(pub String);
 #[serde(transparent)]
 pub struct LogId(pub String);
 
+/// Identifies a project.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ProjectId(pub String);
+
+/// Identifies a repository's folder on this server.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct RepositoryId(pub String);
+
+/// Identifies a task.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TaskId(pub String);
+
+/// The id Linear gave a ticket. Not its key, such as `ABC-12`, which can change.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TicketId(pub String);
+
+/// Identifies a pull request in Skipper. Not its number on GitHub.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct PullRequestId(pub String);
+
+/// Identifies a worktree.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct WorktreeId(pub String);
+
+/// Identifies a terminal.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TerminalId(pub String);
+
+/// A key or password on its way to the server. It is never logged, and the server never
+/// sends one.
+#[typeshare]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Secret")
+    }
+}
+
 /// Milliseconds since 1 January 1970, UTC.
 #[typeshare(serialized_as = "U53")]
 pub type Timestamp = u64;

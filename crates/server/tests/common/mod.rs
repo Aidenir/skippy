@@ -456,6 +456,7 @@ pub struct App {
     pub requests: BTreeMap<RequestId, Request>,
     pub results: BTreeMap<CommandId, CommandOutcome>,
     pub answers: Vec<QueryOutcome>,
+    pub detached: Vec<TerminalDetached>,
 }
 
 impl App {
@@ -480,6 +481,7 @@ impl App {
                 self.results.insert(result.id, result.outcome);
             }
             ServerMessage::QueryResult(result) => self.answers.push(result.outcome),
+            ServerMessage::TerminalDetached(detached) => self.detached.push(detached),
             other => panic!("unexpected {other:?}"),
         }
     }
@@ -512,6 +514,8 @@ impl App {
                     None => {}
                 }
             }
+            // No test looks at these yet.
+            _ => {}
         }
     }
 
@@ -610,6 +614,8 @@ impl Client {
             agent_id: AgentId(agent.into()),
             folder: server.folder(),
             title: None,
+            project_id: None,
+            task_id: None,
         });
         match self.command(create).await {
             CommandOutcome::ChatCreated(created) => created.chat_id,

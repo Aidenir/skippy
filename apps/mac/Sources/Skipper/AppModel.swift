@@ -216,14 +216,15 @@ final class AppModel {
     /// Returns what went wrong, if anything.
     func createChat(agentId: AgentId, folder: String, message: String) async -> String? {
         guard let session else { return nil }
-        let create = CreateChat(agentId: agentId, folder: folder, title: nil)
+        let create = CreateChat(
+            agentId: agentId, folder: folder, title: nil, projectId: nil, taskId: nil)
         switch await session.perform(.createChat(create)) {
         case .chatCreated(let created):
             destinations[session.server.id] = .chat(created.chatId)
             if !message.isEmpty { session.sendMessage(message, to: created.chatId) }
             return nil
         case .failed(let failure): return failure.message
-        case .done, .messageSaved: return nil
+        default: return nil
         }
     }
 }

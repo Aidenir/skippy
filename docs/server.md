@@ -62,6 +62,10 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 
 `skipper-fake-agent` acts out what real agents do, without a model. `fake` behaves like Claude: it lets messages wait during a turn, and continues by itself after it was cut off. `fake-steering` behaves like Codex: messages join the turn, and it waits to be told to continue. Both are offered only with `--fake-agent`.
 
+## Projects
+
+The messages and tables for projects, tasks, tickets, pull requests, worktrees, terminals and plan limits exist. What they do is being built, and until then the commands fail with `unsupported`. Each has a file of its own in `crates/server/src`.
+
 ## Pull requests
 
 `crates/server/src/github` follows pull requests and merges them. It is not connected to projects yet.

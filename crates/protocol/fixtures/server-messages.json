@@ -48,6 +48,8 @@
       "chats": [
         {
           "id": "chat-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
           "title": "Fix the login page",
           "agentId": "fake",
           "folder": "/work/example",
@@ -136,11 +138,156 @@
             "type": "open"
           }
         }
+      ],
+      "projects": [
+        {
+          "id": "project-1",
+          "title": "New website",
+          "chatId": "chat-1",
+          "agentId": "fake",
+          "repositoryIds": [
+            "repository-1"
+          ],
+          "ticketId": "ticket-1",
+          "pinned": true,
+          "archived": false,
+          "createdAt": 1800000000000,
+          "updatedAt": 1800000001000
+        }
+      ],
+      "repositories": [
+        {
+          "id": "repository-1",
+          "name": "website",
+          "folder": "/work/website",
+          "github": {
+            "host": "github.com",
+            "name": "example/website"
+          },
+          "trust": "trusted"
+        }
+      ],
+      "tasks": [
+        {
+          "id": "task-1",
+          "projectId": "project-1",
+          "parentId": null,
+          "title": "Add a form",
+          "description": "With **two** fields",
+          "ticketId": "ticket-1",
+          "status": "working",
+          "progress": "The first field works",
+          "closed": null,
+          "createdAt": 1800000000000,
+          "updatedAt": 1800000001000
+        }
+      ],
+      "tickets": [
+        {
+          "id": "ticket-1",
+          "key": "ABC-12",
+          "title": "Add a form",
+          "url": "https://linear.app/example/issue/ABC-12",
+          "state": {
+            "name": "In progress",
+            "kind": "started"
+          },
+          "parentId": "ticket-0",
+          "assignee": "Example Person",
+          "isMine": true,
+          "archived": false,
+          "updatedAt": 1800000000000
+        }
+      ],
+      "pullRequests": [
+        {
+          "id": "pull-request-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "repository": {
+            "host": "github.com",
+            "name": "example/website"
+          },
+          "number": 12,
+          "url": "https://github.com/example/website/pull/12",
+          "details": null,
+          "problem": null,
+          "merge": null,
+          "updatedAt": 1800000000000
+        }
+      ],
+      "worktrees": [
+        {
+          "id": "worktree-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "repositoryId": "repository-1",
+          "folder": "/work/trees/website-1",
+          "branch": "add-form",
+          "state": {
+            "type": "ready"
+          },
+          "createdAt": 1800000000000
+        }
+      ],
+      "terminals": [
+        {
+          "id": "terminal-1",
+          "projectId": "project-1",
+          "taskId": null,
+          "title": "zsh",
+          "folder": "/work/website",
+          "columns": 80,
+          "rows": 24,
+          "state": {
+            "type": "running"
+          },
+          "createdAt": 1800000000000
+        }
+      ],
+      "planLimits": [
+        {
+          "agentId": "fake",
+          "limits": [
+            {
+              "kind": "session",
+              "scope": null,
+              "usedPercent": 42.5,
+              "resetsAt": 1800000000000,
+              "periodMinutes": 300
+            },
+            {
+              "kind": "weekly",
+              "scope": "Large model",
+              "usedPercent": 7.25,
+              "resetsAt": null,
+              "periodMinutes": null
+            }
+          ],
+          "usesPaidExtra": false,
+          "readAt": 1800000000000
+        }
+      ],
+      "services": [
+        {
+          "id": "linear",
+          "state": {
+            "type": "connected"
+          },
+          "account": "example"
+        }
       ]
     }
   },
   {
     "type": "caughtUp"
+  },
+  {
+    "type": "terminalDetached",
+    "data": {
+      "channel": 1,
+      "reason": "ended"
+    }
   },
   {
     "type": "event",
@@ -151,6 +298,8 @@
         "type": "chat",
         "data": {
           "id": "chat-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
           "title": "Fix the login page",
           "agentId": "fake",
           "folder": "/work/example",
@@ -665,6 +814,445 @@
     }
   },
   {
+    "type": "event",
+    "data": {
+      "seq": 57,
+      "at": 1800000000000,
+      "change": {
+        "type": "project",
+        "data": {
+          "id": "project-1",
+          "title": "New website",
+          "chatId": "chat-1",
+          "agentId": "fake",
+          "repositoryIds": [
+            "repository-1"
+          ],
+          "ticketId": "ticket-1",
+          "pinned": true,
+          "archived": false,
+          "createdAt": 1800000000000,
+          "updatedAt": 1800000001000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 58,
+      "at": 1800000000000,
+      "change": {
+        "type": "repository",
+        "data": {
+          "id": "repository-1",
+          "name": "website",
+          "folder": "/work/website",
+          "github": {
+            "host": "github.com",
+            "name": "example/website"
+          },
+          "trust": "undecided"
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 59,
+      "at": 1800000000000,
+      "change": {
+        "type": "task",
+        "data": {
+          "id": "task-1",
+          "projectId": "project-1",
+          "parentId": null,
+          "title": "Add a form",
+          "description": "With **two** fields",
+          "ticketId": "ticket-1",
+          "status": "readyToMerge",
+          "progress": "The first field works",
+          "closed": null,
+          "createdAt": 1800000000000,
+          "updatedAt": 1800000001000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 60,
+      "at": 1800000000000,
+      "change": {
+        "type": "task",
+        "data": {
+          "id": "task-1",
+          "projectId": "project-1",
+          "parentId": null,
+          "title": "Add a form",
+          "description": "With **two** fields",
+          "ticketId": "ticket-1",
+          "status": "done",
+          "progress": "The first field works",
+          "closed": "done",
+          "createdAt": 1800000000000,
+          "updatedAt": 1800000001000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 61,
+      "at": 1800000000000,
+      "change": {
+        "type": "ticket",
+        "data": {
+          "id": "ticket-1",
+          "key": "ABC-12",
+          "title": "Add a form",
+          "url": "https://linear.app/example/issue/ABC-12",
+          "state": {
+            "name": "In progress",
+            "kind": "started"
+          },
+          "parentId": "ticket-0",
+          "assignee": "Example Person",
+          "isMine": true,
+          "archived": false,
+          "updatedAt": 1800000000000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 62,
+      "at": 1800000000000,
+      "change": {
+        "type": "pullRequest",
+        "data": {
+          "id": "pull-request-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "repository": {
+            "host": "github.com",
+            "name": "example/website"
+          },
+          "number": 12,
+          "url": "https://github.com/example/website/pull/12",
+          "details": {
+            "title": "Add a form",
+            "state": "open",
+            "draft": false,
+            "branch": "add-form",
+            "targetBranch": "main",
+            "commit": "0123abcd",
+            "checks": [
+              {
+                "name": "Build",
+                "status": "failed",
+                "url": "https://github.com/example/website/actions/runs/1",
+                "required": true
+              }
+            ],
+            "openComments": [
+              {
+                "author": "example",
+                "text": "Why two?",
+                "path": "form.html",
+                "line": 3,
+                "url": "https://github.com/example/website/pull/12#discussion_r1"
+              }
+            ],
+            "blockers": [
+              "checksFailed",
+              "openComments"
+            ],
+            "mergeMethods": [
+              "squash",
+              "rebase"
+            ],
+            "defaultMergeMethod": "squash"
+          },
+          "problem": null,
+          "merge": {
+            "type": "requested"
+          },
+          "updatedAt": 1800000000000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 63,
+      "at": 1800000000000,
+      "change": {
+        "type": "pullRequest",
+        "data": {
+          "id": "pull-request-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "repository": {
+            "host": "github.com",
+            "name": "example/website"
+          },
+          "number": 12,
+          "url": "https://github.com/example/website/pull/12",
+          "details": null,
+          "problem": null,
+          "merge": {
+            "type": "failed",
+            "data": {
+              "message": "There are newer commits."
+            }
+          },
+          "updatedAt": 1800000000000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 64,
+      "at": 1800000000000,
+      "change": {
+        "type": "worktree",
+        "data": {
+          "id": "worktree-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "repositoryId": "repository-1",
+          "folder": "/work/trees/website-1",
+          "branch": "add-form",
+          "state": {
+            "type": "creating"
+          },
+          "createdAt": 1800000000000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 65,
+      "at": 1800000000000,
+      "change": {
+        "type": "worktree",
+        "data": {
+          "id": "worktree-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "repositoryId": "repository-1",
+          "folder": "/work/trees/website-1",
+          "branch": "add-form",
+          "state": {
+            "type": "kept",
+            "data": {
+              "message": "One commit is not pushed."
+            }
+          },
+          "createdAt": 1800000000000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 66,
+      "at": 1800000000000,
+      "change": {
+        "type": "worktree",
+        "data": {
+          "id": "worktree-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "repositoryId": "repository-1",
+          "folder": "/work/trees/website-1",
+          "branch": "add-form",
+          "state": {
+            "type": "failed",
+            "data": {
+              "message": "The branch exists already."
+            }
+          },
+          "createdAt": 1800000000000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 67,
+      "at": 1800000000000,
+      "change": {
+        "type": "worktree",
+        "data": {
+          "id": "worktree-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "repositoryId": "repository-1",
+          "folder": "/work/trees/website-1",
+          "branch": "add-form",
+          "state": {
+            "type": "removed"
+          },
+          "createdAt": 1800000000000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 68,
+      "at": 1800000000000,
+      "change": {
+        "type": "terminal",
+        "data": {
+          "id": "terminal-1",
+          "projectId": "project-1",
+          "taskId": null,
+          "title": "zsh",
+          "folder": "/work/website",
+          "columns": 80,
+          "rows": 24,
+          "state": {
+            "type": "exited",
+            "data": {
+              "code": 1
+            }
+          },
+          "createdAt": 1800000000000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 69,
+      "at": 1800000000000,
+      "change": {
+        "type": "terminal",
+        "data": {
+          "id": "terminal-1",
+          "projectId": "project-1",
+          "taskId": null,
+          "title": "zsh",
+          "folder": "/work/website",
+          "columns": 80,
+          "rows": 24,
+          "state": {
+            "type": "lost"
+          },
+          "createdAt": 1800000000000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 70,
+      "at": 1800000000000,
+      "change": {
+        "type": "terminal",
+        "data": {
+          "id": "terminal-1",
+          "projectId": "project-1",
+          "taskId": null,
+          "title": "zsh",
+          "folder": "/work/website",
+          "columns": 80,
+          "rows": 24,
+          "state": {
+            "type": "closed"
+          },
+          "createdAt": 1800000000000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 71,
+      "at": 1800000000000,
+      "change": {
+        "type": "planLimits",
+        "data": {
+          "agentId": "fake",
+          "limits": [
+            {
+              "kind": "session",
+              "scope": null,
+              "usedPercent": 42.5,
+              "resetsAt": 1800000000000,
+              "periodMinutes": 300
+            },
+            {
+              "kind": "weekly",
+              "scope": "Large model",
+              "usedPercent": 7.25,
+              "resetsAt": null,
+              "periodMinutes": null
+            }
+          ],
+          "usesPaidExtra": false,
+          "readAt": 1800000000000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 72,
+      "at": 1800000000000,
+      "change": {
+        "type": "service",
+        "data": {
+          "id": "linear",
+          "state": {
+            "type": "signInRejected"
+          },
+          "account": "example"
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 73,
+      "at": 1800000000000,
+      "change": {
+        "type": "service",
+        "data": {
+          "id": "gitHub",
+          "state": {
+            "type": "limitReached",
+            "data": {
+              "until": 1800000000000
+            }
+          },
+          "account": "example"
+        }
+      }
+    }
+  },
+  {
     "type": "commandResult",
     "data": {
       "id": "command-1",
@@ -693,6 +1281,67 @@
         "type": "messageSaved",
         "data": {
           "itemId": "item-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "commandResult",
+    "data": {
+      "id": "command-1",
+      "outcome": {
+        "type": "projectCreated",
+        "data": {
+          "projectId": "project-1",
+          "chatId": "chat-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "commandResult",
+    "data": {
+      "id": "command-1",
+      "outcome": {
+        "type": "repositoryAdded",
+        "data": {
+          "repositoryId": "repository-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "commandResult",
+    "data": {
+      "id": "command-1",
+      "outcome": {
+        "type": "taskCreated",
+        "data": {
+          "taskId": "task-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "commandResult",
+    "data": {
+      "id": "command-1",
+      "outcome": {
+        "type": "pullRequestAdded",
+        "data": {
+          "pullRequestId": "pull-request-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "commandResult",
+    "data": {
+      "id": "command-1",
+      "outcome": {
+        "type": "terminalOpened",
+        "data": {
+          "terminalId": "terminal-1"
         }
       }
     }
@@ -1018,6 +1667,34 @@
               "pairedAt": 1800000000000,
               "lastUsedAt": null,
               "isThisDevice": true
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "type": "queryResult",
+    "data": {
+      "id": "query-1",
+      "outcome": {
+        "type": "tickets",
+        "data": {
+          "tickets": [
+            {
+              "id": "ticket-1",
+              "key": "ABC-12",
+              "title": "Add a form",
+              "url": "https://linear.app/example/issue/ABC-12",
+              "state": {
+                "name": "In progress",
+                "kind": "started"
+              },
+              "parentId": "ticket-0",
+              "assignee": "Example Person",
+              "isMine": true,
+              "archived": false,
+              "updatedAt": 1800000000000
             }
           ]
         }

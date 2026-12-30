@@ -22,17 +22,64 @@ public typealias ItemId = String
 /// Identifies one event log. It changes when a server's database is replaced or restored.
 public typealias LogId = String
 
+/// Identifies a project.
+public typealias ProjectId = String
+
+/// Identifies a pull request in Skipper. Not its number on GitHub.
+public typealias PullRequestId = String
+
 /// Chosen by the client to match a result to its query.
 public typealias QueryId = String
 
+/// Identifies a repository's folder on this server.
+public typealias RepositoryId = String
+
 /// Identifies something an agent asked the user.
 public typealias RequestId = String
+
+/// A key or password on its way to the server. It is never logged, and the server never
+/// sends one.
+public typealias Secret = String
+
+/// Identifies a task.
+public typealias TaskId = String
+
+/// Identifies a terminal.
+public typealias TerminalId = String
+
+/// The id Linear gave a ticket. Not its key, such as `ABC-12`, which can change.
+public typealias TicketId = String
 
 /// Milliseconds since 1 January 1970, UTC.
 public typealias Timestamp = UInt64
 
 /// Identifies one turn of an agent.
 public typealias TurnId = String
+
+/// Identifies a worktree.
+public typealias WorktreeId = String
+
+/// Tells Skipper that a pull request belongs to a task.
+public struct AddPullRequest: Codable, Sendable, Equatable {
+	public let taskId: TaskId
+	public let url: String
+
+	public init(taskId: TaskId, url: String) {
+		self.taskId = taskId
+		self.url = url
+	}
+}
+
+public struct AddRepository: Codable, Sendable, Equatable {
+	public let projectId: ProjectId
+	/// A folder on the server, inside a git repository.
+	public let folder: String
+
+	public init(projectId: ProjectId, folder: String) {
+		self.projectId = projectId
+		self.folder = folder
+	}
+}
 
 /// What an agent can do. Clients hide controls for what it cannot.
 public struct AgentAbilities: Codable, Sendable, Equatable {
@@ -219,6 +266,23 @@ public struct ArchiveChat: Codable, Sendable, Equatable {
 	}
 }
 
+/// Starts sending a terminal's bytes on this connection, as binary frames.
+public struct AttachTerminal: Codable, Sendable, Equatable {
+	public let terminalId: TerminalId
+	/// Chosen by the client, and not in use on this connection. It names the
+	/// terminal in the binary frames.
+	public let channel: UInt32
+	/// How much output the client already has, to get only the rest. The server
+	/// can start over instead.
+	public let after: UInt64?
+
+	public init(terminalId: TerminalId, channel: UInt32, after: UInt64?) {
+		self.terminalId = terminalId
+		self.channel = channel
+		self.after = after
+	}
+}
+
 public enum WorkStatus: String, Codable, Sendable, Equatable {
 	case running
 	case succeeded
@@ -245,7 +309,7 @@ public struct BackgroundShell: Codable, Sendable, Equatable {
 public enum ChatStatus: String, Codable, Sendable, Equatable {
 	case idle
 	case working
-	/// At least one request is open.
+	/// A request is open, or the chat waits until a repository is trusted.
 	case needsYou
 	/// The agent could not go on by itself. A new message starts it again.
 	case failed
@@ -278,6 +342,10 @@ public struct ContextUsage: Codable, Sendable, Equatable {
 /// A chat with an agent. The chat belongs to Skipper, not to the agent.
 public struct Chat: Codable, Sendable, Equatable {
 	public let id: ChatId
+	/// Missing for a quick chat.
+	public let projectId: ProjectId?
+	/// Only set together with the project. The project's own chat has no task.
+	public let taskId: TaskId?
 	public let title: String
 	/// The agent that gets the next message.
 	public let agentId: AgentId
@@ -290,8 +358,10 @@ public struct Chat: Codable, Sendable, Equatable {
 	public let createdAt: Timestamp
 	public let updatedAt: Timestamp
 
-	public init(id: ChatId, title: String, agentId: AgentId, folder: String, status: ChatStatus, archived: Bool, context: ContextUsage?, createdAt: Timestamp, updatedAt: Timestamp) {
+	public init(id: ChatId, projectId: ProjectId?, taskId: TaskId?, title: String, agentId: AgentId, folder: String, status: ChatStatus, archived: Bool, context: ContextUsage?, createdAt: Timestamp, updatedAt: Timestamp) {
 		self.id = id
+		self.projectId = projectId
+		self.taskId = taskId
 		self.title = title
 		self.agentId = agentId
 		self.folder = folder
@@ -663,6 +733,52 @@ public struct ChatItemsQuery: Codable, Sendable, Equatable {
 	}
 }
 
+public enum CheckStatus: String, Codable, Sendable, Equatable {
+	case running
+	case passed
+	case failed
+}
+
+public struct Check: Codable, Sendable, Equatable {
+	public let name: String
+	public let status: CheckStatus
+	public let url: String?
+	/// GitHub does not allow merging without it.
+	public let required: Bool
+
+	public init(name: String, status: CheckStatus, url: String?, required: Bool) {
+		self.name = name
+		self.status = status
+		self.url = url
+		self.required = required
+	}
+}
+
+public enum TaskClosure: String, Codable, Sendable, Equatable {
+	case done
+	case canceled
+}
+
+public struct CloseTask: Codable, Sendable, Equatable {
+	public let taskId: TaskId
+	/// Missing opens the task again.
+	public let closed: TaskClosure?
+
+	public init(taskId: TaskId, closed: TaskClosure?) {
+		self.taskId = taskId
+		self.closed = closed
+	}
+}
+
+/// Ends the shell and what runs in it.
+public struct CloseTerminal: Codable, Sendable, Equatable {
+	public let terminalId: TerminalId
+
+	public init(terminalId: TerminalId) {
+		self.terminalId = terminalId
+	}
+}
+
 /// Something the client wants done.
 public enum Command: Codable, Sendable, Equatable {
 	case createChat(CreateChat)
@@ -672,6 +788,27 @@ public enum Command: Codable, Sendable, Equatable {
 	case interrupt(Interrupt)
 	case answerRequest(AnswerRequest)
 	case removeDevice(RemoveDevice)
+	case createProject(CreateProject)
+	case editProject(EditProject)
+	case addRepository(AddRepository)
+	case removeRepository(RemoveRepository)
+	case trustRepository(TrustRepository)
+	case createTask(CreateTask)
+	case editTask(EditTask)
+	case startTask(StartTask)
+	case closeTask(CloseTask)
+	case removeWorktree(RemoveWorktree)
+	case addPullRequest(AddPullRequest)
+	case mergePullRequest(MergePullRequest)
+	case openTerminal(OpenTerminal)
+	case resizeTerminal(ResizeTerminal)
+	case closeTerminal(CloseTerminal)
+	case connectLinear(ConnectLinear)
+	/// Forgets the key.
+	case disconnectLinear
+	/// Updates the server itself. The result is `done` once that has begun. After the
+	/// restart, the new version is in `Welcome`.
+	case updateServer
 
 	enum CodingKeys: String, CodingKey, Codable {
 		case createChat,
@@ -680,7 +817,25 @@ public enum Command: Codable, Sendable, Equatable {
 			sendMessage,
 			interrupt,
 			answerRequest,
-			removeDevice
+			removeDevice,
+			createProject,
+			editProject,
+			addRepository,
+			removeRepository,
+			trustRepository,
+			createTask,
+			editTask,
+			startTask,
+			closeTask,
+			removeWorktree,
+			addPullRequest,
+			mergePullRequest,
+			openTerminal,
+			resizeTerminal,
+			closeTerminal,
+			connectLinear,
+			disconnectLinear,
+			updateServer
 	}
 
 	private enum ContainerCodingKeys: String, CodingKey {
@@ -726,6 +881,92 @@ public enum Command: Codable, Sendable, Equatable {
 					self = .removeDevice(content)
 					return
 				}
+			case .createProject:
+				if let content = try? container.decode(CreateProject.self, forKey: .data) {
+					self = .createProject(content)
+					return
+				}
+			case .editProject:
+				if let content = try? container.decode(EditProject.self, forKey: .data) {
+					self = .editProject(content)
+					return
+				}
+			case .addRepository:
+				if let content = try? container.decode(AddRepository.self, forKey: .data) {
+					self = .addRepository(content)
+					return
+				}
+			case .removeRepository:
+				if let content = try? container.decode(RemoveRepository.self, forKey: .data) {
+					self = .removeRepository(content)
+					return
+				}
+			case .trustRepository:
+				if let content = try? container.decode(TrustRepository.self, forKey: .data) {
+					self = .trustRepository(content)
+					return
+				}
+			case .createTask:
+				if let content = try? container.decode(CreateTask.self, forKey: .data) {
+					self = .createTask(content)
+					return
+				}
+			case .editTask:
+				if let content = try? container.decode(EditTask.self, forKey: .data) {
+					self = .editTask(content)
+					return
+				}
+			case .startTask:
+				if let content = try? container.decode(StartTask.self, forKey: .data) {
+					self = .startTask(content)
+					return
+				}
+			case .closeTask:
+				if let content = try? container.decode(CloseTask.self, forKey: .data) {
+					self = .closeTask(content)
+					return
+				}
+			case .removeWorktree:
+				if let content = try? container.decode(RemoveWorktree.self, forKey: .data) {
+					self = .removeWorktree(content)
+					return
+				}
+			case .addPullRequest:
+				if let content = try? container.decode(AddPullRequest.self, forKey: .data) {
+					self = .addPullRequest(content)
+					return
+				}
+			case .mergePullRequest:
+				if let content = try? container.decode(MergePullRequest.self, forKey: .data) {
+					self = .mergePullRequest(content)
+					return
+				}
+			case .openTerminal:
+				if let content = try? container.decode(OpenTerminal.self, forKey: .data) {
+					self = .openTerminal(content)
+					return
+				}
+			case .resizeTerminal:
+				if let content = try? container.decode(ResizeTerminal.self, forKey: .data) {
+					self = .resizeTerminal(content)
+					return
+				}
+			case .closeTerminal:
+				if let content = try? container.decode(CloseTerminal.self, forKey: .data) {
+					self = .closeTerminal(content)
+					return
+				}
+			case .connectLinear:
+				if let content = try? container.decode(ConnectLinear.self, forKey: .data) {
+					self = .connectLinear(content)
+					return
+				}
+			case .disconnectLinear:
+				self = .disconnectLinear
+				return
+			case .updateServer:
+				self = .updateServer
+				return
 			}
 		}
 		throw DecodingError.typeMismatch(Command.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for Command"))
@@ -755,6 +996,58 @@ public enum Command: Codable, Sendable, Equatable {
 		case .removeDevice(let content):
 			try container.encode(CodingKeys.removeDevice, forKey: .type)
 			try container.encode(content, forKey: .data)
+		case .createProject(let content):
+			try container.encode(CodingKeys.createProject, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .editProject(let content):
+			try container.encode(CodingKeys.editProject, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .addRepository(let content):
+			try container.encode(CodingKeys.addRepository, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .removeRepository(let content):
+			try container.encode(CodingKeys.removeRepository, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .trustRepository(let content):
+			try container.encode(CodingKeys.trustRepository, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .createTask(let content):
+			try container.encode(CodingKeys.createTask, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .editTask(let content):
+			try container.encode(CodingKeys.editTask, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .startTask(let content):
+			try container.encode(CodingKeys.startTask, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .closeTask(let content):
+			try container.encode(CodingKeys.closeTask, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .removeWorktree(let content):
+			try container.encode(CodingKeys.removeWorktree, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .addPullRequest(let content):
+			try container.encode(CodingKeys.addPullRequest, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .mergePullRequest(let content):
+			try container.encode(CodingKeys.mergePullRequest, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .openTerminal(let content):
+			try container.encode(CodingKeys.openTerminal, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .resizeTerminal(let content):
+			try container.encode(CodingKeys.resizeTerminal, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .closeTerminal(let content):
+			try container.encode(CodingKeys.closeTerminal, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .connectLinear(let content):
+			try container.encode(CodingKeys.connectLinear, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .disconnectLinear:
+			try container.encode(CodingKeys.disconnectLinear, forKey: .type)
+		case .updateServer:
+			try container.encode(CodingKeys.updateServer, forKey: .type)
 		}
 	}
 }
@@ -774,12 +1067,22 @@ public enum CommandOutcome: Codable, Sendable, Equatable {
 	case chatCreated(ChatCreated)
 	/// The message is saved, so it survives a restart from here on.
 	case messageSaved(MessageSaved)
+	case projectCreated(ProjectCreated)
+	case repositoryAdded(RepositoryAdded)
+	case taskCreated(TaskCreated)
+	case pullRequestAdded(PullRequestAdded)
+	case terminalOpened(TerminalOpened)
 	case failed(Failure)
 
 	enum CodingKeys: String, CodingKey, Codable {
 		case done,
 			chatCreated,
 			messageSaved,
+			projectCreated,
+			repositoryAdded,
+			taskCreated,
+			pullRequestAdded,
+			terminalOpened,
 			failed
 	}
 
@@ -804,6 +1107,31 @@ public enum CommandOutcome: Codable, Sendable, Equatable {
 					self = .messageSaved(content)
 					return
 				}
+			case .projectCreated:
+				if let content = try? container.decode(ProjectCreated.self, forKey: .data) {
+					self = .projectCreated(content)
+					return
+				}
+			case .repositoryAdded:
+				if let content = try? container.decode(RepositoryAdded.self, forKey: .data) {
+					self = .repositoryAdded(content)
+					return
+				}
+			case .taskCreated:
+				if let content = try? container.decode(TaskCreated.self, forKey: .data) {
+					self = .taskCreated(content)
+					return
+				}
+			case .pullRequestAdded:
+				if let content = try? container.decode(PullRequestAdded.self, forKey: .data) {
+					self = .pullRequestAdded(content)
+					return
+				}
+			case .terminalOpened:
+				if let content = try? container.decode(TerminalOpened.self, forKey: .data) {
+					self = .terminalOpened(content)
+					return
+				}
 			case .failed:
 				if let content = try? container.decode(Failure.self, forKey: .data) {
 					self = .failed(content)
@@ -825,6 +1153,21 @@ public enum CommandOutcome: Codable, Sendable, Equatable {
 		case .messageSaved(let content):
 			try container.encode(CodingKeys.messageSaved, forKey: .type)
 			try container.encode(content, forKey: .data)
+		case .projectCreated(let content):
+			try container.encode(CodingKeys.projectCreated, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .repositoryAdded(let content):
+			try container.encode(CodingKeys.repositoryAdded, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .taskCreated(let content):
+			try container.encode(CodingKeys.taskCreated, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .pullRequestAdded(let content):
+			try container.encode(CodingKeys.pullRequestAdded, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .terminalOpened(let content):
+			try container.encode(CodingKeys.terminalOpened, forKey: .type)
+			try container.encode(content, forKey: .data)
 		case .failed(let content):
 			try container.encode(CodingKeys.failed, forKey: .type)
 			try container.encode(content, forKey: .data)
@@ -842,17 +1185,66 @@ public struct CommandResult: Codable, Sendable, Equatable {
 	}
 }
 
+/// Whether the key works shows in the service's state.
+public struct ConnectLinear: Codable, Sendable, Equatable {
+	public let apiKey: Secret
+
+	public init(apiKey: Secret) {
+		self.apiKey = apiKey
+	}
+}
+
 public struct CreateChat: Codable, Sendable, Equatable {
 	public let agentId: AgentId
-	/// An absolute path on the server.
+	/// An absolute path on the server. A chat in a task gets the task's folder instead.
 	public let folder: String
 	/// Taken from the first message when missing.
 	public let title: String?
+	/// Missing for a quick chat.
+	public let projectId: ProjectId?
+	/// Another chat in a task of that project.
+	public let taskId: TaskId?
 
-	public init(agentId: AgentId, folder: String, title: String?) {
+	public init(agentId: AgentId, folder: String, title: String?, projectId: ProjectId?, taskId: TaskId?) {
 		self.agentId = agentId
 		self.folder = folder
 		self.title = title
+		self.projectId = projectId
+		self.taskId = taskId
+	}
+}
+
+/// Also creates the project's own chat.
+public struct CreateProject: Codable, Sendable, Equatable {
+	/// Taken from the ticket or the first message when missing.
+	public let title: String?
+	public let agentId: AgentId
+	/// Starts from this ticket, and makes a task of each of its subtickets.
+	public let ticketId: TicketId?
+	/// Folders on the server, each inside a git repository.
+	public let repositoryFolders: [String]
+
+	public init(title: String?, agentId: AgentId, ticketId: TicketId?, repositoryFolders: [String]) {
+		self.title = title
+		self.agentId = agentId
+		self.ticketId = ticketId
+		self.repositoryFolders = repositoryFolders
+	}
+}
+
+public struct CreateTask: Codable, Sendable, Equatable {
+	public let projectId: ProjectId
+	public let parentId: TaskId?
+	public let title: String
+	public let description: String
+	public let ticketId: TicketId?
+
+	public init(projectId: ProjectId, parentId: TaskId?, title: String, description: String, ticketId: TicketId?) {
+		self.projectId = projectId
+		self.parentId = parentId
+		self.title = title
+		self.description = description
+		self.ticketId = ticketId
 	}
 }
 
@@ -864,6 +1256,14 @@ public struct Cursor: Codable, Sendable, Equatable {
 	public init(logId: LogId, seq: UInt64) {
 		self.logId = logId
 		self.seq = seq
+	}
+}
+
+public struct DetachTerminal: Codable, Sendable, Equatable {
+	public let channel: UInt32
+
+	public init(channel: UInt32) {
+		self.channel = channel
 	}
 }
 
@@ -905,6 +1305,36 @@ public struct DiffBlock: Codable, Sendable, Equatable {
 	}
 }
 
+/// Changes only what is given.
+public struct EditProject: Codable, Sendable, Equatable {
+	public let projectId: ProjectId
+	public let title: String?
+	public let agentId: AgentId?
+	public let pinned: Bool?
+	public let archived: Bool?
+
+	public init(projectId: ProjectId, title: String?, agentId: AgentId?, pinned: Bool?, archived: Bool?) {
+		self.projectId = projectId
+		self.title = title
+		self.agentId = agentId
+		self.pinned = pinned
+		self.archived = archived
+	}
+}
+
+/// Changes only what is given.
+public struct EditTask: Codable, Sendable, Equatable {
+	public let taskId: TaskId
+	public let title: String?
+	public let description: String?
+
+	public init(taskId: TaskId, title: String?, description: String?) {
+		self.taskId = taskId
+		self.title = title
+		self.description = description
+	}
+}
+
 /// Except for appended text, each change carries the whole new value.
 public enum Change: Codable, Sendable, Equatable {
 	case chat(Chat)
@@ -912,13 +1342,31 @@ public enum Change: Codable, Sendable, Equatable {
 	case item(Item)
 	case textAppended(TextAppended)
 	case request(Request)
+	case project(Project)
+	case repository(Repository)
+	case task(ProjectTask)
+	case ticket(Ticket)
+	case pullRequest(PullRequest)
+	case worktree(Worktree)
+	case terminal(Terminal)
+	case planLimits(PlanLimits)
+	case service(Service)
 
 	enum CodingKeys: String, CodingKey, Codable {
 		case chat,
 			turn,
 			item,
 			textAppended,
-			request
+			request,
+			project,
+			repository,
+			task,
+			ticket,
+			pullRequest,
+			worktree,
+			terminal,
+			planLimits,
+			service
 	}
 
 	private enum ContainerCodingKeys: String, CodingKey {
@@ -954,6 +1402,51 @@ public enum Change: Codable, Sendable, Equatable {
 					self = .request(content)
 					return
 				}
+			case .project:
+				if let content = try? container.decode(Project.self, forKey: .data) {
+					self = .project(content)
+					return
+				}
+			case .repository:
+				if let content = try? container.decode(Repository.self, forKey: .data) {
+					self = .repository(content)
+					return
+				}
+			case .task:
+				if let content = try? container.decode(ProjectTask.self, forKey: .data) {
+					self = .task(content)
+					return
+				}
+			case .ticket:
+				if let content = try? container.decode(Ticket.self, forKey: .data) {
+					self = .ticket(content)
+					return
+				}
+			case .pullRequest:
+				if let content = try? container.decode(PullRequest.self, forKey: .data) {
+					self = .pullRequest(content)
+					return
+				}
+			case .worktree:
+				if let content = try? container.decode(Worktree.self, forKey: .data) {
+					self = .worktree(content)
+					return
+				}
+			case .terminal:
+				if let content = try? container.decode(Terminal.self, forKey: .data) {
+					self = .terminal(content)
+					return
+				}
+			case .planLimits:
+				if let content = try? container.decode(PlanLimits.self, forKey: .data) {
+					self = .planLimits(content)
+					return
+				}
+			case .service:
+				if let content = try? container.decode(Service.self, forKey: .data) {
+					self = .service(content)
+					return
+				}
 			}
 		}
 		throw DecodingError.typeMismatch(Change.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for Change"))
@@ -976,6 +1469,33 @@ public enum Change: Codable, Sendable, Equatable {
 			try container.encode(content, forKey: .data)
 		case .request(let content):
 			try container.encode(CodingKeys.request, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .project(let content):
+			try container.encode(CodingKeys.project, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .repository(let content):
+			try container.encode(CodingKeys.repository, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .task(let content):
+			try container.encode(CodingKeys.task, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .ticket(let content):
+			try container.encode(CodingKeys.ticket, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .pullRequest(let content):
+			try container.encode(CodingKeys.pullRequest, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .worktree(let content):
+			try container.encode(CodingKeys.worktree, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .terminal(let content):
+			try container.encode(CodingKeys.terminal, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .planLimits(let content):
+			try container.encode(CodingKeys.planLimits, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .service(let content):
+			try container.encode(CodingKeys.service, forKey: .type)
 			try container.encode(content, forKey: .data)
 		}
 	}
@@ -1000,7 +1520,7 @@ public enum FailureReason: String, Codable, Sendable, Equatable {
 	case invalid
 	/// Not possible right now, such as answering a closed request.
 	case wrongState
-	/// The agent cannot do this.
+	/// The agent or this server cannot do this.
 	case unsupported
 	/// Something went wrong in the server.
 	case `internal`
@@ -1024,6 +1544,32 @@ public struct FileLocation: Codable, Sendable, Equatable {
 	public init(path: String, line: UInt32?) {
 		self.path = path
 		self.line = line
+	}
+}
+
+/// Looks for tickets in Linear itself, so the result can take a while. Other results
+/// can arrive before it.
+public struct FindTicketsQuery: Codable, Sendable, Equatable {
+	/// Words, a key or a link. Empty lists the user's own open tickets.
+	public let text: String
+	/// The server may return fewer.
+	public let limit: UInt32
+
+	public init(text: String, limit: UInt32) {
+		self.text = text
+		self.limit = limit
+	}
+}
+
+public struct GitHubRepository: Codable, Sendable, Equatable {
+	/// `github.com`, or a company's own server.
+	public let host: String
+	/// Owner and name, such as `example/website`.
+	public let name: String
+
+	public init(host: String, name: String) {
+		self.host = host
+		self.name = name
 	}
 }
 
@@ -1062,6 +1608,23 @@ public struct Interrupt: Codable, Sendable, Equatable {
 	}
 }
 
+public struct KeptWorktree: Codable, Sendable, Equatable {
+	/// What is not pushed, in words for the user.
+	public let message: String
+
+	public init(message: String) {
+		self.message = message
+	}
+}
+
+public struct LimitReached: Codable, Sendable, Equatable {
+	public let until: Timestamp?
+
+	public init(until: Timestamp?) {
+		self.until = until
+	}
+}
+
 public struct LinkBlock: Codable, Sendable, Equatable {
 	public let uri: String
 	public let name: String
@@ -1069,6 +1632,34 @@ public struct LinkBlock: Codable, Sendable, Equatable {
 	public init(uri: String, name: String) {
 		self.uri = uri
 		self.name = name
+	}
+}
+
+public struct MergeFailure: Codable, Sendable, Equatable {
+	public let message: String
+
+	public init(message: String) {
+		self.message = message
+	}
+}
+
+public enum MergeMethod: String, Codable, Sendable, Equatable {
+	case merge
+	case squash
+	case rebase
+}
+
+/// The result is `done` once this is saved. How it goes shows in the pull request.
+public struct MergePullRequest: Codable, Sendable, Equatable {
+	public let pullRequestId: PullRequestId
+	/// The latest commit the user saw. With newer ones it is not merged.
+	public let commit: String
+	public let method: MergeMethod
+
+	public init(pullRequestId: PullRequestId, commit: String, method: MergeMethod) {
+		self.pullRequestId = pullRequestId
+		self.commit = commit
+		self.method = method
 	}
 }
 
@@ -1093,6 +1684,76 @@ public struct Notice: Codable, Sendable, Equatable {
 	public init(level: NoticeLevel, text: String) {
 		self.level = level
 		self.text = text
+	}
+}
+
+/// Where a terminal opens.
+public enum TerminalPlace: Codable, Sendable, Equatable {
+	/// An absolute path on the server.
+	case folder(String)
+	case worktree(WorktreeId)
+	/// The folder of the project's own chat.
+	case project(ProjectId)
+
+	enum CodingKeys: String, CodingKey, Codable {
+		case folder,
+			worktree,
+			project
+	}
+
+	private enum ContainerCodingKeys: String, CodingKey {
+		case type, data
+	}
+
+	public init(from decoder: Decoder) throws {
+		let container = try decoder.container(keyedBy: ContainerCodingKeys.self)
+		if let type = try? container.decode(CodingKeys.self, forKey: .type) {
+			switch type {
+			case .folder:
+				if let content = try? container.decode(String.self, forKey: .data) {
+					self = .folder(content)
+					return
+				}
+			case .worktree:
+				if let content = try? container.decode(WorktreeId.self, forKey: .data) {
+					self = .worktree(content)
+					return
+				}
+			case .project:
+				if let content = try? container.decode(ProjectId.self, forKey: .data) {
+					self = .project(content)
+					return
+				}
+			}
+		}
+		throw DecodingError.typeMismatch(TerminalPlace.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for TerminalPlace"))
+	}
+
+	public func encode(to encoder: Encoder) throws {
+		var container = encoder.container(keyedBy: ContainerCodingKeys.self)
+		switch self {
+		case .folder(let content):
+			try container.encode(CodingKeys.folder, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .worktree(let content):
+			try container.encode(CodingKeys.worktree, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .project(let content):
+			try container.encode(CodingKeys.project, forKey: .type)
+			try container.encode(content, forKey: .data)
+		}
+	}
+}
+
+public struct OpenTerminal: Codable, Sendable, Equatable {
+	public let place: TerminalPlace
+	public let columns: UInt16
+	public let rows: UInt16
+
+	public init(place: TerminalPlace, columns: UInt16, rows: UInt16) {
+		self.place = place
+		self.columns = columns
+		self.rows = rows
 	}
 }
 
@@ -1208,14 +1869,301 @@ public struct Plan: Codable, Sendable, Equatable {
 	}
 }
 
+public enum PlanLimitKind: String, Codable, Sendable, Equatable {
+	case session
+	case weekly
+	case other
+}
+
+public struct PlanLimit: Codable, Sendable, Equatable {
+	public let kind: PlanLimitKind
+	/// What the limit covers, such as one model. Missing when it covers everything.
+	public let scope: String?
+	/// From 0 to 100, or more when it is passed.
+	public let usedPercent: Double
+	public let resetsAt: Timestamp?
+	/// How long the whole period is. With `resets_at` it tells how much has passed.
+	public let periodMinutes: UInt32?
+
+	public init(kind: PlanLimitKind, scope: String?, usedPercent: Double, resetsAt: Timestamp?, periodMinutes: UInt32?) {
+		self.kind = kind
+		self.scope = scope
+		self.usedPercent = usedPercent
+		self.resetsAt = resetsAt
+		self.periodMinutes = periodMinutes
+	}
+}
+
+/// How much of the user's plan with an agent is used up.
+public struct PlanLimits: Codable, Sendable, Equatable {
+	public let agentId: AgentId
+	/// The ones the agent reports. Some plans have no session limit.
+	public let limits: [PlanLimit]
+	/// The plan is used up, and the agent now costs extra.
+	public let usesPaidExtra: Bool
+	public let readAt: Timestamp
+
+	public init(agentId: AgentId, limits: [PlanLimit], usesPaidExtra: Bool, readAt: Timestamp) {
+		self.agentId = agentId
+		self.limits = limits
+		self.usesPaidExtra = usesPaidExtra
+		self.readAt = readAt
+	}
+}
+
+/// Work towards one goal, with its own chat, repositories and tasks.
+public struct Project: Codable, Sendable, Equatable {
+	public let id: ProjectId
+	public let title: String
+	/// The project's own chat, which plans the work and hands it out.
+	public let chatId: ChatId
+	/// The agent that new tasks get.
+	public let agentId: AgentId
+	public let repositoryIds: [RepositoryId]
+	/// The ticket the project was started from.
+	public let ticketId: TicketId?
+	public let pinned: Bool
+	public let archived: Bool
+	public let createdAt: Timestamp
+	/// When something last happened in the project.
+	public let updatedAt: Timestamp
+
+	public init(id: ProjectId, title: String, chatId: ChatId, agentId: AgentId, repositoryIds: [RepositoryId], ticketId: TicketId?, pinned: Bool, archived: Bool, createdAt: Timestamp, updatedAt: Timestamp) {
+		self.id = id
+		self.title = title
+		self.chatId = chatId
+		self.agentId = agentId
+		self.repositoryIds = repositoryIds
+		self.ticketId = ticketId
+		self.pinned = pinned
+		self.archived = archived
+		self.createdAt = createdAt
+		self.updatedAt = updatedAt
+	}
+}
+
+public struct ProjectCreated: Codable, Sendable, Equatable {
+	public let projectId: ProjectId
+	public let chatId: ChatId
+
+	public init(projectId: ProjectId, chatId: ChatId) {
+		self.projectId = projectId
+		self.chatId = chatId
+	}
+}
+
+public enum TaskStatus: String, Codable, Sendable, Equatable {
+	case notStarted
+	case working
+	/// An agent asks something, or could not go on.
+	case needsYou
+	/// Work has begun, but no agent is busy and no pull request is open.
+	case paused
+	/// A pull request is open.
+	case inReview
+	/// Every open pull request can be merged.
+	case readyToMerge
+	case done
+	case canceled
+}
+
+/// A piece of a project's work. Not called `Task`, because Swift already has one.
+public struct ProjectTask: Codable, Sendable, Equatable {
+	public let id: TaskId
+	public let projectId: ProjectId
+	/// Set for a subtask.
+	public let parentId: TaskId?
+	public let title: String
+	/// What has to be done, in Markdown.
+	public let description: String
+	/// The ticket may not have been read yet. Then there is no ticket with this id.
+	public let ticketId: TicketId?
+	/// Worked out by the server from the task's agents, pull requests and ticket.
+	public let status: TaskStatus
+	/// What an agent last reported, in one line.
+	public let progress: String?
+	/// Set when the user or an agent closed the task.
+	public let closed: TaskClosure?
+	public let createdAt: Timestamp
+	public let updatedAt: Timestamp
+
+	public init(id: TaskId, projectId: ProjectId, parentId: TaskId?, title: String, description: String, ticketId: TicketId?, status: TaskStatus, progress: String?, closed: TaskClosure?, createdAt: Timestamp, updatedAt: Timestamp) {
+		self.id = id
+		self.projectId = projectId
+		self.parentId = parentId
+		self.title = title
+		self.description = description
+		self.ticketId = ticketId
+		self.status = status
+		self.progress = progress
+		self.closed = closed
+		self.createdAt = createdAt
+		self.updatedAt = updatedAt
+	}
+}
+
+public enum PullRequestState: String, Codable, Sendable, Equatable {
+	case open
+	case merged
+	case closed
+}
+
+/// A review thread that is not resolved.
+public struct ReviewComment: Codable, Sendable, Equatable {
+	public let author: String
+	public let text: String
+	public let path: String?
+	public let line: UInt32?
+	public let url: String
+
+	public init(author: String, text: String, path: String?, line: UInt32?, url: String) {
+		self.author = author
+		self.text = text
+		self.path = path
+		self.line = line
+		self.url = url
+	}
+}
+
+public enum MergeBlocker: String, Codable, Sendable, Equatable {
+	case draft
+	case checksNotStarted
+	case checksRunning
+	case checksFailed
+	case changesRequested
+	case reviewNeeded
+	case openComments
+	case conflicts
+	case behindTarget
+	/// Another rule on GitHub.
+	case otherRule
+	/// GitHub is still working it out.
+	case unknown
+}
+
+public struct PullRequestDetails: Codable, Sendable, Equatable {
+	public let title: String
+	public let state: PullRequestState
+	public let draft: Bool
+	public let branch: String
+	public let targetBranch: String
+	/// The hash of the latest commit.
+	public let commit: String
+	public let checks: [Check]
+	public let openComments: [ReviewComment]
+	/// Why it cannot be merged yet. An open pull request with none is ready.
+	public let blockers: [MergeBlocker]
+	/// What the repository allows.
+	public let mergeMethods: [MergeMethod]
+	public let defaultMergeMethod: MergeMethod?
+
+	public init(title: String, state: PullRequestState, draft: Bool, branch: String, targetBranch: String, commit: String, checks: [Check], openComments: [ReviewComment], blockers: [MergeBlocker], mergeMethods: [MergeMethod], defaultMergeMethod: MergeMethod?) {
+		self.title = title
+		self.state = state
+		self.draft = draft
+		self.branch = branch
+		self.targetBranch = targetBranch
+		self.commit = commit
+		self.checks = checks
+		self.openComments = openComments
+		self.blockers = blockers
+		self.mergeMethods = mergeMethods
+		self.defaultMergeMethod = defaultMergeMethod
+	}
+}
+
+public enum MergeProgress: Codable, Sendable, Equatable {
+	/// Saved, and on its way to GitHub.
+	case requested
+	/// Not merged, with the reason in words for the user.
+	case failed(MergeFailure)
+
+	enum CodingKeys: String, CodingKey, Codable {
+		case requested,
+			failed
+	}
+
+	private enum ContainerCodingKeys: String, CodingKey {
+		case type, data
+	}
+
+	public init(from decoder: Decoder) throws {
+		let container = try decoder.container(keyedBy: ContainerCodingKeys.self)
+		if let type = try? container.decode(CodingKeys.self, forKey: .type) {
+			switch type {
+			case .requested:
+				self = .requested
+				return
+			case .failed:
+				if let content = try? container.decode(MergeFailure.self, forKey: .data) {
+					self = .failed(content)
+					return
+				}
+			}
+		}
+		throw DecodingError.typeMismatch(MergeProgress.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for MergeProgress"))
+	}
+
+	public func encode(to encoder: Encoder) throws {
+		var container = encoder.container(keyedBy: ContainerCodingKeys.self)
+		switch self {
+		case .requested:
+			try container.encode(CodingKeys.requested, forKey: .type)
+		case .failed(let content):
+			try container.encode(CodingKeys.failed, forKey: .type)
+			try container.encode(content, forKey: .data)
+		}
+	}
+}
+
+/// A pull request on GitHub, as Skipper last read it.
+public struct PullRequest: Codable, Sendable, Equatable {
+	public let id: PullRequestId
+	public let projectId: ProjectId
+	public let taskId: TaskId?
+	public let repository: GitHubRepository
+	public let number: UInt32
+	public let url: String
+	/// Missing until GitHub has been read.
+	public let details: PullRequestDetails?
+	/// Why GitHub does not show this pull request, in words for the user.
+	public let problem: String?
+	/// The user's command to merge, until it is merged.
+	public let merge: MergeProgress?
+	public let updatedAt: Timestamp
+
+	public init(id: PullRequestId, projectId: ProjectId, taskId: TaskId?, repository: GitHubRepository, number: UInt32, url: String, details: PullRequestDetails?, problem: String?, merge: MergeProgress?, updatedAt: Timestamp) {
+		self.id = id
+		self.projectId = projectId
+		self.taskId = taskId
+		self.repository = repository
+		self.number = number
+		self.url = url
+		self.details = details
+		self.problem = problem
+		self.merge = merge
+		self.updatedAt = updatedAt
+	}
+}
+
+public struct PullRequestAdded: Codable, Sendable, Equatable {
+	public let pullRequestId: PullRequestId
+
+	public init(pullRequestId: PullRequestId) {
+		self.pullRequestId = pullRequestId
+	}
+}
+
 /// Something the client wants to know, that is not in the event stream.
 public enum Query: Codable, Sendable, Equatable {
 	case chatItems(ChatItemsQuery)
 	case devices
+	case findTickets(FindTicketsQuery)
 
 	enum CodingKeys: String, CodingKey, Codable {
 		case chatItems,
-			devices
+			devices,
+			findTickets
 	}
 
 	private enum ContainerCodingKeys: String, CodingKey {
@@ -1234,6 +2182,11 @@ public enum Query: Codable, Sendable, Equatable {
 			case .devices:
 				self = .devices
 				return
+			case .findTickets:
+				if let content = try? container.decode(FindTicketsQuery.self, forKey: .data) {
+					self = .findTickets(content)
+					return
+				}
 			}
 		}
 		throw DecodingError.typeMismatch(Query.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for Query"))
@@ -1247,6 +2200,9 @@ public enum Query: Codable, Sendable, Equatable {
 			try container.encode(content, forKey: .data)
 		case .devices:
 			try container.encode(CodingKeys.devices, forKey: .type)
+		case .findTickets(let content):
+			try container.encode(CodingKeys.findTickets, forKey: .type)
+			try container.encode(content, forKey: .data)
 		}
 	}
 }
@@ -1264,11 +2220,13 @@ public struct QueryCall: Codable, Sendable, Equatable {
 public enum QueryOutcome: Codable, Sendable, Equatable {
 	case chatItems(ChatItems)
 	case devices(Devices)
+	case tickets(Tickets)
 	case failed(Failure)
 
 	enum CodingKeys: String, CodingKey, Codable {
 		case chatItems,
 			devices,
+			tickets,
 			failed
 	}
 
@@ -1290,6 +2248,11 @@ public enum QueryOutcome: Codable, Sendable, Equatable {
 					self = .devices(content)
 					return
 				}
+			case .tickets:
+				if let content = try? container.decode(Tickets.self, forKey: .data) {
+					self = .tickets(content)
+					return
+				}
 			case .failed:
 				if let content = try? container.decode(Failure.self, forKey: .data) {
 					self = .failed(content)
@@ -1308,6 +2271,9 @@ public enum QueryOutcome: Codable, Sendable, Equatable {
 			try container.encode(content, forKey: .data)
 		case .devices(let content):
 			try container.encode(CodingKeys.devices, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .tickets(let content):
+			try container.encode(CodingKeys.tickets, forKey: .type)
 			try container.encode(content, forKey: .data)
 		case .failed(let content):
 			try container.encode(CodingKeys.failed, forKey: .type)
@@ -1418,6 +2384,27 @@ public struct RemoveDevice: Codable, Sendable, Equatable {
 	}
 }
 
+/// Takes a repository out of a project. Nothing is deleted.
+public struct RemoveRepository: Codable, Sendable, Equatable {
+	public let projectId: ProjectId
+	public let repositoryId: RepositoryId
+
+	public init(projectId: ProjectId, repositoryId: RepositoryId) {
+		self.projectId = projectId
+		self.repositoryId = repositoryId
+	}
+}
+
+/// The result is `done` once this is saved. A worktree with something that is not
+/// pushed is kept instead.
+public struct RemoveWorktree: Codable, Sendable, Equatable {
+	public let worktreeId: WorktreeId
+
+	public init(worktreeId: WorktreeId) {
+		self.worktreeId = worktreeId
+	}
+}
+
 public struct RenameChat: Codable, Sendable, Equatable {
 	public let chatId: ChatId
 	public let title: String
@@ -1428,6 +2415,54 @@ public struct RenameChat: Codable, Sendable, Equatable {
 	}
 }
 
+/// Whether agents may start in a repository. An agent can run a repository's own
+/// hooks without asking, so the user is asked once.
+public enum RepositoryTrust: String, Codable, Sendable, Equatable {
+	/// The user has to decide. Until then no agent starts in it.
+	case undecided
+	case trusted
+	case refused
+}
+
+/// A repository on this server. Several projects can use it.
+public struct Repository: Codable, Sendable, Equatable {
+	public let id: RepositoryId
+	public let name: String
+	/// The user's own checkout.
+	public let folder: String
+	/// Missing when it is not on GitHub.
+	public let github: GitHubRepository?
+	public let trust: RepositoryTrust
+
+	public init(id: RepositoryId, name: String, folder: String, github: GitHubRepository?, trust: RepositoryTrust) {
+		self.id = id
+		self.name = name
+		self.folder = folder
+		self.github = github
+		self.trust = trust
+	}
+}
+
+public struct RepositoryAdded: Codable, Sendable, Equatable {
+	public let repositoryId: RepositoryId
+
+	public init(repositoryId: RepositoryId) {
+		self.repositoryId = repositoryId
+	}
+}
+
+public struct ResizeTerminal: Codable, Sendable, Equatable {
+	public let terminalId: TerminalId
+	public let columns: UInt16
+	public let rows: UInt16
+
+	public init(terminalId: TerminalId, columns: UInt16, rows: UInt16) {
+		self.terminalId = terminalId
+		self.columns = columns
+		self.rows = rows
+	}
+}
+
 public struct SendMessage: Codable, Sendable, Equatable {
 	public let chatId: ChatId
 	public let text: String
@@ -1435,6 +2470,107 @@ public struct SendMessage: Codable, Sendable, Equatable {
 	public init(chatId: ChatId, text: String) {
 		self.chatId = chatId
 		self.text = text
+	}
+}
+
+public enum ServiceId: String, Codable, Sendable, Equatable {
+	case linear
+	case gitHub
+}
+
+public enum ServiceState: Codable, Sendable, Equatable {
+	/// It has not been checked since the server was installed.
+	case unknown
+	case connected
+	/// The program that is needed is missing, such as `gh`.
+	case notInstalled
+	case signedOut
+	/// The key or sign-in no longer works.
+	case signInRejected
+	case limitReached(LimitReached)
+	/// It does not answer. The server keeps trying.
+	case unreachable
+
+	enum CodingKeys: String, CodingKey, Codable {
+		case unknown,
+			connected,
+			notInstalled,
+			signedOut,
+			signInRejected,
+			limitReached,
+			unreachable
+	}
+
+	private enum ContainerCodingKeys: String, CodingKey {
+		case type, data
+	}
+
+	public init(from decoder: Decoder) throws {
+		let container = try decoder.container(keyedBy: ContainerCodingKeys.self)
+		if let type = try? container.decode(CodingKeys.self, forKey: .type) {
+			switch type {
+			case .unknown:
+				self = .unknown
+				return
+			case .connected:
+				self = .connected
+				return
+			case .notInstalled:
+				self = .notInstalled
+				return
+			case .signedOut:
+				self = .signedOut
+				return
+			case .signInRejected:
+				self = .signInRejected
+				return
+			case .limitReached:
+				if let content = try? container.decode(LimitReached.self, forKey: .data) {
+					self = .limitReached(content)
+					return
+				}
+			case .unreachable:
+				self = .unreachable
+				return
+			}
+		}
+		throw DecodingError.typeMismatch(ServiceState.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for ServiceState"))
+	}
+
+	public func encode(to encoder: Encoder) throws {
+		var container = encoder.container(keyedBy: ContainerCodingKeys.self)
+		switch self {
+		case .unknown:
+			try container.encode(CodingKeys.unknown, forKey: .type)
+		case .connected:
+			try container.encode(CodingKeys.connected, forKey: .type)
+		case .notInstalled:
+			try container.encode(CodingKeys.notInstalled, forKey: .type)
+		case .signedOut:
+			try container.encode(CodingKeys.signedOut, forKey: .type)
+		case .signInRejected:
+			try container.encode(CodingKeys.signInRejected, forKey: .type)
+		case .limitReached(let content):
+			try container.encode(CodingKeys.limitReached, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .unreachable:
+			try container.encode(CodingKeys.unreachable, forKey: .type)
+		}
+	}
+}
+
+/// Something outside Skipper that the server connects to. No key is ever
+/// sent to a client.
+public struct Service: Codable, Sendable, Equatable {
+	public let id: ServiceId
+	public let state: ServiceState
+	/// Whose account it is.
+	public let account: String?
+
+	public init(id: ServiceId, state: ServiceState, account: String?) {
+		self.id = id
+		self.state = state
+		self.account = account
 	}
 }
 
@@ -1453,6 +2589,236 @@ public struct SignIn: Codable, Sendable, Equatable {
 	}
 }
 
+public enum TicketStateKind: String, Codable, Sendable, Equatable {
+	case triage
+	case backlog
+	case unstarted
+	case started
+	case completed
+	/// Also for duplicates.
+	case canceled
+	/// One that Skipper does not know.
+	case other
+}
+
+public struct TicketState: Codable, Sendable, Equatable {
+	/// What the team calls it.
+	public let name: String
+	public let kind: TicketStateKind
+
+	public init(name: String, kind: TicketStateKind) {
+		self.name = name
+		self.kind = kind
+	}
+}
+
+/// A ticket in Linear, as Skipper last read it.
+public struct Ticket: Codable, Sendable, Equatable {
+	public let id: TicketId
+	/// The name people use, such as `ABC-12`.
+	public let key: String
+	public let title: String
+	public let url: String
+	public let state: TicketState
+	public let parentId: TicketId?
+	public let assignee: String?
+	/// Assigned to the user. Skipper never changes other tickets.
+	public let isMine: Bool
+	/// Archived or deleted in Linear.
+	public let archived: Bool
+	public let updatedAt: Timestamp
+
+	public init(id: TicketId, key: String, title: String, url: String, state: TicketState, parentId: TicketId?, assignee: String?, isMine: Bool, archived: Bool, updatedAt: Timestamp) {
+		self.id = id
+		self.key = key
+		self.title = title
+		self.url = url
+		self.state = state
+		self.parentId = parentId
+		self.assignee = assignee
+		self.isMine = isMine
+		self.archived = archived
+		self.updatedAt = updatedAt
+	}
+}
+
+public enum WorktreeState: Codable, Sendable, Equatable {
+	case creating
+	case ready
+	/// The work is over, but the worktree has something that is not pushed.
+	case kept(KeptWorktree)
+	/// It could not be made.
+	case failed(WorktreeFailure)
+	/// A client can forget it.
+	case removed
+
+	enum CodingKeys: String, CodingKey, Codable {
+		case creating,
+			ready,
+			kept,
+			failed,
+			removed
+	}
+
+	private enum ContainerCodingKeys: String, CodingKey {
+		case type, data
+	}
+
+	public init(from decoder: Decoder) throws {
+		let container = try decoder.container(keyedBy: ContainerCodingKeys.self)
+		if let type = try? container.decode(CodingKeys.self, forKey: .type) {
+			switch type {
+			case .creating:
+				self = .creating
+				return
+			case .ready:
+				self = .ready
+				return
+			case .kept:
+				if let content = try? container.decode(KeptWorktree.self, forKey: .data) {
+					self = .kept(content)
+					return
+				}
+			case .failed:
+				if let content = try? container.decode(WorktreeFailure.self, forKey: .data) {
+					self = .failed(content)
+					return
+				}
+			case .removed:
+				self = .removed
+				return
+			}
+		}
+		throw DecodingError.typeMismatch(WorktreeState.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for WorktreeState"))
+	}
+
+	public func encode(to encoder: Encoder) throws {
+		var container = encoder.container(keyedBy: ContainerCodingKeys.self)
+		switch self {
+		case .creating:
+			try container.encode(CodingKeys.creating, forKey: .type)
+		case .ready:
+			try container.encode(CodingKeys.ready, forKey: .type)
+		case .kept(let content):
+			try container.encode(CodingKeys.kept, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .failed(let content):
+			try container.encode(CodingKeys.failed, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .removed:
+			try container.encode(CodingKeys.removed, forKey: .type)
+		}
+	}
+}
+
+/// A separate checkout that agents work in. Skipper makes and removes them.
+public struct Worktree: Codable, Sendable, Equatable {
+	public let id: WorktreeId
+	public let projectId: ProjectId
+	public let taskId: TaskId?
+	public let repositoryId: RepositoryId
+	public let folder: String
+	public let branch: String
+	public let state: WorktreeState
+	public let createdAt: Timestamp
+
+	public init(id: WorktreeId, projectId: ProjectId, taskId: TaskId?, repositoryId: RepositoryId, folder: String, branch: String, state: WorktreeState, createdAt: Timestamp) {
+		self.id = id
+		self.projectId = projectId
+		self.taskId = taskId
+		self.repositoryId = repositoryId
+		self.folder = folder
+		self.branch = branch
+		self.state = state
+		self.createdAt = createdAt
+	}
+}
+
+public enum TerminalState: Codable, Sendable, Equatable {
+	case running
+	/// The shell ended by itself.
+	case exited(TerminalExit)
+	/// The machine restarted, or the shell was killed from outside.
+	case lost
+	/// The user closed it. A client can forget it.
+	case closed
+
+	enum CodingKeys: String, CodingKey, Codable {
+		case running,
+			exited,
+			lost,
+			closed
+	}
+
+	private enum ContainerCodingKeys: String, CodingKey {
+		case type, data
+	}
+
+	public init(from decoder: Decoder) throws {
+		let container = try decoder.container(keyedBy: ContainerCodingKeys.self)
+		if let type = try? container.decode(CodingKeys.self, forKey: .type) {
+			switch type {
+			case .running:
+				self = .running
+				return
+			case .exited:
+				if let content = try? container.decode(TerminalExit.self, forKey: .data) {
+					self = .exited(content)
+					return
+				}
+			case .lost:
+				self = .lost
+				return
+			case .closed:
+				self = .closed
+				return
+			}
+		}
+		throw DecodingError.typeMismatch(TerminalState.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for TerminalState"))
+	}
+
+	public func encode(to encoder: Encoder) throws {
+		var container = encoder.container(keyedBy: ContainerCodingKeys.self)
+		switch self {
+		case .running:
+			try container.encode(CodingKeys.running, forKey: .type)
+		case .exited(let content):
+			try container.encode(CodingKeys.exited, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .lost:
+			try container.encode(CodingKeys.lost, forKey: .type)
+		case .closed:
+			try container.encode(CodingKeys.closed, forKey: .type)
+		}
+	}
+}
+
+/// A shell on the server. It keeps running when the app or the server stops.
+public struct Terminal: Codable, Sendable, Equatable {
+	public let id: TerminalId
+	public let projectId: ProjectId?
+	public let taskId: TaskId?
+	public let title: String
+	/// Where it was opened.
+	public let folder: String
+	public let columns: UInt16
+	public let rows: UInt16
+	public let state: TerminalState
+	public let createdAt: Timestamp
+
+	public init(id: TerminalId, projectId: ProjectId?, taskId: TaskId?, title: String, folder: String, columns: UInt16, rows: UInt16, state: TerminalState, createdAt: Timestamp) {
+		self.id = id
+		self.projectId = projectId
+		self.taskId = taskId
+		self.title = title
+		self.folder = folder
+		self.columns = columns
+		self.rows = rows
+		self.state = state
+		self.createdAt = createdAt
+	}
+}
+
 /// Replaces everything the client knows about this server.
 public struct Snapshot: Codable, Sendable, Equatable {
 	public let cursor: Cursor
@@ -1460,12 +2826,46 @@ public struct Snapshot: Codable, Sendable, Equatable {
 	public let chats: [Chat]
 	public let runningTurns: [Turn]
 	public let openRequests: [Request]
+	public let projects: [Project]
+	public let repositories: [Repository]
+	public let tasks: [ProjectTask]
+	/// Those that a project or task belongs to.
+	public let tickets: [Ticket]
+	public let pullRequests: [PullRequest]
+	/// Without those that were removed.
+	public let worktrees: [Worktree]
+	/// Without those that the user closed.
+	public let terminals: [Terminal]
+	/// One for each agent that reports limits.
+	public let planLimits: [PlanLimits]
+	public let services: [Service]
 
-	public init(cursor: Cursor, chats: [Chat], runningTurns: [Turn], openRequests: [Request]) {
+	public init(cursor: Cursor, chats: [Chat], runningTurns: [Turn], openRequests: [Request], projects: [Project], repositories: [Repository], tasks: [ProjectTask], tickets: [Ticket], pullRequests: [PullRequest], worktrees: [Worktree], terminals: [Terminal], planLimits: [PlanLimits], services: [Service]) {
 		self.cursor = cursor
 		self.chats = chats
 		self.runningTurns = runningTurns
 		self.openRequests = openRequests
+		self.projects = projects
+		self.repositories = repositories
+		self.tasks = tasks
+		self.tickets = tickets
+		self.pullRequests = pullRequests
+		self.worktrees = worktrees
+		self.terminals = terminals
+		self.planLimits = planLimits
+		self.services = services
+	}
+}
+
+/// Creates a chat for the task and sets its agent to work.
+public struct StartTask: Codable, Sendable, Equatable {
+	public let taskId: TaskId
+	/// The project's agent when missing.
+	public let agentId: AgentId?
+
+	public init(taskId: TaskId, agentId: AgentId?) {
+		self.taskId = taskId
+		self.agentId = agentId
 	}
 }
 
@@ -1490,6 +2890,52 @@ public struct Subscribe: Codable, Sendable, Equatable {
 	}
 }
 
+public struct TaskCreated: Codable, Sendable, Equatable {
+	public let taskId: TaskId
+
+	public init(taskId: TaskId) {
+		self.taskId = taskId
+	}
+}
+
+public enum DetachReason: String, Codable, Sendable, Equatable {
+	/// The client asked for it.
+	case requested
+	/// The shell has ended, and all its output has been sent.
+	case ended
+	case notFound
+	/// The channel is already in use, or this server has no terminals yet.
+	case unsupported
+}
+
+/// Nothing more follows on this channel, and the client can use the number again.
+public struct TerminalDetached: Codable, Sendable, Equatable {
+	public let channel: UInt32
+	public let reason: DetachReason
+
+	public init(channel: UInt32, reason: DetachReason) {
+		self.channel = channel
+		self.reason = reason
+	}
+}
+
+public struct TerminalExit: Codable, Sendable, Equatable {
+	/// Missing when a signal ended it.
+	public let code: Int32?
+
+	public init(code: Int32?) {
+		self.code = code
+	}
+}
+
+public struct TerminalOpened: Codable, Sendable, Equatable {
+	public let terminalId: TerminalId
+
+	public init(terminalId: TerminalId) {
+		self.terminalId = terminalId
+	}
+}
+
 /// Adds to the text of a message or thought, or to the output of a shell.
 public struct TextAppended: Codable, Sendable, Equatable {
 	public let chatId: ChatId
@@ -1508,6 +2954,15 @@ public struct TextBlock: Codable, Sendable, Equatable {
 
 	public init(text: String) {
 		self.text = text
+	}
+}
+
+/// Best match first.
+public struct Tickets: Codable, Sendable, Equatable {
+	public let tickets: [Ticket]
+
+	public init(tickets: [Ticket]) {
+		self.tickets = tickets
 	}
 }
 
@@ -1558,6 +3013,17 @@ public struct ToolCall: Codable, Sendable, Equatable {
 	}
 }
 
+/// The user's decision on whether agents may start in a repository.
+public struct TrustRepository: Codable, Sendable, Equatable {
+	public let repositoryId: RepositoryId
+	public let trusted: Bool
+
+	public init(repositoryId: RepositoryId, trusted: Bool) {
+		self.repositoryId = repositoryId
+		self.trusted = trusted
+	}
+}
+
 public enum Delivery: String, Codable, Sendable, Equatable {
 	/// Saved by the server, but the agent has not taken it in yet.
 	case waiting
@@ -1590,6 +3056,14 @@ public struct Welcome: Codable, Sendable, Equatable {
 	}
 }
 
+public struct WorktreeFailure: Codable, Sendable, Equatable {
+	public let message: String
+
+	public init(message: String) {
+		self.message = message
+	}
+}
+
 /// Everything a client can send.
 public enum ClientMessage: Codable, Sendable, Equatable {
 	case pair(Pair)
@@ -1598,13 +3072,17 @@ public enum ClientMessage: Codable, Sendable, Equatable {
 	case subscribe(Subscribe)
 	case command(CommandCall)
 	case query(QueryCall)
+	case attachTerminal(AttachTerminal)
+	case detachTerminal(DetachTerminal)
 
 	enum CodingKeys: String, CodingKey, Codable {
 		case pair,
 			signIn,
 			subscribe,
 			command,
-			query
+			query,
+			attachTerminal,
+			detachTerminal
 	}
 
 	private enum ContainerCodingKeys: String, CodingKey {
@@ -1640,6 +3118,16 @@ public enum ClientMessage: Codable, Sendable, Equatable {
 					self = .query(content)
 					return
 				}
+			case .attachTerminal:
+				if let content = try? container.decode(AttachTerminal.self, forKey: .data) {
+					self = .attachTerminal(content)
+					return
+				}
+			case .detachTerminal:
+				if let content = try? container.decode(DetachTerminal.self, forKey: .data) {
+					self = .detachTerminal(content)
+					return
+				}
 			}
 		}
 		throw DecodingError.typeMismatch(ClientMessage.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for ClientMessage"))
@@ -1663,6 +3151,12 @@ public enum ClientMessage: Codable, Sendable, Equatable {
 		case .query(let content):
 			try container.encode(CodingKeys.query, forKey: .type)
 			try container.encode(content, forKey: .data)
+		case .attachTerminal(let content):
+			try container.encode(CodingKeys.attachTerminal, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .detachTerminal(let content):
+			try container.encode(CodingKeys.detachTerminal, forKey: .type)
+			try container.encode(content, forKey: .data)
 		}
 	}
 }
@@ -1679,6 +3173,7 @@ public enum ServerMessage: Codable, Sendable, Equatable {
 	case caughtUp
 	case commandResult(CommandResult)
 	case queryResult(QueryResult)
+	case terminalDetached(TerminalDetached)
 
 	enum CodingKeys: String, CodingKey, Codable {
 		case hello,
@@ -1689,7 +3184,8 @@ public enum ServerMessage: Codable, Sendable, Equatable {
 			event,
 			caughtUp,
 			commandResult,
-			queryResult
+			queryResult,
+			terminalDetached
 	}
 
 	private enum ContainerCodingKeys: String, CodingKey {
@@ -1743,6 +3239,11 @@ public enum ServerMessage: Codable, Sendable, Equatable {
 					self = .queryResult(content)
 					return
 				}
+			case .terminalDetached:
+				if let content = try? container.decode(TerminalDetached.self, forKey: .data) {
+					self = .terminalDetached(content)
+					return
+				}
 			}
 		}
 		throw DecodingError.typeMismatch(ServerMessage.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for ServerMessage"))
@@ -1776,6 +3277,9 @@ public enum ServerMessage: Codable, Sendable, Equatable {
 			try container.encode(content, forKey: .data)
 		case .queryResult(let content):
 			try container.encode(CodingKeys.queryResult, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .terminalDetached(let content):
+			try container.encode(CodingKeys.terminalDetached, forKey: .type)
 			try container.encode(content, forKey: .data)
 		}
 	}

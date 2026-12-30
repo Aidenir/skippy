@@ -14,7 +14,10 @@ use skipper_protocol::{
 use tokio::sync::watch;
 
 /// Each entry moves the database one version up. Never change one that shipped.
-const MIGRATIONS: &[&str] = &[include_str!("schema/001_start.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("schema/001_start.sql"),
+    include_str!("schema/002_projects.sql"),
+];
 
 const LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -178,7 +181,7 @@ pub fn new_id() -> String {
     uuid::Uuid::now_v7().simple().to_string()
 }
 
-fn to_json(value: &impl Serialize) -> Result<String> {
+pub(crate) fn to_json(value: &impl Serialize) -> Result<String> {
     Ok(serde_json::to_string(value)?)
 }
 
@@ -274,7 +277,7 @@ impl Tx<'_> {
     }
 
     /// `step_of` marks an event that is only a step towards that item's final text.
-    fn append(&self, change: &Change, step_of: Option<&ItemId>) -> Result<()> {
+    pub(crate) fn append(&self, change: &Change, step_of: Option<&ItemId>) -> Result<()> {
         self.run(
             "INSERT INTO events (at, change, step_of) VALUES (?1, ?2, ?3)",
             params![
@@ -292,6 +295,15 @@ impl Tx<'_> {
             chats: self.many("SELECT value FROM chats ORDER BY id", [])?,
             running_turns: self.many("SELECT value FROM turns WHERE running ORDER BY id", [])?,
             open_requests: self.many("SELECT value FROM requests WHERE open ORDER BY id", [])?,
+            projects: self.projects()?,
+            repositories: self.repositories()?,
+            tasks: self.tasks()?,
+            tickets: self.tickets()?,
+            pull_requests: self.pull_requests()?,
+            worktrees: self.worktrees()?,
+            terminals: self.terminals()?,
+            plan_limits: self.plan_limits()?,
+            services: self.services()?,
         })
     }
 
@@ -303,9 +315,15 @@ impl Tx<'_> {
 
     pub fn put_chat(&self, chat: &Chat) -> Result<()> {
         self.run(
-            "INSERT INTO chats (id, value) VALUES (?1, ?2)
-             ON CONFLICT (id) DO UPDATE SET value = excluded.value",
-            params![chat.id.0, to_json(chat)?],
+            "INSERT INTO chats (id, project_id, task_id, value) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (id) DO UPDATE SET project_id = excluded.project_id,
+                 task_id = excluded.task_id, value = excluded.value",
+            params![
+                chat.id.0,
+                chat.project_id.as_ref().map(|id| &id.0),
+                chat.task_id.as_ref().map(|id| &id.0),
+                to_json(chat)?
+            ],
         )?;
         self.append(&Change::Chat(chat.clone()), None)
     }

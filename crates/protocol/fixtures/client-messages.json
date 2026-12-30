@@ -31,6 +31,20 @@
     }
   },
   {
+    "type": "attachTerminal",
+    "data": {
+      "terminalId": "terminal-1",
+      "channel": 1,
+      "after": 4096
+    }
+  },
+  {
+    "type": "detachTerminal",
+    "data": {
+      "channel": 1
+    }
+  },
+  {
     "type": "command",
     "data": {
       "id": "command-0",
@@ -39,7 +53,9 @@
         "data": {
           "agentId": "fake",
           "folder": "/work/example",
-          "title": null
+          "title": null,
+          "projectId": null,
+          "taskId": null
         }
       }
     }
@@ -153,6 +169,280 @@
     }
   },
   {
+    "type": "command",
+    "data": {
+      "id": "command-8",
+      "command": {
+        "type": "createProject",
+        "data": {
+          "title": "New website",
+          "agentId": "fake",
+          "ticketId": "ticket-1",
+          "repositoryFolders": [
+            "/work/website"
+          ]
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-9",
+      "command": {
+        "type": "editProject",
+        "data": {
+          "projectId": "project-1",
+          "title": null,
+          "agentId": null,
+          "pinned": true,
+          "archived": null
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-10",
+      "command": {
+        "type": "addRepository",
+        "data": {
+          "projectId": "project-1",
+          "folder": "/work/website"
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-11",
+      "command": {
+        "type": "removeRepository",
+        "data": {
+          "projectId": "project-1",
+          "repositoryId": "repository-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-12",
+      "command": {
+        "type": "trustRepository",
+        "data": {
+          "repositoryId": "repository-1",
+          "trusted": true
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-13",
+      "command": {
+        "type": "createTask",
+        "data": {
+          "projectId": "project-1",
+          "parentId": "task-1",
+          "title": "Add a form",
+          "description": "With **two** fields",
+          "ticketId": null
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-14",
+      "command": {
+        "type": "editTask",
+        "data": {
+          "taskId": "task-1",
+          "title": "Add two forms",
+          "description": null
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-15",
+      "command": {
+        "type": "startTask",
+        "data": {
+          "taskId": "task-1",
+          "agentId": "fake"
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-16",
+      "command": {
+        "type": "closeTask",
+        "data": {
+          "taskId": "task-1",
+          "closed": "canceled"
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-17",
+      "command": {
+        "type": "removeWorktree",
+        "data": {
+          "worktreeId": "worktree-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-18",
+      "command": {
+        "type": "addPullRequest",
+        "data": {
+          "taskId": "task-1",
+          "url": "https://github.com/example/website/pull/12"
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-19",
+      "command": {
+        "type": "mergePullRequest",
+        "data": {
+          "pullRequestId": "pull-request-1",
+          "commit": "0123abcd",
+          "method": "squash"
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-20",
+      "command": {
+        "type": "openTerminal",
+        "data": {
+          "place": {
+            "type": "folder",
+            "data": "/work/website"
+          },
+          "columns": 80,
+          "rows": 24
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-21",
+      "command": {
+        "type": "openTerminal",
+        "data": {
+          "place": {
+            "type": "worktree",
+            "data": "worktree-1"
+          },
+          "columns": 80,
+          "rows": 24
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-22",
+      "command": {
+        "type": "openTerminal",
+        "data": {
+          "place": {
+            "type": "project",
+            "data": "project-1"
+          },
+          "columns": 80,
+          "rows": 24
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-23",
+      "command": {
+        "type": "resizeTerminal",
+        "data": {
+          "terminalId": "terminal-1",
+          "columns": 120,
+          "rows": 40
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-24",
+      "command": {
+        "type": "closeTerminal",
+        "data": {
+          "terminalId": "terminal-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-25",
+      "command": {
+        "type": "connectLinear",
+        "data": {
+          "apiKey": "example-key"
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-26",
+      "command": {
+        "type": "disconnectLinear"
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-27",
+      "command": {
+        "type": "updateServer"
+      }
+    }
+  },
+  {
     "type": "query",
     "data": {
       "id": "query-0",
@@ -186,6 +476,19 @@
       "id": "query-2",
       "query": {
         "type": "devices"
+      }
+    }
+  },
+  {
+    "type": "query",
+    "data": {
+      "id": "query-3",
+      "query": {
+        "type": "findTickets",
+        "data": {
+          "text": "login",
+          "limit": 20
+        }
       }
     }
   }
