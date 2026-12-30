@@ -44,6 +44,22 @@ pub struct Repository {
     pub setup: Option<String>,
     /// What a file in the repository suggests for it. It never runs by itself.
     pub suggested_setup: Option<String>,
+    /// Missing until Skipper has checked.
+    pub main_branch: Option<MainBranchRule>,
+}
+
+/// Whether GitHub itself keeps this account from changing the main branch without a
+/// review.
+#[typeshare]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MainBranchRule {
+    NeedsApproval,
+    /// There is a rule, but this account may pass it.
+    CanBeBypassed,
+    Unprotected,
+    /// GitHub does not let this account see it.
+    Unknown,
 }
 
 #[typeshare]

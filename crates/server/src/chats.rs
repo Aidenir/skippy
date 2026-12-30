@@ -125,6 +125,8 @@ impl Tx<'_> {
             | Command::EditMessage(_)
             | Command::RemoveMessage(_)
             | Command::SetRepositorySetup(_)
+            | Command::SaveFile(_)
+            | Command::DismissOutsideMerge(_)
             | Command::SwitchAgent(_)
             | Command::ContinueAutomaticWork(_) => Ok((not_yet(), Vec::new())),
             Command::RemoveDevice(remove) => {
@@ -411,6 +413,8 @@ impl Tx<'_> {
             // Folders are found without the database.
             Query::FindFolders(_)
             | Query::FindFiles(_)
+            | Query::ListFolder(_)
+            | Query::ReadFile(_)
             | Query::AgentOptions(_)
             | Query::Attachment(_)
             | Query::ChangedFiles(_)

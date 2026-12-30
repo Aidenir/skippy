@@ -105,6 +105,8 @@ pub struct Event {
 /// Except for appended text, each change carries the whole new value.
 #[typeshare]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+// Boxing would only save memory for the few that exist at once.
+#[allow(clippy::large_enum_variant)]
 #[serde(tag = "type", content = "data", rename_all = "camelCase")]
 pub enum Change {
     Chat(Chat),

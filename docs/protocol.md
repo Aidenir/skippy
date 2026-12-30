@@ -120,6 +120,10 @@ Files are uploaded in parts before the message that carries them, under a UUID t
 
 `editMessage` and `removeMessage` work until the agent has taken the message in. After that they fail with `wrongState`. With `planFirst`, the agent asks a request of the type `plan` before it changes anything.
 
+## Files
+
+`listFolder`, `readFile` and `saveFile` are for a simple editor. Paths are relative to the folder of a chat or worktree, and whatever leads outside it is refused, links too. A client saves with the version it opened. If the file has changed since, nothing is saved and the outcome `fileChanged` names the version that is there now.
+
 ## Terminals
 
 The terminals themselves are in the event stream. Their bytes are not. A client attaches to a terminal to get them, with a channel number of its own choice, and has to do that again on each connection.

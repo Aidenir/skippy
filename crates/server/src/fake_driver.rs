@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use skipper_protocol::{
-    Access, Agent, AgentAbilities, AgentId, Answer, ItemId, Notice, NoticeLevel, RequestContent,
+    Agent, AgentAbilities, AgentId, Answer, ItemId, Notice, NoticeLevel, RequestContent,
 };
 
 use crate::driver::{AgentEvent, Driver, Launch, Start};
@@ -48,7 +48,6 @@ impl Driver for FakeDriver {
                 attachments: false,
                 edit_waiting: false,
                 plan_first: false,
-                access: vec![Access::Folder],
             },
         }
     }

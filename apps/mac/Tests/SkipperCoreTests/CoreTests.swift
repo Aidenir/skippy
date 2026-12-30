@@ -79,7 +79,7 @@ import Testing
         return Chat(
             id: "chat", projectId: nil, taskId: nil, title: "", agentId: "fake",
             nextAgentId: nil,
-            settings: ChatSettings(model: nil, effort: nil, access: .folder, planFirst: false), folder: "/", status: status, archived: false, context: nil, createdAt: time, updatedAt: time)
+            settings: ChatSettings(model: nil, effort: nil, planFirst: false), folder: "/", status: status, archived: false, context: nil, createdAt: time, updatedAt: time)
     }
     #expect(chat(.idle, daysAgo: 6).isActive(now: now))
     #expect(!chat(.idle, daysAgo: 8).isActive(now: now))

@@ -327,6 +327,7 @@ fn a_project_and_all_that_belongs_to_it_is_saved_and_announced() {
     let repository = Repository {
         setup: None,
         suggested_setup: None,
+        main_branch: None,
         id: RepositoryId("repository".into()),
         name: "website".into(),
         folder: "/work/website".into(),
@@ -383,6 +384,7 @@ fn a_project_and_all_that_belongs_to_it_is_saved_and_announced() {
         problem: None,
         merge: None,
         fix: None,
+        outside_merge: None,
         updated_at: 1,
     };
     let terminal = Terminal {

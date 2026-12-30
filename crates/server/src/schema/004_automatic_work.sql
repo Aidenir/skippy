@@ -16,7 +16,7 @@ CREATE INDEX decisions_pull_request ON decisions (pull_request_id)
 UPDATE projects SET value = json_set(value,
     '$.automaticFixes', json('true'), '$.automaticReplies', json('false'));
 UPDATE chats SET value = json_set(value,
-    '$.settings', json('{"access":"folder","planFirst":false}'));
+    '$.settings', json('{"planFirst":false}'));
 UPDATE items SET value = json_set(value,
     '$.content.data.sender', 'user', '$.content.data.attachments', json('[]'))
     WHERE value ->> '$.content.type' = 'userMessage';

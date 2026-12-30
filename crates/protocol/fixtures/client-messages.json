@@ -76,7 +76,6 @@
           "settings": {
             "model": "large",
             "effort": "high",
-            "access": "ask",
             "planFirst": true
           }
         }
@@ -97,7 +96,6 @@
             "settings": {
               "model": null,
               "effort": null,
-              "access": "folder",
               "planFirst": false
             }
           }
@@ -116,7 +114,6 @@
           "settings": {
             "model": "large",
             "effort": "high",
-            "access": "ask",
             "planFirst": true
           }
         }
@@ -173,6 +170,36 @@
     "data": {
       "id": "command-7",
       "command": {
+        "type": "dismissOutsideMerge",
+        "data": {
+          "pullRequestId": "pull-request-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-8",
+      "command": {
+        "type": "saveFile",
+        "data": {
+          "place": {
+            "type": "worktree",
+            "data": "worktree-1"
+          },
+          "path": "src/form.html",
+          "text": "<form>\n",
+          "version": "version-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-9",
+      "command": {
         "type": "setRepositorySetup",
         "data": {
           "repositoryId": "repository-1",
@@ -184,7 +211,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-8",
+      "id": "command-10",
       "command": {
         "type": "answerRequest",
         "data": {
@@ -203,7 +230,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-9",
+      "id": "command-11",
       "command": {
         "type": "renameChat",
         "data": {
@@ -216,7 +243,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-10",
+      "id": "command-12",
       "command": {
         "type": "archiveChat",
         "data": {
@@ -229,7 +256,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-11",
+      "id": "command-13",
       "command": {
         "type": "sendMessage",
         "data": {
@@ -245,7 +272,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-12",
+      "id": "command-14",
       "command": {
         "type": "interrupt",
         "data": {
@@ -257,7 +284,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-13",
+      "id": "command-15",
       "command": {
         "type": "answerRequest",
         "data": {
@@ -276,7 +303,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-14",
+      "id": "command-16",
       "command": {
         "type": "answerRequest",
         "data": {
@@ -302,7 +329,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-15",
+      "id": "command-17",
       "command": {
         "type": "switchAgent",
         "data": {
@@ -316,7 +343,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-16",
+      "id": "command-18",
       "command": {
         "type": "answerDecision",
         "data": {
@@ -329,7 +356,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-17",
+      "id": "command-19",
       "command": {
         "type": "continueAutomaticWork",
         "data": {
@@ -341,7 +368,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-18",
+      "id": "command-20",
       "command": {
         "type": "removeDevice",
         "data": {
@@ -353,7 +380,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-19",
+      "id": "command-21",
       "command": {
         "type": "createProject",
         "data": {
@@ -370,7 +397,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-20",
+      "id": "command-22",
       "command": {
         "type": "editProject",
         "data": {
@@ -388,7 +415,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-21",
+      "id": "command-23",
       "command": {
         "type": "addRepository",
         "data": {
@@ -401,7 +428,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-22",
+      "id": "command-24",
       "command": {
         "type": "removeRepository",
         "data": {
@@ -414,7 +441,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-23",
+      "id": "command-25",
       "command": {
         "type": "trustRepository",
         "data": {
@@ -427,7 +454,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-24",
+      "id": "command-26",
       "command": {
         "type": "createTask",
         "data": {
@@ -443,7 +470,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-25",
+      "id": "command-27",
       "command": {
         "type": "editTask",
         "data": {
@@ -457,7 +484,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-26",
+      "id": "command-28",
       "command": {
         "type": "startTask",
         "data": {
@@ -470,7 +497,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-27",
+      "id": "command-29",
       "command": {
         "type": "closeTask",
         "data": {
@@ -483,7 +510,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-28",
+      "id": "command-30",
       "command": {
         "type": "removeWorktree",
         "data": {
@@ -495,7 +522,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-29",
+      "id": "command-31",
       "command": {
         "type": "addPullRequest",
         "data": {
@@ -508,7 +535,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-30",
+      "id": "command-32",
       "command": {
         "type": "mergePullRequest",
         "data": {
@@ -522,7 +549,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-31",
+      "id": "command-33",
       "command": {
         "type": "openTerminal",
         "data": {
@@ -539,7 +566,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-32",
+      "id": "command-34",
       "command": {
         "type": "openTerminal",
         "data": {
@@ -556,7 +583,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-33",
+      "id": "command-35",
       "command": {
         "type": "openTerminal",
         "data": {
@@ -573,7 +600,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-34",
+      "id": "command-36",
       "command": {
         "type": "resizeTerminal",
         "data": {
@@ -587,7 +614,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-35",
+      "id": "command-37",
       "command": {
         "type": "closeTerminal",
         "data": {
@@ -599,7 +626,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-36",
+      "id": "command-38",
       "command": {
         "type": "connectLinear",
         "data": {
@@ -611,7 +638,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-37",
+      "id": "command-39",
       "command": {
         "type": "disconnectLinear"
       }
@@ -620,7 +647,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-38",
+      "id": "command-40",
       "command": {
         "type": "updateServer"
       }
@@ -709,6 +736,38 @@
     "data": {
       "id": "query-6",
       "query": {
+        "type": "listFolder",
+        "data": {
+          "place": {
+            "type": "chat",
+            "data": "chat-1"
+          },
+          "path": ""
+        }
+      }
+    }
+  },
+  {
+    "type": "query",
+    "data": {
+      "id": "query-7",
+      "query": {
+        "type": "readFile",
+        "data": {
+          "place": {
+            "type": "worktree",
+            "data": "worktree-1"
+          },
+          "path": "src/form.html"
+        }
+      }
+    }
+  },
+  {
+    "type": "query",
+    "data": {
+      "id": "query-8",
+      "query": {
         "type": "agentOptions",
         "data": {
           "agentId": "fake",
@@ -720,7 +779,7 @@
   {
     "type": "query",
     "data": {
-      "id": "query-7",
+      "id": "query-9",
       "query": {
         "type": "attachment",
         "data": {
@@ -733,7 +792,7 @@
   {
     "type": "query",
     "data": {
-      "id": "query-8",
+      "id": "query-10",
       "query": {
         "type": "changedFiles",
         "data": {
@@ -748,7 +807,7 @@
   {
     "type": "query",
     "data": {
-      "id": "query-9",
+      "id": "query-11",
       "query": {
         "type": "fileChange",
         "data": {
@@ -764,7 +823,7 @@
   {
     "type": "query",
     "data": {
-      "id": "query-10",
+      "id": "query-12",
       "query": {
         "type": "search",
         "data": {

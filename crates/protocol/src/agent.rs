@@ -30,46 +30,19 @@ pub struct AgentAbilities {
     pub edit_waiting: bool,
     /// The agent can propose a plan before it changes anything.
     pub plan_first: bool,
-    /// How freely it can be told to act.
-    pub access: Vec<Access>,
-}
-
-/// How freely an agent acts. Whatever it may not do by itself, it asks for.
-#[typeshare]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Access {
-    /// Asks before every change.
-    Ask,
-    /// Changes files in the chat's folder freely, and asks for the rest.
-    Folder,
-    /// Never asks. No server offers this yet.
-    Full,
 }
 
 /// How an agent works in a chat.
 #[typeshare]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatSettings {
     /// The id of a model. The agent's own default when missing.
     pub model: Option<String>,
     /// One of the model's effort levels. The agent's own default when missing.
     pub effort: Option<String>,
-    pub access: Access,
     /// The agent proposes a plan and waits until the user agrees.
     pub plan_first: bool,
-}
-
-impl Default for ChatSettings {
-    fn default() -> Self {
-        Self {
-            model: None,
-            effort: None,
-            access: Access::Folder,
-            plan_first: false,
-        }
-    }
 }
 
 /// What an agent offers right now, in its own words. It can change with every update of

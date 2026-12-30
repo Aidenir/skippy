@@ -273,6 +273,7 @@ impl Tx<'_> {
                 .as_ref()
                 .map_or(RepositoryTrust::Undecided, |known| known.trust),
             setup: known.as_ref().and_then(|known| known.setup.clone()),
+            main_branch: known.as_ref().and_then(|known| known.main_branch),
             suggested_setup: known
                 .as_ref()
                 .and_then(|known| known.suggested_setup.clone()),

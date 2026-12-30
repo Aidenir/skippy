@@ -50,7 +50,6 @@ fn agent() -> Agent {
             attachments: true,
             edit_waiting: true,
             plan_first: true,
-            access: vec![Access::Ask, Access::Folder, Access::Full],
         },
     }
 }
@@ -59,7 +58,6 @@ fn chat_settings() -> ChatSettings {
     ChatSettings {
         model: Some("large".into()),
         effort: Some("high".into()),
-        access: Access::Ask,
         plan_first: true,
     }
 }
@@ -200,6 +198,7 @@ fn repository(trust: RepositoryTrust) -> Repository {
         trust,
         setup: Some("npm install".into()),
         suggested_setup: Some("npm ci".into()),
+        main_branch: Some(MainBranchRule::CanBeBypassed),
     }
 }
 
@@ -249,6 +248,10 @@ fn pull_request(details: Option<PullRequestDetails>, merge: Option<MergeProgress
         problem: None,
         merge,
         fix: None,
+        outside_merge: Some(OutsideMerge {
+            account: Some("example".into()),
+            at: 1_800_000_000_000,
+        }),
         updated_at: 1_800_000_000_000,
     }
 }
@@ -743,6 +746,15 @@ fn client_messages() {
         Command::RemoveMessage(RemoveMessage {
             item_id: ItemId("item-1".into()),
         }),
+        Command::DismissOutsideMerge(DismissOutsideMerge {
+            pull_request_id: PullRequestId("pull-request-1".into()),
+        }),
+        Command::SaveFile(SaveFile {
+            place: FilesPlace::Worktree(WorktreeId("worktree-1".into())),
+            path: "src/form.html".into(),
+            text: "<form>\n".into(),
+            version: Some("version-1".into()),
+        }),
         Command::SetRepositorySetup(SetRepositorySetup {
             repository_id: repository_id(),
             command: Some("npm install".into()),
@@ -901,6 +913,14 @@ fn client_messages() {
             chat_id: chat_id(),
             text: "form".into(),
             limit: 20,
+        }),
+        Query::ListFolder(ListFolderQuery {
+            place: FilesPlace::Chat(chat_id()),
+            path: String::new(),
+        }),
+        Query::ReadFile(ReadFileQuery {
+            place: FilesPlace::Worktree(WorktreeId("worktree-1".into())),
+            path: "src/form.html".into(),
         }),
         Query::AgentOptions(AgentOptionsQuery {
             agent_id: AgentId("fake".into()),
@@ -1071,6 +1091,12 @@ fn server_messages() {
             CommandOutcome::TerminalOpened(TerminalOpened {
                 terminal_id: terminal_id(),
             }),
+            CommandOutcome::FileSaved(FileSaved {
+                version: "version-2".into(),
+            }),
+            CommandOutcome::FileChanged(FileChanged {
+                version: Some("version-3".into()),
+            }),
             CommandOutcome::Failed(failure()),
         ]
         .map(|outcome| {
@@ -1116,6 +1142,19 @@ fn server_messages() {
                     is_folder: false,
                 }],
             }),
+            QueryOutcome::Folder(FolderContents {
+                entries: vec![FolderEntry {
+                    name: "src".into(),
+                    is_folder: true,
+                }],
+                has_more: false,
+            }),
+            QueryOutcome::File(FileContent::Text(TextFile {
+                text: "<form>\n".into(),
+                version: "version-1".into(),
+            })),
+            QueryOutcome::File(FileContent::Binary),
+            QueryOutcome::File(FileContent::TooLarge),
             QueryOutcome::AgentOptions(AgentOptions {
                 models: vec![Model {
                     id: "large".into(),

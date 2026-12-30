@@ -3,10 +3,11 @@ use typeshare::typeshare;
 
 use crate::{
     AgentDefaults, AgentId, AgentOptions, Answer, AttachmentId, AttachmentPart, AttachmentQuery,
-    ChangedFiles, ChangesPlace, ChatId, ChatSettings, DecisionId, DeviceId, FileChange, Item,
-    ItemId, MergeMethod, ProjectId, PullRequestId, RepositoryId, Request, RequestId, SearchResults,
-    Secret, TaskClosure, TaskId, TerminalId, TerminalPlace, Ticket, TicketId, Timestamp, Turn,
-    UploadAttachment, WorktreeId,
+    ChangedFiles, ChangesPlace, ChatId, ChatSettings, DecisionId, DeviceId, FileChange,
+    FileChanged, FileContent, FileSaved, FolderContents, Item, ItemId, ListFolderQuery,
+    MergeMethod, ProjectId, PullRequestId, ReadFileQuery, RepositoryId, Request, RequestId,
+    SaveFile, SearchResults, Secret, TaskClosure, TaskId, TerminalId, TerminalPlace, Ticket,
+    TicketId, Timestamp, Turn, UploadAttachment, WorktreeId,
 };
 
 /// Something the client wants done.
@@ -40,8 +41,10 @@ pub enum Command {
     StartTask(StartTask),
     CloseTask(CloseTask),
     RemoveWorktree(RemoveWorktree),
+    SaveFile(SaveFile),
     AddPullRequest(AddPullRequest),
     MergePullRequest(MergePullRequest),
+    DismissOutsideMerge(DismissOutsideMerge),
     OpenTerminal(OpenTerminal),
     ResizeTerminal(ResizeTerminal),
     CloseTerminal(CloseTerminal),
@@ -328,6 +331,14 @@ pub struct MergePullRequest {
     pub method: MergeMethod,
 }
 
+/// The user has seen that a pull request was merged outside Skipper.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DismissOutsideMerge {
+    pub pull_request_id: PullRequestId,
+}
+
 #[typeshare]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -375,6 +386,9 @@ pub enum CommandOutcome {
     TaskCreated(TaskCreated),
     PullRequestAdded(PullRequestAdded),
     TerminalOpened(TerminalOpened),
+    FileSaved(FileSaved),
+    /// Nothing was saved, because the file is not the opened version any more.
+    FileChanged(FileChanged),
     Failed(Failure),
 }
 
@@ -462,6 +476,8 @@ pub enum Query {
     FindTickets(FindTicketsQuery),
     FindFolders(FindFoldersQuery),
     FindFiles(FindFilesQuery),
+    ListFolder(ListFolderQuery),
+    ReadFile(ReadFileQuery),
     AgentOptions(AgentOptionsQuery),
     Attachment(AttachmentQuery),
     ChangedFiles(ChangedFilesQuery),
@@ -566,6 +582,8 @@ pub enum QueryOutcome {
     Tickets(Tickets),
     Folders(Folders),
     Files(FoundFiles),
+    Folder(FolderContents),
+    File(FileContent),
     AgentOptions(AgentOptions),
     Attachment(AttachmentPart),
     ChangedFiles(ChangedFiles),

@@ -8,8 +8,7 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use skipper_protocol::{
-    Access, Agent, AgentAbilities, AgentId, Answer, ItemId, PermissionKind, QuestionAnswer,
-    RequestContent,
+    Agent, AgentAbilities, AgentId, Answer, ItemId, PermissionKind, QuestionAnswer, RequestContent,
 };
 
 use crate::claude_output::{State, read};
@@ -166,7 +165,6 @@ impl Driver for ClaudeDriver {
                 attachments: false,
                 edit_waiting: false,
                 plan_first: false,
-                access: vec![Access::Folder],
             },
         }
     }

@@ -90,16 +90,6 @@ public struct AddRepository: Codable, Sendable, Equatable {
 	}
 }
 
-/// How freely an agent acts. Whatever it may not do by itself, it asks for.
-public enum Access: String, Codable, Sendable, Equatable {
-	/// Asks before every change.
-	case ask
-	/// Changes files in the chat's folder freely, and asks for the rest.
-	case folder
-	/// Never asks. No server offers this yet.
-	case full
-}
-
 /// What an agent can do. Clients hide controls for what it cannot.
 public struct AgentAbilities: Codable, Sendable, Equatable {
 	/// A running turn can be interrupted.
@@ -114,17 +104,14 @@ public struct AgentAbilities: Codable, Sendable, Equatable {
 	public let editWaiting: Bool
 	/// The agent can propose a plan before it changes anything.
 	public let planFirst: Bool
-	/// How freely it can be told to act.
-	public let access: [Access]
 
-	public init(interrupt: Bool, steer: Bool, resume: Bool, attachments: Bool, editWaiting: Bool, planFirst: Bool, access: [Access]) {
+	public init(interrupt: Bool, steer: Bool, resume: Bool, attachments: Bool, editWaiting: Bool, planFirst: Bool) {
 		self.interrupt = interrupt
 		self.steer = steer
 		self.resume = resume
 		self.attachments = attachments
 		self.editWaiting = editWaiting
 		self.planFirst = planFirst
-		self.access = access
 	}
 }
 
@@ -162,14 +149,12 @@ public struct ChatSettings: Codable, Sendable, Equatable {
 	public let model: String?
 	/// One of the model's effort levels. The agent's own default when missing.
 	public let effort: String?
-	public let access: Access
 	/// The agent proposes a plan and waits until the user agrees.
 	public let planFirst: Bool
 
-	public init(model: String?, effort: String?, access: Access, planFirst: Bool) {
+	public init(model: String?, effort: String?, planFirst: Bool) {
 		self.model = model
 		self.effort = effort
-		self.access = access
 		self.planFirst = planFirst
 	}
 }
@@ -1223,8 +1208,10 @@ public enum Command: Codable, Sendable, Equatable {
 	case startTask(StartTask)
 	case closeTask(CloseTask)
 	case removeWorktree(RemoveWorktree)
+	case saveFile(SaveFile)
 	case addPullRequest(AddPullRequest)
 	case mergePullRequest(MergePullRequest)
+	case dismissOutsideMerge(DismissOutsideMerge)
 	case openTerminal(OpenTerminal)
 	case resizeTerminal(ResizeTerminal)
 	case closeTerminal(CloseTerminal)
@@ -1262,8 +1249,10 @@ public enum Command: Codable, Sendable, Equatable {
 			startTask,
 			closeTask,
 			removeWorktree,
+			saveFile,
 			addPullRequest,
 			mergePullRequest,
+			dismissOutsideMerge,
 			openTerminal,
 			resizeTerminal,
 			closeTerminal,
@@ -1410,6 +1399,11 @@ public enum Command: Codable, Sendable, Equatable {
 					self = .removeWorktree(content)
 					return
 				}
+			case .saveFile:
+				if let content = try? container.decode(SaveFile.self, forKey: .data) {
+					self = .saveFile(content)
+					return
+				}
 			case .addPullRequest:
 				if let content = try? container.decode(AddPullRequest.self, forKey: .data) {
 					self = .addPullRequest(content)
@@ -1418,6 +1412,11 @@ public enum Command: Codable, Sendable, Equatable {
 			case .mergePullRequest:
 				if let content = try? container.decode(MergePullRequest.self, forKey: .data) {
 					self = .mergePullRequest(content)
+					return
+				}
+			case .dismissOutsideMerge:
+				if let content = try? container.decode(DismissOutsideMerge.self, forKey: .data) {
+					self = .dismissOutsideMerge(content)
 					return
 				}
 			case .openTerminal:
@@ -1532,11 +1531,17 @@ public enum Command: Codable, Sendable, Equatable {
 		case .removeWorktree(let content):
 			try container.encode(CodingKeys.removeWorktree, forKey: .type)
 			try container.encode(content, forKey: .data)
+		case .saveFile(let content):
+			try container.encode(CodingKeys.saveFile, forKey: .type)
+			try container.encode(content, forKey: .data)
 		case .addPullRequest(let content):
 			try container.encode(CodingKeys.addPullRequest, forKey: .type)
 			try container.encode(content, forKey: .data)
 		case .mergePullRequest(let content):
 			try container.encode(CodingKeys.mergePullRequest, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .dismissOutsideMerge(let content):
+			try container.encode(CodingKeys.dismissOutsideMerge, forKey: .type)
 			try container.encode(content, forKey: .data)
 		case .openTerminal(let content):
 			try container.encode(CodingKeys.openTerminal, forKey: .type)
@@ -1578,6 +1583,9 @@ public enum CommandOutcome: Codable, Sendable, Equatable {
 	case taskCreated(TaskCreated)
 	case pullRequestAdded(PullRequestAdded)
 	case terminalOpened(TerminalOpened)
+	case fileSaved(FileSaved)
+	/// Nothing was saved, because the file is not the opened version any more.
+	case fileChanged(FileChanged)
 	case failed(Failure)
 
 	enum CodingKeys: String, CodingKey, Codable {
@@ -1589,6 +1597,8 @@ public enum CommandOutcome: Codable, Sendable, Equatable {
 			taskCreated,
 			pullRequestAdded,
 			terminalOpened,
+			fileSaved,
+			fileChanged,
 			failed
 	}
 
@@ -1638,6 +1648,16 @@ public enum CommandOutcome: Codable, Sendable, Equatable {
 					self = .terminalOpened(content)
 					return
 				}
+			case .fileSaved:
+				if let content = try? container.decode(FileSaved.self, forKey: .data) {
+					self = .fileSaved(content)
+					return
+				}
+			case .fileChanged:
+				if let content = try? container.decode(FileChanged.self, forKey: .data) {
+					self = .fileChanged(content)
+					return
+				}
 			case .failed:
 				if let content = try? container.decode(Failure.self, forKey: .data) {
 					self = .failed(content)
@@ -1673,6 +1693,12 @@ public enum CommandOutcome: Codable, Sendable, Equatable {
 			try container.encode(content, forKey: .data)
 		case .terminalOpened(let content):
 			try container.encode(CodingKeys.terminalOpened, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .fileSaved(let content):
+			try container.encode(CodingKeys.fileSaved, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .fileChanged(let content):
+			try container.encode(CodingKeys.fileChanged, forKey: .type)
 			try container.encode(content, forKey: .data)
 		case .failed(let content):
 			try container.encode(CodingKeys.failed, forKey: .type)
@@ -1962,6 +1988,15 @@ public struct DiffBlock: Codable, Sendable, Equatable {
 		self.path = path
 		self.oldText = oldText
 		self.newText = newText
+	}
+}
+
+/// The user has seen that a pull request was merged outside Skipper.
+public struct DismissOutsideMerge: Codable, Sendable, Equatable {
+	public let pullRequestId: PullRequestId
+
+	public init(pullRequestId: PullRequestId) {
+		self.pullRequestId = pullRequestId
 	}
 }
 
@@ -2366,6 +2401,15 @@ public struct FileChangeQuery: Codable, Sendable, Equatable {
 	}
 }
 
+public struct FileChanged: Codable, Sendable, Equatable {
+	/// The version that is there now. Missing when the file is gone.
+	public let version: String?
+
+	public init(version: String?) {
+		self.version = version
+	}
+}
+
 public struct FileLocation: Codable, Sendable, Equatable {
 	public let path: String
 	public let line: UInt32?
@@ -2373,6 +2417,14 @@ public struct FileLocation: Codable, Sendable, Equatable {
 	public init(path: String, line: UInt32?) {
 		self.path = path
 		self.line = line
+	}
+}
+
+public struct FileSaved: Codable, Sendable, Equatable {
+	public let version: String
+
+	public init(version: String) {
+		self.version = version
 	}
 }
 
@@ -2441,6 +2493,28 @@ public struct Folder: Codable, Sendable, Equatable {
 	public init(path: String, isRepository: Bool) {
 		self.path = path
 		self.isRepository = isRepository
+	}
+}
+
+public struct FolderEntry: Codable, Sendable, Equatable {
+	public let name: String
+	public let isFolder: Bool
+
+	public init(name: String, isFolder: Bool) {
+		self.name = name
+		self.isFolder = isFolder
+	}
+}
+
+/// Folders first, then by name.
+public struct FolderContents: Codable, Sendable, Equatable {
+	public let entries: [FolderEntry]
+	/// There are more than the server lists.
+	public let hasMore: Bool
+
+	public init(entries: [FolderEntry], hasMore: Bool) {
+		self.entries = entries
+		self.hasMore = hasMore
 	}
 }
 
@@ -2572,6 +2646,64 @@ public struct LinkBlock: Codable, Sendable, Equatable {
 	public init(uri: String, name: String) {
 		self.uri = uri
 		self.name = name
+	}
+}
+
+/// Whose files to show. Nothing outside its folder can be read or saved, also not
+/// through links.
+public enum FilesPlace: Codable, Sendable, Equatable {
+	case chat(ChatId)
+	case worktree(WorktreeId)
+
+	enum CodingKeys: String, CodingKey, Codable {
+		case chat,
+			worktree
+	}
+
+	private enum ContainerCodingKeys: String, CodingKey {
+		case type, data
+	}
+
+	public init(from decoder: Decoder) throws {
+		let container = try decoder.container(keyedBy: ContainerCodingKeys.self)
+		if let type = try? container.decode(CodingKeys.self, forKey: .type) {
+			switch type {
+			case .chat:
+				if let content = try? container.decode(ChatId.self, forKey: .data) {
+					self = .chat(content)
+					return
+				}
+			case .worktree:
+				if let content = try? container.decode(WorktreeId.self, forKey: .data) {
+					self = .worktree(content)
+					return
+				}
+			}
+		}
+		throw DecodingError.typeMismatch(FilesPlace.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for FilesPlace"))
+	}
+
+	public func encode(to encoder: Encoder) throws {
+		var container = encoder.container(keyedBy: ContainerCodingKeys.self)
+		switch self {
+		case .chat(let content):
+			try container.encode(CodingKeys.chat, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .worktree(let content):
+			try container.encode(CodingKeys.worktree, forKey: .type)
+			try container.encode(content, forKey: .data)
+		}
+	}
+}
+
+public struct ListFolderQuery: Codable, Sendable, Equatable {
+	public let place: FilesPlace
+	/// Relative to the folder of the place. Empty for that folder itself.
+	public let path: String
+
+	public init(place: FilesPlace, path: String) {
+		self.place = place
+		self.path = path
 	}
 }
 
@@ -2719,6 +2851,17 @@ public struct OtherContent: Codable, Sendable, Equatable {
 	public init(kind: String, json: String) {
 		self.kind = kind
 		self.json = json
+	}
+}
+
+public struct OutsideMerge: Codable, Sendable, Equatable {
+	/// Whose account on GitHub merged it.
+	public let account: String?
+	public let at: Timestamp
+
+	public init(account: String?, at: Timestamp) {
+		self.account = account
+		self.at = at
 	}
 }
 
@@ -3181,9 +3324,12 @@ public struct PullRequest: Codable, Sendable, Equatable {
 	public let merge: MergeProgress?
 	/// What Skipper does about its problems. Missing when there is nothing to fix.
 	public let fix: AutomaticFix?
+	/// Set when it was merged, but not by the user in Skipper. Stays until the user has
+	/// seen it.
+	public let outsideMerge: OutsideMerge?
 	public let updatedAt: Timestamp
 
-	public init(id: PullRequestId, projectId: ProjectId, taskId: TaskId?, repository: GitHubRepository, number: UInt32, url: String, details: PullRequestDetails?, problem: String?, merge: MergeProgress?, fix: AutomaticFix?, updatedAt: Timestamp) {
+	public init(id: PullRequestId, projectId: ProjectId, taskId: TaskId?, repository: GitHubRepository, number: UInt32, url: String, details: PullRequestDetails?, problem: String?, merge: MergeProgress?, fix: AutomaticFix?, outsideMerge: OutsideMerge?, updatedAt: Timestamp) {
 		self.id = id
 		self.projectId = projectId
 		self.taskId = taskId
@@ -3194,6 +3340,7 @@ public struct PullRequest: Codable, Sendable, Equatable {
 		self.problem = problem
 		self.merge = merge
 		self.fix = fix
+		self.outsideMerge = outsideMerge
 		self.updatedAt = updatedAt
 	}
 }
@@ -3213,6 +3360,8 @@ public enum Query: Codable, Sendable, Equatable {
 	case findTickets(FindTicketsQuery)
 	case findFolders(FindFoldersQuery)
 	case findFiles(FindFilesQuery)
+	case listFolder(ListFolderQuery)
+	case readFile(ReadFileQuery)
 	case agentOptions(AgentOptionsQuery)
 	case attachment(AttachmentQuery)
 	case changedFiles(ChangedFilesQuery)
@@ -3225,6 +3374,8 @@ public enum Query: Codable, Sendable, Equatable {
 			findTickets,
 			findFolders,
 			findFiles,
+			listFolder,
+			readFile,
 			agentOptions,
 			attachment,
 			changedFiles,
@@ -3261,6 +3412,16 @@ public enum Query: Codable, Sendable, Equatable {
 			case .findFiles:
 				if let content = try? container.decode(FindFilesQuery.self, forKey: .data) {
 					self = .findFiles(content)
+					return
+				}
+			case .listFolder:
+				if let content = try? container.decode(ListFolderQuery.self, forKey: .data) {
+					self = .listFolder(content)
+					return
+				}
+			case .readFile:
+				if let content = try? container.decode(ReadFileQuery.self, forKey: .data) {
+					self = .readFile(content)
 					return
 				}
 			case .agentOptions:
@@ -3310,6 +3471,12 @@ public enum Query: Codable, Sendable, Equatable {
 		case .findFiles(let content):
 			try container.encode(CodingKeys.findFiles, forKey: .type)
 			try container.encode(content, forKey: .data)
+		case .listFolder(let content):
+			try container.encode(CodingKeys.listFolder, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .readFile(let content):
+			try container.encode(CodingKeys.readFile, forKey: .type)
+			try container.encode(content, forKey: .data)
 		case .agentOptions(let content):
 			try container.encode(CodingKeys.agentOptions, forKey: .type)
 			try container.encode(content, forKey: .data)
@@ -3345,6 +3512,8 @@ public enum QueryOutcome: Codable, Sendable, Equatable {
 	case tickets(Tickets)
 	case folders(Folders)
 	case files(FoundFiles)
+	case folder(FolderContents)
+	case file(FileContent)
 	case agentOptions(AgentOptions)
 	case attachment(AttachmentPart)
 	case changedFiles(ChangedFiles)
@@ -3358,6 +3527,8 @@ public enum QueryOutcome: Codable, Sendable, Equatable {
 			tickets,
 			folders,
 			files,
+			folder,
+			file,
 			agentOptions,
 			attachment,
 			changedFiles,
@@ -3397,6 +3568,16 @@ public enum QueryOutcome: Codable, Sendable, Equatable {
 			case .files:
 				if let content = try? container.decode(FoundFiles.self, forKey: .data) {
 					self = .files(content)
+					return
+				}
+			case .folder:
+				if let content = try? container.decode(FolderContents.self, forKey: .data) {
+					self = .folder(content)
+					return
+				}
+			case .file:
+				if let content = try? container.decode(FileContent.self, forKey: .data) {
+					self = .file(content)
 					return
 				}
 			case .agentOptions:
@@ -3451,6 +3632,12 @@ public enum QueryOutcome: Codable, Sendable, Equatable {
 			try container.encode(content, forKey: .data)
 		case .files(let content):
 			try container.encode(CodingKeys.files, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .folder(let content):
+			try container.encode(CodingKeys.folder, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .file(let content):
+			try container.encode(CodingKeys.file, forKey: .type)
 			try container.encode(content, forKey: .data)
 		case .agentOptions(let content):
 			try container.encode(CodingKeys.agentOptions, forKey: .type)
@@ -3530,6 +3717,16 @@ public struct QuestionsAnswer: Codable, Sendable, Equatable {
 
 	public init(answers: [QuestionAnswer]) {
 		self.answers = answers
+	}
+}
+
+public struct ReadFileQuery: Codable, Sendable, Equatable {
+	public let place: FilesPlace
+	public let path: String
+
+	public init(place: FilesPlace, path: String) {
+		self.place = place
+		self.path = path
 	}
 }
 
@@ -3613,6 +3810,17 @@ public enum RepositoryTrust: String, Codable, Sendable, Equatable {
 	case refused
 }
 
+/// Whether GitHub itself keeps this account from changing the main branch without a
+/// review.
+public enum MainBranchRule: String, Codable, Sendable, Equatable {
+	case needsApproval
+	/// There is a rule, but this account may pass it.
+	case canBeBypassed
+	case unprotected
+	/// GitHub does not let this account see it.
+	case unknown
+}
+
 /// A repository on this server. Several projects can use it.
 public struct Repository: Codable, Sendable, Equatable {
 	public let id: RepositoryId
@@ -3626,8 +3834,10 @@ public struct Repository: Codable, Sendable, Equatable {
 	public let setup: String?
 	/// What a file in the repository suggests for it. It never runs by itself.
 	public let suggestedSetup: String?
+	/// Missing until Skipper has checked.
+	public let mainBranch: MainBranchRule?
 
-	public init(id: RepositoryId, name: String, folder: String, github: GitHubRepository?, trust: RepositoryTrust, setup: String?, suggestedSetup: String?) {
+	public init(id: RepositoryId, name: String, folder: String, github: GitHubRepository?, trust: RepositoryTrust, setup: String?, suggestedSetup: String?, mainBranch: MainBranchRule?) {
 		self.id = id
 		self.name = name
 		self.folder = folder
@@ -3635,6 +3845,7 @@ public struct Repository: Codable, Sendable, Equatable {
 		self.trust = trust
 		self.setup = setup
 		self.suggestedSetup = suggestedSetup
+		self.mainBranch = mainBranch
 	}
 }
 
@@ -3655,6 +3866,23 @@ public struct ResizeTerminal: Codable, Sendable, Equatable {
 		self.terminalId = terminalId
 		self.columns = columns
 		self.rows = rows
+	}
+}
+
+/// Saves a text file. If it is not the opened version any more, nothing is saved, and the
+/// outcome is `fileChanged`.
+public struct SaveFile: Codable, Sendable, Equatable {
+	public let place: FilesPlace
+	public let path: String
+	public let text: String
+	/// The version that was opened. Missing to create a file that is not there yet.
+	public let version: String?
+
+	public init(place: FilesPlace, path: String, text: String, version: String?) {
+		self.place = place
+		self.path = path
+		self.text = text
+		self.version = version
 	}
 }
 
@@ -4443,6 +4671,17 @@ public struct TextChange: Codable, Sendable, Equatable {
 	}
 }
 
+public struct TextFile: Codable, Sendable, Equatable {
+	public let text: String
+	/// Names exactly this content.
+	public let version: String
+
+	public init(text: String, version: String) {
+		self.text = text
+		self.version = version
+	}
+}
+
 /// Best match first.
 public struct Tickets: Codable, Sendable, Equatable {
 	public let tickets: [Ticket]
@@ -4669,6 +4908,55 @@ public enum ClientMessage: Codable, Sendable, Equatable {
 		case .detachTerminal(let content):
 			try container.encode(CodingKeys.detachTerminal, forKey: .type)
 			try container.encode(content, forKey: .data)
+		}
+	}
+}
+
+public enum FileContent: Codable, Sendable, Equatable {
+	case text(TextFile)
+	case binary
+	case tooLarge
+
+	enum CodingKeys: String, CodingKey, Codable {
+		case text,
+			binary,
+			tooLarge
+	}
+
+	private enum ContainerCodingKeys: String, CodingKey {
+		case type, data
+	}
+
+	public init(from decoder: Decoder) throws {
+		let container = try decoder.container(keyedBy: ContainerCodingKeys.self)
+		if let type = try? container.decode(CodingKeys.self, forKey: .type) {
+			switch type {
+			case .text:
+				if let content = try? container.decode(TextFile.self, forKey: .data) {
+					self = .text(content)
+					return
+				}
+			case .binary:
+				self = .binary
+				return
+			case .tooLarge:
+				self = .tooLarge
+				return
+			}
+		}
+		throw DecodingError.typeMismatch(FileContent.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for FileContent"))
+	}
+
+	public func encode(to encoder: Encoder) throws {
+		var container = encoder.container(keyedBy: ContainerCodingKeys.self)
+		switch self {
+		case .text(let content):
+			try container.encode(CodingKeys.text, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .binary:
+			try container.encode(CodingKeys.binary, forKey: .type)
+		case .tooLarge:
+			try container.encode(CodingKeys.tooLarge, forKey: .type)
 		}
 	}
 }

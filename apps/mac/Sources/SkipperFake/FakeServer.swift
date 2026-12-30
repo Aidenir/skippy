@@ -48,11 +48,11 @@ public actor FakeServer {
         Agent(
             id: "claude", name: "Claude",
             abilities: AgentAbilities(interrupt: true, steer: false, resume: true, attachments: false,
-                editWaiting: false, planFirst: false, access: [.folder])),
+                editWaiting: false, planFirst: false)),
         Agent(
             id: "codex", name: "Codex",
             abilities: AgentAbilities(interrupt: true, steer: false, resume: true, attachments: false,
-                editWaiting: false, planFirst: false, access: [.folder])),
+                editWaiting: false, planFirst: false)),
     ]
 
     public init(name: String, fingerprint: String, pace: Duration = .milliseconds(60)) {
@@ -199,14 +199,14 @@ public actor FakeServer {
                             pairedAt: paired.device.pairedAt, lastUsedAt: nil,
                             isThisDevice: paired.device.id == deviceId)
                     }))
-        case .findTickets, .findFolders, .findFiles, .agentOptions, .attachment, .changedFiles, .fileChange, .search: return .failed(Self.notYet)
+        case .findTickets, .findFolders, .findFiles, .listFolder, .readFile, .agentOptions, .attachment, .changedFiles, .fileChange, .search: return .failed(Self.notYet)
         }
     }
 
     // MARK: Commands
 
     private static let settings = ChatSettings(
-        model: nil, effort: nil, access: .folder, planFirst: false)
+        model: nil, effort: nil, planFirst: false)
     private static let noChat = Failure(reason: .notFound, message: "That chat does not exist.")
     private static let notYet = Failure(
         reason: .unsupported, message: "The example server cannot do that yet.")

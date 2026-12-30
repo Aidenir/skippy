@@ -22,7 +22,19 @@ pub struct PullRequest {
     pub merge: Option<MergeProgress>,
     /// What Skipper does about its problems. Missing when there is nothing to fix.
     pub fix: Option<AutomaticFix>,
+    /// Set when it was merged, but not by the user in Skipper. Stays until the user has
+    /// seen it.
+    pub outside_merge: Option<OutsideMerge>,
     pub updated_at: Timestamp,
+}
+
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutsideMerge {
+    /// Whose account on GitHub merged it.
+    pub account: Option<String>,
+    pub at: Timestamp,
 }
 
 #[typeshare]
