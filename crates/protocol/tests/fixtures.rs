@@ -437,6 +437,11 @@ fn server_messages() {
             QueryOutcome::ChatItems(ChatItems {
                 chat_id: chat_id(),
                 items: items(),
+                turns: vec![turn(TurnStart::Message, Some(TurnEndReason::Finished))],
+                requests: vec![request(
+                    permission(),
+                    RequestState::Answered(permission_answer()),
+                )],
                 has_more: true,
             }),
             QueryOutcome::Devices(Devices {
