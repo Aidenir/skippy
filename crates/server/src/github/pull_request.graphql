@@ -7,7 +7,10 @@ query ($owner: String!, $name: String!, $number: Int!, $checks: String, $threads
     pullRequest(number: $number) {
       title
       state
+      mergedAt
+      mergedBy { login }
       isDraft
+      author { login }
       isCrossRepository
       viewerDidAuthor
       headRepository { viewerPermission }
@@ -25,7 +28,7 @@ query ($owner: String!, $name: String!, $number: Int!, $checks: String, $threads
           isResolved
           path
           line
-          comments(first: 1) { nodes { author { login } body url } }
+          comments(first: 1) { nodes { author { __typename login } body url } }
         }
       }
       statusCheckRollup {

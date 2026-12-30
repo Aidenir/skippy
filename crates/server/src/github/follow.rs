@@ -4,7 +4,9 @@
 use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
-use skipper_protocol::{GitHubRepository, PullRequestDetails, PullRequestState, Timestamp};
+use skipper_protocol::{
+    GitHubRepository, OutsideMerge, PullRequestDetails, PullRequestState, Timestamp,
+};
 
 use super::gh::{Gh, Problem};
 use super::read::read;
@@ -17,6 +19,8 @@ const FULL_READ_MS: u64 = 10 * MINUTE_MS;
 /// GitHub can answer a full read with slightly old data, so a change is read twice.
 const READS_PER_CHANGE: u8 = 2;
 const PAGE: &str = "100";
+/// How long it stays known who can change a repository.
+const WRITER_MS: u64 = 10 * MINUTE_MS;
 const LONGEST_WAIT_MS: u64 = 60 * MINUTE_MS;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -43,6 +47,7 @@ pub struct Follower {
     gh: Gh,
     branches: HashMap<Followed, Branch>,
     pull_requests: HashMap<Address, Watch>,
+    writers: Writers,
     limits_in_a_row: u32,
     wait_until: Timestamp,
 }
@@ -70,6 +75,8 @@ pub struct Seen {
     /// Missing until it has been read once. The texts in it are written by others, so an
     /// agent must not take them as instructions from the user.
     pub details: Option<PullRequestDetails>,
+    /// By whom and when, once it is.
+    pub merged: Option<OutsideMerge>,
     pub problem: Option<Problem>,
 }
 
@@ -91,6 +98,7 @@ struct Watch {
     read_at: Timestamp,
     is_unsettled: bool,
     details: Option<PullRequestDetails>,
+    merged: Option<OutsideMerge>,
     problem: Option<Problem>,
 }
 
@@ -108,6 +116,7 @@ impl Follower {
             gh,
             branches: HashMap::new(),
             pull_requests: HashMap::new(),
+            writers: Writers::default(),
             limits_in_a_row: 0,
             wait_until: 0,
         }
@@ -135,6 +144,7 @@ impl Follower {
             let watch = self.pull_requests.get(&address);
             Seen {
                 details: watch.and_then(|watch| watch.details.clone()),
+                merged: watch.and_then(|watch| watch.merged.clone()),
                 problem: watch.and_then(|watch| watch.problem.clone()),
                 address,
             }
@@ -187,7 +197,7 @@ impl Follower {
         }
         for address in self.addresses(followed) {
             let mut watch = self.pull_requests.remove(&address).unwrap_or_default();
-            let result = watch.look(&self.gh, &address, now).await;
+            let result = watch.look(&self.gh, &mut self.writers, &address, now).await;
             let noted = self.note(result, now, &mut lost);
             if let Ok(problem) = &noted {
                 watch.problem = problem.clone();
@@ -275,7 +285,13 @@ impl Branch {
 }
 
 impl Watch {
-    async fn look(&mut self, gh: &Gh, address: &Address, now: Timestamp) -> Result<(), Problem> {
+    async fn look(
+        &mut self,
+        gh: &Gh,
+        writers: &mut Writers,
+        address: &Address,
+        now: Timestamp,
+    ) -> Result<(), Problem> {
         let state = self.details.as_ref().map(|it| it.state);
         if state == Some(PullRequestState::Merged) && self.reads_due == 0 {
             return Ok(());
@@ -320,13 +336,56 @@ impl Watch {
         if is_due {
             let had_time = now >= self.commit_since + CHECKS_START_MS;
             let had_time = had_time.then_some(self.commit.as_str());
-            let reading = read(gh, address, had_time).await?;
+            let mut reading = read(gh, address, had_time).await?;
+            for comment in &mut reading.details.open_comments {
+                comment.author_can_push = comment.author_can_push
+                    && writers
+                        .can_push(gh, repository, &comment.author, now)
+                        .await?;
+            }
             self.details = Some(reading.details);
+            self.merged = reading.merged;
             self.is_unsettled = reading.is_unsettled;
             self.read_at = now;
             self.reads_due = self.reads_due.saturating_sub(1);
         }
         Ok(())
+    }
+}
+
+/// Who can change which repository. What GitHub shows next to a comment is not enough:
+/// a member of an organization may only be allowed to read.
+#[derive(Default)]
+struct Writers(HashMap<(GitHubRepository, String), (bool, Timestamp)>);
+
+impl Writers {
+    async fn can_push(
+        &mut self,
+        gh: &Gh,
+        repository: &GitHubRepository,
+        person: &str,
+        now: Timestamp,
+    ) -> Result<bool, Problem> {
+        self.0.retain(|_, (_, at)| now < *at + WRITER_MS);
+        let key = (repository.clone(), person.to_owned());
+        if let Some((known, _)) = self.0.get(&key) {
+            return Ok(*known);
+        }
+        let is_name = |letter: char| letter.is_ascii_alphanumeric() || "-_".contains(letter);
+        if !person.chars().all(is_name) {
+            return Ok(false);
+        }
+        let path = path(repository, &format!("collaborators/{person}/permission"));
+        let can_push = match gh.get(&repository.host, &path, &[], None).await {
+            Ok(reply) => reply.is_some_and(|reply| {
+                matches!(reply.body["permission"].as_str(), Some("admin" | "write"))
+            }),
+            // GitHub only tells those who can push themselves.
+            Err(Problem::NotFound | Problem::Refused(_)) => false,
+            Err(problem) => return Err(problem),
+        };
+        self.0.insert(key, (can_push, now));
+        Ok(can_push)
     }
 }
 
@@ -355,7 +414,7 @@ fn time(pull_request: &Value, name: &str) -> Timestamp {
 }
 
 /// Reads GitHub's times, such as `2026-12-30T19:32:22Z`.
-fn parse_time(text: &str) -> Option<Timestamp> {
+pub(super) fn parse_time(text: &str) -> Option<Timestamp> {
     let numbers: Vec<u64> = text
         .trim_end_matches('Z')
         .split(['-', 'T', ':'])

@@ -7,9 +7,9 @@ use std::path::PathBuf;
 
 use serde_json::json;
 use skipper_protocol::{
-    CheckStatus, MergeBlocker, MergeMethod, PullRequestDetails, PullRequestState,
+    CheckStatus, MainBranchRule, MergeBlocker, MergeMethod, PullRequestDetails, PullRequestState,
 };
-use skipper_server::github::{Followed, Follower, Gh, Merge, Problem, merge};
+use skipper_server::github::{Followed, Follower, Gh, Merge, Problem, main_branch_rule, merge};
 use stand_in::{CheckRun, Failure, Pull, StandIn, Thread, address, gh_with, repository};
 
 const MINUTE: u64 = 60 * 1000;
@@ -80,6 +80,8 @@ async fn the_work_of_strangers_is_never_ready() {
         github.change(1, |it| it.copy = Some(copy));
         let pull = look(&mut Follower::new(github.gh.clone()), LATER).await;
         assert_eq!(is_ready(&pull), is_ready_to_merge, "{copy:?}");
+        let outsider = (!is_ready_to_merge).then_some("stranger");
+        assert_eq!(pull.outsider.as_deref(), outsider, "{copy:?}");
         let method = MergeMethod::Squash;
         let merged = merge(&github.gh, &address(1), &[], "commit-1", method).await;
         assert_eq!(merged == Ok(Merge::Merged), is_ready_to_merge, "{copy:?}");
@@ -260,6 +262,43 @@ async fn reads_everything_now_and_then() {
 }
 
 #[tokio::test]
+async fn says_whose_comments_come_from_people_who_can_push() {
+    let github = StandIn::start();
+    let people = [Some("writer"), Some("reader"), Some("robot"), None];
+    let thread = |author| Thread {
+        author,
+        text: "This leaks",
+        is_resolved: false,
+    };
+    github.change(1, |it| it.threads = people.map(thread).into());
+    let mut follower = Follower::new(github.gh.clone());
+    let seen = look(&mut follower, LATER).await;
+    let can_push = seen.open_comments.iter().map(|it| it.author_can_push);
+    assert_eq!(can_push.collect::<Vec<_>>(), [true, false, false, false]);
+
+    // It is remembered, but not for long.
+    let asked = |github: &StandIn| {
+        let state = github.state();
+        let requests = state.requests.iter();
+        requests.filter(|it| it.ends_with("/permission")).count()
+    };
+    look(&mut follower, LATER + MINUTE).await;
+    assert_eq!(asked(&github), 2);
+    look(&mut follower, LATER + 12 * MINUTE).await;
+    assert_eq!(asked(&github), 4);
+
+    // GitHub does not tell everyone.
+    let refused = Failure {
+        status: 403,
+        headers: "",
+        message: "Must have push access",
+    };
+    github.state().failures = vec![("/permission", refused)];
+    let seen = look(&mut follower, LATER + 24 * MINUTE).await;
+    assert!(!seen.open_comments[0].author_can_push);
+}
+
+#[tokio::test]
 async fn follows_comments_until_they_are_resolved() {
     let github = StandIn::start();
     github.change(1, |_| {});
@@ -270,10 +309,12 @@ async fn follows_comments_until_they_are_resolved() {
     github.change(1, |it| {
         it.threads = vec![
             Thread {
+                author: None,
                 text: "Fixed already",
                 is_resolved: true,
             },
             Thread {
+                author: None,
                 text: "This leaks",
                 is_resolved: false,
             },
@@ -352,6 +393,7 @@ async fn reads_long_lists_to_the_end() {
             .collect();
         it.threads = vec![
             Thread {
+                author: None,
                 text: "Fine",
                 is_resolved: true,
             };
@@ -689,4 +731,123 @@ async fn contacts_only_hosts_the_user_has_signed_in_to() {
         .push(("GH_HOST".into(), "github.example.com".into()));
     let _ = gh.account("github.example.com").await;
     assert_eq!(github.take_requests().0.len(), 1);
+}
+
+#[tokio::test]
+async fn knows_whether_github_protects_the_main_branch() {
+    use MainBranchRule::*;
+    let old = |is_admin_enforced: bool, exceptions: u32| {
+        json!({
+            "requiresApprovingReviews": true,
+            "requiredApprovingReviewCount": 1,
+            "isAdminEnforced": is_admin_enforced,
+            "bypassPullRequestAllowances": { "totalCount": exceptions },
+        })
+    };
+    let none = json!(null);
+    let seen = |count: u32| json!({ "requiredApprovingReviewCount": count });
+    let new = |count: u32| {
+        json!([
+            { "type": "deletion", "ruleset_id": 5 },
+            {
+                "type": "pull_request",
+                "ruleset_id": 5,
+                "parameters": { "required_approving_review_count": count },
+            },
+        ])
+    };
+    let no_rules = json!([]);
+    let never = Some("never");
+    for (permission, old_rule, visible, rules, bypass, expected) in [
+        ("ADMIN", &none, &none, &no_rules, never, Unprotected),
+        (
+            "ADMIN",
+            &old(true, 0),
+            &none,
+            &no_rules,
+            never,
+            NeedsApproval,
+        ),
+        (
+            "ADMIN",
+            &old(false, 0),
+            &none,
+            &no_rules,
+            never,
+            CanBeBypassed,
+        ),
+        (
+            "WRITE",
+            &old(false, 0),
+            &none,
+            &no_rules,
+            never,
+            NeedsApproval,
+        ),
+        (
+            "WRITE",
+            &old(true, 1),
+            &none,
+            &no_rules,
+            never,
+            CanBeBypassed,
+        ),
+        // The account sees that there is a rule, and not who may pass it.
+        ("WRITE", &none, &seen(1), &no_rules, never, Unknown),
+        ("WRITE", &none, &seen(0), &no_rules, never, Unprotected),
+        ("ADMIN", &none, &none, &new(1), never, NeedsApproval),
+        (
+            "ADMIN",
+            &none,
+            &none,
+            &new(1),
+            Some("always"),
+            CanBeBypassed,
+        ),
+        ("ADMIN", &none, &none, &new(1), None, Unknown),
+        ("ADMIN", &none, &none, &new(0), never, Unprotected),
+        (
+            "ADMIN",
+            &old(false, 0),
+            &none,
+            &new(1),
+            never,
+            NeedsApproval,
+        ),
+    ] {
+        let github = StandIn::start();
+        github.state().main_branch = json!({
+            "viewerPermission": permission,
+            "defaultBranchRef": {
+                "name": "release/next",
+                "branchProtectionRule": old_rule,
+                "refUpdateRule": visible,
+            },
+        });
+        github.state().rules = rules.clone();
+        github.state().bypass = bypass;
+        let rule = main_branch_rule(&github.gh, &repository()).await;
+        let case = format!("{permission} {old_rule} {visible} {rules} {bypass:?}");
+        assert_eq!(rule, Ok(expected), "{case}");
+    }
+
+    let github = StandIn::start();
+    github.state().main_branch = json!({
+        "viewerPermission": "ADMIN",
+        "defaultBranchRef": { "name": "release/next" },
+    });
+    let refuse = |message| {
+        let refused = Failure {
+            status: 403,
+            headers: "",
+            message,
+        };
+        github.state().failures = vec![("/rules/", refused)];
+    };
+    refuse("Upgrade to GitHub Pro or make this repository public to enable this feature.");
+    let rule = main_branch_rule(&github.gh, &repository()).await;
+    assert_eq!(rule, Ok(Unprotected));
+    refuse("Resource not accessible");
+    let rule = main_branch_rule(&github.gh, &repository()).await;
+    assert_eq!(rule, Ok(Unknown));
 }

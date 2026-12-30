@@ -562,6 +562,7 @@ pub struct App {
     pub repositories: BTreeMap<RepositoryId, Repository>,
     pub tasks: BTreeMap<TaskId, ProjectTask>,
     pub worktrees: BTreeMap<WorktreeId, Worktree>,
+    pub web_pages: BTreeMap<WebPageId, WebPage>,
     pub pull_requests: BTreeMap<PullRequestId, PullRequest>,
     pub settings: ServerSettings,
     pub tickets: BTreeMap<TicketId, Ticket>,
@@ -586,6 +587,7 @@ impl App {
                 self.repositories = by_id(snapshot.repositories, |one| one.id.clone());
                 self.tasks = by_id(snapshot.tasks, |task| task.id.clone());
                 self.worktrees = by_id(snapshot.worktrees, |worktree| worktree.id.clone());
+                self.web_pages = by_id(snapshot.web_pages, |page| page.id.clone());
                 self.pull_requests = by_id(snapshot.pull_requests, |pull| pull.id.clone());
                 self.settings = snapshot.settings;
                 self.tickets = by_id(snapshot.tickets, |ticket| ticket.id.clone());
@@ -657,6 +659,12 @@ impl App {
             Change::Service(service) => {
                 self.services.retain(|other| other.id != service.id);
                 self.services.push(service);
+            }
+            Change::WebPage(page) if page.open => {
+                self.web_pages.insert(page.id.clone(), page);
+            }
+            Change::WebPage(page) => {
+                self.web_pages.remove(&page.id);
             }
             // No test looks at these yet.
             _ => {}
