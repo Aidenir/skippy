@@ -1,19 +1,21 @@
 //! Connects the follower to the database.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
 use skipper_protocol::{
-    LimitReached, MergeBlocker, MergeFailure, MergeProgress, MergePullRequest, PullRequestState,
-    Service, ServiceId, ServiceState, TaskStatus, Timestamp, WorktreeState,
+    GitHubRepository, LimitReached, MergeBlocker, MergeFailure, MergeProgress, MergePullRequest,
+    OutsideMerge, PullRequest, PullRequestState, Service, ServiceId, ServiceState, TaskStatus,
+    Timestamp, WorktreeState,
 };
 use tokio::time::{Instant, sleep, timeout_at};
 use tracing::error;
 
 use super::follow::{Address, Followed, Follower, Round};
 use super::gh::{Gh, Login, Problem};
+use super::main_branch::main_branch_rule;
 use super::merge::{Merge, merge};
 use crate::runner::Server;
 use crate::store::{Store, Tx, now};
@@ -25,6 +27,8 @@ const GATHER: Duration = Duration::from_millis(500);
 const ACCOUNT: &str = "github_account";
 /// How often to check that the login still works.
 const ACCOUNT_CHECK_MS: u64 = 10 * 60 * 1000;
+/// How often to look at the rules for the main branch.
+const MAIN_BRANCH_CHECK_MS: u64 = 60 * 60 * 1000;
 /// A merge must not come as a surprise long after the user asked for it.
 const MERGE_PATIENCE_MS: u64 = 2 * 60 * 1000;
 
@@ -50,6 +54,7 @@ async fn follow(server: &Server, settings: &Settings) {
     let mut gh = settings.gh.clone();
     let mut follower = Follower::new(gh.clone());
     let mut account_at = 0;
+    let mut branches_at = HashMap::new();
     let mut last: HashSet<Followed> = HashSet::new();
     let mut next = Instant::now();
     loop {
@@ -70,6 +75,7 @@ async fn follow(server: &Server, settings: &Settings) {
                     gh = new;
                     follower = Follower::new(gh.clone());
                     account_at = 0;
+                    branches_at.clear();
                 }
                 Ok(_) => {}
                 Err(error) => error!("the GitHub account: {error:#}"),
@@ -79,6 +85,11 @@ async fn follow(server: &Server, settings: &Settings) {
             let result = save(server, settings, &gh, &round, &mut account_at).await;
             if let Err(error) = result {
                 error!("pull requests: {error:#}");
+            }
+            if round.problem.is_none()
+                && let Err(error) = look_at_main_branches(server, &gh, &mut branches_at).await
+            {
+                error!("the rules of main branches: {error:#}");
             }
         }
         // Agents change the database all the time, and rarely what to follow.
@@ -218,6 +229,38 @@ async fn save(
     Ok(())
 }
 
+/// Checks now and then whether GitHub protects the main branches.
+async fn look_at_main_branches(
+    server: &Server,
+    gh: &Gh,
+    looked: &mut HashMap<GitHubRepository, Timestamp>,
+) -> Result<()> {
+    looked.retain(|_, at| now() < *at + MAIN_BRANCH_CHECK_MS);
+    for repository in server.store.read(|tx| tx.repositories())? {
+        let Some(github) = &repository.github else {
+            continue;
+        };
+        if looked.contains_key(github) {
+            continue;
+        }
+        // Tried again in the next round, because the others would fail as well.
+        let Ok(rule) = main_branch_rule(gh, github).await else {
+            return Ok(());
+        };
+        looked.insert(github.clone(), now());
+        server.store.write(|tx| {
+            for mut known in tx.repositories()? {
+                if known.github.as_ref() == Some(github) && known.main_branch != Some(rule) {
+                    known.main_branch = Some(rule);
+                    tx.put_repository(&known)?;
+                }
+            }
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
 async fn carry_out_merges(server: &Server, settings: &Settings) {
     let mut changes = server.store.watch();
     loop {
@@ -255,7 +298,18 @@ async fn merge_all(server: &Server, settings: &Settings) -> Result<()> {
         let failure = if now() > at + MERGE_PATIENCE_MS {
             Some("The server was stopped before it could merge. Try again.".to_owned())
         } else {
+            // Saved first, because it can go through without Skipper hearing of it.
+            server
+                .store
+                .write(|tx| tx.set_tried_commit(&command.pull_request_id, Some(&command.commit)))?;
             let result = merge(&gh, &address, &known, &command.commit, command.method).await;
+            let may_have_worked =
+                matches!(result, Ok(Merge::Merged) | Err(Problem::Unreachable(_)));
+            if !may_have_worked {
+                server
+                    .store
+                    .write(|tx| tx.set_tried_commit(&command.pull_request_id, None))?;
+            }
             why_not(result, account_for(&gh, &address.repository.host))
         };
         server.store.write(|tx| tx.merge_ended(&command, failure))?;
@@ -389,6 +443,11 @@ impl Tx<'_> {
                 if details.state == PullRequestState::Merged || (has_failed && !is_same) {
                     new.merge = None;
                 }
+                if let Some(merged) = &seen.merged
+                    && self.is_outside_merge(&old, &details.commit, merged)?
+                {
+                    new.outside_merge = Some(merged.clone());
+                }
             }
             let account = account_for(gh, &address.repository.host);
             let problem = seen.problem.as_ref();
@@ -399,6 +458,27 @@ impl Tx<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Whether a pull request that turns out to be merged was not merged by Skipper.
+    fn is_outside_merge(
+        &self,
+        old: &PullRequest,
+        commit: &str,
+        merged: &OutsideMerge,
+    ) -> Result<bool> {
+        if old.merge == Some(MergeProgress::Requested)
+            || self.tried_commit(&old.id)?.as_deref() == Some(commit)
+        {
+            return Ok(false);
+        }
+        // The user can also add one that was merged long ago.
+        let task = match &old.task_id {
+            Some(task) => self.task(task)?,
+            None => None,
+        };
+        let is_old = task.is_some_and(|task| merged.at < task.created_at);
+        Ok(old.details.is_some() || !is_old)
     }
 
     fn merges(&self) -> Result<Vec<(Timestamp, MergePullRequest)>> {

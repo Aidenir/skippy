@@ -202,6 +202,80 @@ async fn finds_what_an_agent_opened_from_its_worktree() {
 }
 
 #[tokio::test]
+async fn a_merge_outside_skipper_does_not_go_unnoticed() {
+    let mut set = begin().await;
+    set.github.change(1, |_| {});
+    let id = set.add(1).await;
+    set.until(&id, |pull| blockers(pull) == Some(&[])).await;
+    set.github.change(1, |it| {
+        it.state = "MERGED";
+        it.merged = Some(("other", "2026-12-30T12:00:00Z"));
+    });
+    set.until(&id, |pull| pull.outside_merge.is_some()).await;
+    let outside = set.client.app.pull_requests[&id].outside_merge.clone();
+    let expected = OutsideMerge {
+        account: Some("other".into()),
+        at: 1_798_632_000_000,
+    };
+    assert_eq!(outside, Some(expected));
+    set.until_status(TaskStatus::Done).await;
+
+    let seen = Command::DismissOutsideMerge(DismissOutsideMerge {
+        pull_request_id: id.clone(),
+    });
+    assert_eq!(set.client.command(seen).await, CommandOutcome::Done);
+    set.until(&id, |pull| pull.outside_merge.is_none()).await;
+
+    // An agent can also be faster than Skipper, but one from before the task is no news.
+    let created = set.client.app.tasks[&set.task].created_at;
+    assert!(created > 1_798_632_000_000);
+    for (number, at, is_news) in [
+        (2, "2100-01-01T00:00:00Z", true),
+        (3, "2026-12-30T10:00:00Z", false),
+    ] {
+        set.github.change(number, |it| {
+            it.commit = format!("commit-of-{number}");
+            it.state = "MERGED";
+            it.merged = Some(("someone", at));
+        });
+        let id = set.add(number as u32).await;
+        set.until(&id, |pull| pull.details.is_some()).await;
+        let pull = &set.client.app.pull_requests[&id];
+        assert_eq!(pull.outside_merge.is_some(), is_news, "{number}");
+    }
+}
+
+#[tokio::test]
+async fn a_lost_answer_does_not_make_a_merge_look_foreign() {
+    let mut set = begin().await;
+    set.github.change(1, |_| {});
+    let id = set.add(1).await;
+    set.until(&id, |pull| blockers(pull) == Some(&[])).await;
+    // GitHub merges, and then Skipper hears nothing more for a while.
+    set.github.state().breaks_after_merge = true;
+    assert_eq!(set.merge(&id, "commit-1").await, CommandOutcome::Done);
+    set.until(&id, |pull| {
+        matches!(pull.merge, Some(MergeProgress::Failed(_)))
+    })
+    .await;
+    set.github.state().failures.clear();
+    set.until(&id, |pull| {
+        let state = pull.details.as_ref().unwrap().state;
+        state == PullRequestState::Merged
+    })
+    .await;
+    assert_eq!(set.client.app.pull_requests[&id].outside_merge, None);
+}
+
+#[tokio::test]
+async fn shows_whether_the_main_branch_is_protected() {
+    let mut set = begin().await;
+    let rule = |app: &App| app.repositories.values().next().unwrap().main_branch;
+    set.client.until(|app| rule(app).is_some()).await;
+    assert_eq!(rule(&set.client.app), Some(MainBranchRule::Unprotected));
+}
+
+#[tokio::test]
 async fn says_what_is_wrong_with_the_connection() {
     let mut set = begin().await;
     let id = set.add(7).await;

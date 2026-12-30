@@ -20,6 +20,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema/003_agent_tools.sql"),
     include_str!("schema/004_merges.sql"),
     include_str!("schema/005_automatic_work.sql"),
+    include_str!("schema/006_web_pages.sql"),
+    include_str!("schema/007_outside_merges.sql"),
 ];
 
 const LOCK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -333,8 +335,7 @@ impl Tx<'_> {
             worktrees: self.worktrees()?,
             terminals: self.terminals()?,
             plan_limits: self.plan_limits()?,
-            // Nothing looks for them yet.
-            web_pages: Vec::new(),
+            web_pages: self.web_pages()?,
             standing_answers: self.many("SELECT value FROM standing_answers ORDER BY id", [])?,
             services: self.services()?,
             settings: self.settings()?,

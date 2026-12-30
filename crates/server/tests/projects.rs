@@ -58,6 +58,20 @@ impl Setting {
         }
     }
 
+    async fn set_up(&mut self, command: Option<&str>) -> CommandOutcome {
+        let set = SetRepositorySetup {
+            repository_id: only(&self.client.app.repositories).id,
+            command: command.map(str::to_owned),
+        };
+        let outcome = self.client.command(Command::SetRepositorySetup(set)).await;
+        if outcome == CommandOutcome::Done {
+            let expected = command.map(str::trim).filter(|command| !command.is_empty());
+            let is_set = |app: &App| only(&app.repositories).setup.as_deref() == expected;
+            self.client.until(is_set).await;
+        }
+        outcome
+    }
+
     /// Adds a repository that is on GitHub as `example/website`.
     async fn add_website(&mut self) -> String {
         let folder = repository(Path::new(&self.server.folder()), "on-github");
@@ -511,4 +525,123 @@ async fn bad_commands_change_nothing() {
     assert_eq!(set.client.app.projects.len(), 1);
     assert_eq!(set.client.app.chats.len(), 1);
     assert!(set.client.app.tasks.is_empty());
+}
+
+#[tokio::test]
+async fn a_new_worktree_is_prepared_with_the_users_command() {
+    let mut set = begin(&["website"]).await;
+    set.trust(true).await;
+    let repository = only(&set.client.app.repositories);
+    let (task, chat) = set.worked_on("Add a form").await;
+    let key = set.key(&chat);
+
+    let command = "cp \"$SKIPPER_REPOSITORY/.env\" . && echo ready";
+    std::fs::write(Path::new(&repository.folder).join(".env"), "A=1").unwrap();
+    assert_eq!(set.set_up(Some(command)).await, CommandOutcome::Done);
+    let made = set
+        .tool(&key, "create_worktree", json!({ "repository": "website" }))
+        .await;
+    assert!(!made.is_error, "{}", made.text);
+    assert!(made.text.contains("has prepared it"), "{}", made.text);
+    let worktree = set.client.worktree_in(&task, WorktreeState::Ready).await;
+    let copied = std::fs::read_to_string(Path::new(&worktree.folder).join(".env"));
+    assert_eq!(copied.unwrap(), "A=1");
+
+    // A failure does not stand in the way of the work.
+    let failing = "echo nothing to install; exit 7";
+    assert_eq!(set.set_up(Some(failing)).await, CommandOutcome::Done);
+    let (_, chat) = set.worked_on("Add a page").await;
+    let key = set.key(&chat);
+    let made = set
+        .tool(&key, "create_worktree", json!({ "repository": "website" }))
+        .await;
+    assert!(!made.is_error, "{}", made.text);
+    assert!(made.text.contains("exit status: 7"), "{}", made.text);
+    assert!(made.text.ends_with("nothing to install"), "{}", made.text);
+
+    // Closing a task stops a command that still runs, and then the worktree goes.
+    assert_eq!(set.set_up(Some("sleep 600")).await, CommandOutcome::Done);
+    let (task, chat) = set.worked_on("Add a menu").await;
+    let call = ToolCall {
+        key: set.key(&chat),
+        id: "slow".into(),
+        tool: "create_worktree".into(),
+        arguments: json!({ "repository": "website" }),
+    };
+    let runs = |app: &App| {
+        let mut all = app.worktrees.values();
+        all.any(|one| {
+            one.task_id.as_ref() == Some(&task) && one.setup == Some(WorktreeSetup::Running)
+        })
+    };
+    let socket = set.server.data_dir().join("tools.sock");
+    let mut stream = UnixStream::connect(socket).await.unwrap();
+    let line = serde_json::to_string(&call).unwrap() + "\n";
+    stream.write_all(line.as_bytes()).await.unwrap();
+    set.client.until(runs).await;
+    set.close(&task, Some(TaskClosure::Canceled)).await;
+    set.client.worktree_in(&task, WorktreeState::Removed).await;
+}
+
+#[tokio::test]
+async fn a_suggested_command_only_runs_once_the_user_takes_it() {
+    let mut set = begin(&["website"]).await;
+    set.trust(true).await;
+    let folder = only(&set.client.app.repositories).folder;
+    std::fs::create_dir(Path::new(&folder).join(".skipper")).unwrap();
+    std::fs::write(
+        Path::new(&folder).join(".skipper/setup"),
+        "touch suggested\n",
+    )
+    .unwrap();
+    let add = AddRepository {
+        project_id: set.project.clone(),
+        folder,
+    };
+    set.client.command(Command::AddRepository(add)).await;
+    let suggested =
+        |app: &App| only(&app.repositories).suggested_setup.as_deref() == Some("touch suggested");
+    set.client.until(suggested).await;
+    assert_eq!(only(&set.client.app.repositories).setup, None);
+
+    let (task, chat) = set.worked_on("Add a form").await;
+    let key = set.key(&chat);
+    set.tool(&key, "create_worktree", json!({ "repository": "website" }))
+        .await;
+    let worktree = set.client.worktree_in(&task, WorktreeState::Ready).await;
+    assert_eq!(worktree.setup, None);
+    assert!(!Path::new(&worktree.folder).join("suggested").exists());
+
+    assert_eq!(
+        set.set_up(Some(" touch suggested ")).await,
+        CommandOutcome::Done
+    );
+    let repository = only(&set.client.app.repositories);
+    assert_eq!(repository.setup.as_deref(), Some("touch suggested"));
+    assert_eq!(set.set_up(Some("  ")).await, CommandOutcome::Done);
+    assert_eq!(only(&set.client.app.repositories).setup, None);
+    let too_long = "a".repeat(10_000);
+    let outcome = set.set_up(Some(&too_long)).await;
+    assert!(matches!(outcome, CommandOutcome::Failed(_)));
+}
+
+#[tokio::test]
+async fn shows_the_web_pages_that_agents_run() {
+    let mut set = begin(&[]).await;
+    let chat = set.chat.clone();
+    set.client.say(&chat, "Start a website").await;
+    // A page that a server found is kept when that server restarts.
+    set.client.until(|app| !app.web_pages.is_empty()).await;
+    let page = only(&set.client.app.web_pages);
+    assert_eq!(page.chat_id.as_ref(), Some(&chat));
+    assert_eq!(page.project_id.as_ref(), Some(&set.project));
+    assert!(page.only_local && page.open);
+
+    set.server.restart();
+    let device = set.server.pair().await;
+    set.client = set.server.connect(&device, App::default()).await;
+    assert_eq!(only(&set.client.app.web_pages), page);
+
+    set.client.say(&chat, "Now crash").await;
+    set.client.until(|app| app.web_pages.is_empty()).await;
 }

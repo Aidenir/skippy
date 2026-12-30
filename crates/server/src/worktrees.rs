@@ -11,7 +11,7 @@ use rusqlite::params;
 use skipper_protocol::{
     Change, ChatStatus, CommandOutcome, FailureReason, GitHubRepository, KeptWorktree, ProjectTask,
     RemoveWorktree, Repository, RepositoryTrust, TaskStatus, Worktree, WorktreeFailure, WorktreeId,
-    WorktreeState,
+    WorktreeSetup, WorktreeState,
 };
 use tracing::error;
 
@@ -158,7 +158,7 @@ impl Tx<'_> {
     }
 
     /// Whether nobody needs the worktree any more.
-    fn is_over(&self, worktree: &Worktree) -> Result<bool> {
+    pub(crate) fn is_over(&self, worktree: &Worktree) -> Result<bool> {
         let Some(task_id) = &worktree.task_id else {
             return Ok(false);
         };
@@ -179,10 +179,17 @@ impl Tx<'_> {
     /// Saves a new state, unless the worktree was changed or removed in the meantime.
     fn set_worktree_state(&self, old: &Worktree, state: WorktreeState) -> Result<()> {
         if self.worktree(&old.id)?.as_ref() == Some(old) && old.state != state {
-            self.put_worktree(&Worktree {
+            let mut worktree = Worktree {
                 state,
                 ..old.clone()
-            })?;
+            };
+            let is_new = old.state == WorktreeState::Creating;
+            if is_new && worktree.state == WorktreeState::Ready {
+                let repository = self.repository(&old.repository_id)?;
+                let setup = repository.and_then(|repository| repository.setup);
+                worktree.setup = setup.map(|_| WorktreeSetup::Running);
+            }
+            self.put_worktree(&worktree)?;
         }
         Ok(())
     }
@@ -236,6 +243,10 @@ async fn look_once(server: &Server, looked: &mut HashMap<WorktreeId, Instant>) -
                     .get(&worktree.id)
                     .is_some_and(|last| last.elapsed() < LOOK_AGAIN);
                 if waits {
+                    continue;
+                }
+                if worktree.setup == Some(WorktreeSetup::Running) {
+                    // It is being stopped. That change comes back here.
                     continue;
                 }
                 looked.insert(worktree.id.clone(), Instant::now());

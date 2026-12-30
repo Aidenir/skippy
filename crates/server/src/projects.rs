@@ -7,7 +7,7 @@ use rusqlite::params;
 use skipper_protocol::{
     AddRepository, Change, Chat, ChatId, CommandOutcome, CreateProject, EditProject, FailureReason,
     Project, ProjectCreated, ProjectId, RemoveRepository, Repository, RepositoryAdded,
-    RepositoryId, RepositoryTrust, TrustRepository,
+    RepositoryId, RepositoryTrust, SetRepositorySetup, TrustRepository,
 };
 
 use crate::chats::{Affected, failed, short_title};
@@ -15,6 +15,7 @@ use crate::driver::Drivers;
 use crate::folders::expand;
 use crate::git::find_checkout;
 use crate::paths::{DataDir, create_private_dir};
+use crate::setup::{MAX_COMMAND, suggestion};
 use crate::store::{Tx, new_id, to_json};
 
 pub(crate) fn no_project() -> CommandOutcome {
@@ -217,6 +218,24 @@ impl Tx<'_> {
         Ok((CommandOutcome::Done, affected))
     }
 
+    pub(crate) fn set_repository_setup(
+        &self,
+        command: &SetRepositorySetup,
+    ) -> Result<CommandOutcome> {
+        let Some(mut repository) = self.repository(&command.repository_id)? else {
+            return Ok(no_repository());
+        };
+        let setup = command.command.as_deref().map(str::trim);
+        let setup = setup.filter(|setup| !setup.is_empty());
+        if setup.is_some_and(|setup| setup.len() > MAX_COMMAND || setup.contains('\0')) {
+            let message = "That command is too long or cannot be run.";
+            return Ok(failed(FailureReason::Invalid, message));
+        }
+        repository.setup = setup.map(str::to_owned);
+        self.put_repository(&repository)?;
+        Ok(CommandOutcome::Done)
+    }
+
     pub(crate) fn trust_repository(
         &self,
         command: &TrustRepository,
@@ -270,9 +289,7 @@ impl Tx<'_> {
                 .map_or(RepositoryTrust::Undecided, |known| known.trust),
             setup: known.as_ref().and_then(|known| known.setup.clone()),
             main_branch: known.as_ref().and_then(|known| known.main_branch),
-            suggested_setup: known
-                .as_ref()
-                .and_then(|known| known.suggested_setup.clone()),
+            suggested_setup: suggestion(&checkout.folder),
         };
         if known.as_ref() != Some(&repository) {
             self.put_repository(&repository)?;
