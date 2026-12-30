@@ -1,0 +1,268 @@
+//! Talks to GitHub through the user's own `gh`, so Skipper never sees a token.
+
+use std::ffi::OsString;
+use std::fmt;
+use std::io::ErrorKind;
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::time::Duration;
+
+use serde_json::Value;
+use skipper_protocol::Timestamp;
+use tokio::io::AsyncWriteExt;
+use tokio::process::Command;
+
+use crate::store::now;
+
+const TIMEOUT: Duration = Duration::from_secs(30);
+/// GitHub asks for at least this when it does not say how long to wait.
+const LIMIT_WAIT_MS: u64 = 60 * 1000;
+
+#[derive(Debug, Clone, Default)]
+pub struct Gh {
+    /// Where `gh` is, if it should not be searched for.
+    pub program: Option<PathBuf>,
+    /// Added to the server's own environment.
+    pub environment: Vec<(String, OsString)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Problem {
+    /// `gh` is not installed.
+    Missing,
+    NotSignedIn,
+    /// GitHub wants no more requests until then.
+    Limited {
+        until: Timestamp,
+    },
+    Unreachable(String),
+    /// It does not exist, or this user may not see it. GitHub does not say which.
+    NotFound,
+    /// Anything else, in GitHub's words.
+    Refused(String),
+}
+
+impl Problem {
+    /// Whether every other request would end the same way.
+    pub fn is_general(&self) -> bool {
+        !matches!(self, Self::NotFound | Self::Refused(_))
+    }
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Self::Missing => write!(f, "GitHub's program gh is not installed"),
+            Self::NotSignedIn => write!(f, "gh is not signed in"),
+            Self::Limited { .. } => write!(f, "GitHub's limit for requests is reached"),
+            Self::Unreachable(detail) => write!(f, "GitHub cannot be reached: {detail}"),
+            Self::NotFound => write!(f, "GitHub does not show it to this user"),
+            Self::Refused(message) => write!(f, "GitHub refused: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for Problem {}
+
+pub(super) struct Reply {
+    pub etag: Option<String>,
+    pub body: Value,
+}
+
+struct Response {
+    status: u16,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl Gh {
+    /// Returns nothing when it is still the same as when GitHub gave this `etag`. That
+    /// answer does not count towards the user's limit.
+    pub(super) async fn get(
+        &self,
+        host: &str,
+        path: &str,
+        parameters: &[(&str, &str)],
+        etag: Option<&str>,
+    ) -> Result<Option<Reply>, Problem> {
+        let mut arguments = vec!["--method=GET".to_owned(), path.to_owned()];
+        for (name, value) in parameters {
+            arguments.push(format!("--raw-field={name}={value}"));
+        }
+        if let Some(etag) = etag {
+            arguments.push(format!("--header=If-None-Match: {etag}"));
+        }
+        let response = self.call(host, &arguments, None).await?;
+        if response.status == 304 {
+            return Ok(None);
+        }
+        response.reply().map(Some)
+    }
+
+    pub(super) async fn put(&self, host: &str, path: &str, body: &Value) -> Result<Reply, Problem> {
+        let arguments = [
+            "--method=PUT".to_owned(),
+            path.to_owned(),
+            "--input=-".to_owned(),
+        ];
+        self.call(host, &arguments, Some(body)).await?.reply()
+    }
+
+    pub(super) async fn graphql(
+        &self,
+        host: &str,
+        query: &str,
+        variables: Value,
+    ) -> Result<Value, Problem> {
+        let body = serde_json::json!({ "query": query, "variables": variables });
+        let arguments = ["graphql".to_owned(), "--input=-".to_owned()];
+        let response = self.call(host, &arguments, Some(&body)).await?;
+        let limited = response.limit();
+        let mut reply = response.reply()?;
+        // Errors here come with a status that says all is well.
+        if let Some(error) = reply.body["errors"].get(0) {
+            return Err(match error["type"].as_str() {
+                Some("RATE_LIMITED" | "RATE_LIMIT") => limited,
+                Some("NOT_FOUND") => Problem::NotFound,
+                _ => Problem::Refused(error["message"].as_str().unwrap_or_default().to_owned()),
+            });
+        }
+        Ok(reply.body["data"].take())
+    }
+
+    async fn call(
+        &self,
+        host: &str,
+        arguments: &[String],
+        body: Option<&Value>,
+    ) -> Result<Response, Problem> {
+        let mut child = Command::new(self.program())
+            .args(["api", "--include", "--hostname", host])
+            .args(arguments)
+            .envs(self.environment.iter().map(|(name, value)| (name, value)))
+            .env("GH_PROMPT_DISABLED", "1")
+            .env("GH_NO_UPDATE_NOTIFIER", "1")
+            // These would add colours or more text to the output.
+            .env_remove("GH_FORCE_TTY")
+            .env_remove("CLICOLOR_FORCE")
+            .env_remove("GH_DEBUG")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|error| match error.kind() {
+                ErrorKind::NotFound => Problem::Missing,
+                _ => Problem::Unreachable(format!("gh did not start: {error}")),
+            })?;
+        let input = child.stdin.take();
+        let finished = async {
+            if let (Some(mut input), Some(body)) = (input, body) {
+                // If gh is gone already, its output says why.
+                let _ = input.write_all(body.to_string().as_bytes()).await;
+            }
+            child.wait_with_output().await
+        };
+        let output = tokio::time::timeout(TIMEOUT, finished)
+            .await
+            .map_err(|_| Problem::Unreachable("it did not answer in time".into()))?
+            .map_err(|error| Problem::Unreachable(error.to_string()))?;
+        Response::parse(&output.stdout).ok_or_else(|| {
+            if output.status.code() == Some(4) {
+                Problem::NotSignedIn
+            } else {
+                Problem::Unreachable(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+            }
+        })
+    }
+
+    /// Searched for every time, so that installing it needs no restart.
+    fn program(&self) -> PathBuf {
+        if let Some(program) = &self.program {
+            return program.clone();
+        }
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        // A server that a service manager started has a short PATH.
+        std::env::split_paths(&path)
+            .chain(["/opt/homebrew/bin".into(), "/usr/local/bin".into()])
+            .map(|folder| folder.join("gh"))
+            .find(|program| program.is_file())
+            .unwrap_or_else(|| "gh".into())
+    }
+}
+
+impl Response {
+    /// Returns nothing if `gh` stopped before it got an answer.
+    fn parse(output: &[u8]) -> Option<Self> {
+        let mut lines = output.split_inclusive(|byte| *byte == b'\n');
+        let mut length = 0;
+        let mut next = || {
+            let line = lines.next()?;
+            length += line.len();
+            Some(String::from_utf8_lossy(line).trim().to_owned())
+        };
+        let first = next()?;
+        let mut words = first.split(' ');
+        if !words.next()?.starts_with("HTTP/") {
+            return None;
+        }
+        let status = words.next()?.parse().ok()?;
+        let mut headers = Vec::new();
+        while let Some(line) = next().filter(|line| !line.is_empty()) {
+            if let Some((name, value)) = line.split_once(':') {
+                headers.push((name.to_ascii_lowercase(), value.trim().to_owned()));
+            }
+        }
+        Some(Self {
+            status,
+            headers,
+            body: output[length..].to_vec(),
+        })
+    }
+
+    fn header(&self, name: &str) -> Option<&str> {
+        let (_, value) = self.headers.iter().find(|(header, _)| header == name)?;
+        Some(value)
+    }
+
+    fn reply(self) -> Result<Reply, Problem> {
+        let body: Option<Value> = serde_json::from_slice(&self.body).ok();
+        if let (200..=299, Some(body)) = (self.status, &body) {
+            return Ok(Reply {
+                etag: self.header("etag").map(str::to_owned),
+                body: body.clone(),
+            });
+        }
+        let message = body
+            .as_ref()
+            .and_then(|body| body["message"].as_str())
+            .unwrap_or("it gave an answer that Skipper cannot read");
+        let is_limit = self.header("retry-after").is_some()
+            || self.header("x-ratelimit-remaining") == Some("0")
+            || message.to_ascii_lowercase().contains("rate limit");
+        Err(match self.status {
+            401 => Problem::NotSignedIn,
+            429 => self.limit(),
+            403 if is_limit => self.limit(),
+            404 => Problem::NotFound,
+            500.. => Problem::Unreachable(format!("it answered with error {}", self.status)),
+            _ => Problem::Refused(message.to_owned()),
+        })
+    }
+
+    fn limit(&self) -> Problem {
+        let number = |name| self.header(name)?.parse::<u64>().ok();
+        let now = now();
+        let until = match (number("retry-after"), number("x-ratelimit-reset")) {
+            (Some(seconds), _) => now + seconds * 1000,
+            (None, Some(reset)) if self.header("x-ratelimit-remaining") == Some("0") => {
+                reset * 1000
+            }
+            _ => 0,
+        };
+        // The clocks may differ, so a time in the past is no reason to rush.
+        Problem::Limited {
+            until: until.max(now + LIMIT_WAIT_MS),
+        }
+    }
+}
