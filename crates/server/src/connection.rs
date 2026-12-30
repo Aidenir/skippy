@@ -194,6 +194,10 @@ impl SignedIn {
                     }
                 }
                 Some(result) = self.slow.join_next() => {
+                    // The device may have been removed since it asked.
+                    if !server.store.read(|tx| tx.is_paired(&self.device))? {
+                        break Some(RefusedReason::DeviceRemoved);
+                    }
                     // The client sees what changed before it sees the result.
                     if self.seen.is_some() && !self.send_new_events().await? {
                         break Some(RefusedReason::DeviceRemoved);
