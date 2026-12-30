@@ -44,7 +44,7 @@ public final class ServerSession {
     private static let shortestDelay = 0.5
     private static let longestDelay = 30.0
 
-    public let server: SavedServer
+    public private(set) var server: SavedServer
     public private(set) var status = Status.connecting
     public private(set) var agents: [Agent] = []
     /// Missing until the first connection.
@@ -71,6 +71,11 @@ public final class ServerSession {
     public init(server: SavedServer, connect: @escaping TransportFactory) {
         self.server = server
         self.connect = connect
+    }
+
+    /// The name belongs to this app. The server and other devices keep theirs.
+    public func rename(to name: String) {
+        server.name = name
     }
 
     // MARK: Connection

@@ -22,6 +22,7 @@ enum Sheet: Identifiable, Equatable {
     case newTask(Project)
     case editTask(ProjectTask)
     case editMessage(Item, UserMessage)
+    case renameServer(SavedServer)
 
     var id: String {
         switch self {
@@ -32,6 +33,7 @@ enum Sheet: Identifiable, Equatable {
         case .newTask(let project): "newTask-\(project.id)"
         case .editTask(let task): task.id
         case .editMessage(let item, _): item.id
+        case .renameServer(let server): server.id.uuidString
         }
     }
 }
@@ -194,10 +196,11 @@ final class AppModel {
 
     func pair(with link: PairingLink) async throws {
         let name = Host.current().localizedName ?? "Mac"
-        let server = try await SkipperCore.pair(
+        var server = try await SkipperCore.pair(
             with: link, deviceName: name, connect: Self.connect)
         // Pairing the same server again replaces the old key.
         for session in sessions where session.server.fingerprint == server.fingerprint {
+            server.name = session.server.name
             forget(session)
         }
         add(server, connect: Self.connect)
@@ -221,6 +224,13 @@ final class AppModel {
         } catch {
             alert = "The example could not be opened. \(error.localizedDescription)"
         }
+    }
+
+    func rename(_ session: ServerSession, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != session.server.name else { return }
+        session.rename(to: name)
+        save()
     }
 
     /// Asks the server to drop this Mac, and forgets the key either way.

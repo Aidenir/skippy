@@ -37,19 +37,26 @@ struct MainView: View {
             case .newChat: NewWorkView(kind: .chat)
             case .rename(let chat):
                 RenameView(heading: "Rename chat", title: chat.title) {
-                    .renameChat(RenameChat(chatId: chat.id, title: $0))
+                    model.perform(.renameChat(RenameChat(chatId: chat.id, title: $0)))
                 }
             case .renameProject(let project):
                 RenameView(heading: "Rename project", title: project.title) {
-                    .editProject(
-                        EditProject(
-                            projectId: project.id, title: $0, agentId: nil, pinned: nil,
-                            archived: nil, automaticFixes: nil))
+                    model.perform(
+                        .editProject(
+                            EditProject(
+                                projectId: project.id, title: $0, agentId: nil, pinned: nil,
+                                archived: nil, automaticFixes: nil)))
                 }
             case .newTask(let project): TaskEditor(projectId: project.id, task: nil)
             case .editTask(let task): TaskEditor(projectId: task.projectId, task: task)
             case .editMessage(let item, let message):
                 EditMessageView(item: item, message: message)
+            case .renameServer(let server):
+                RenameView(heading: "Rename server", title: server.name) { name in
+                    if let session = model.sessions.first(where: { $0.server.id == server.id }) {
+                        model.rename(session, to: name)
+                    }
+                }
             }
         }
         .confirming($model.confirmation)

@@ -190,6 +190,8 @@ private struct ServerSettingsView: View {
     let session: ServerSession
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
+    @State private var name = ""
+    @FocusState private var isNaming: Bool
     @State private var devices: [Device] = []
     @State private var failure: String?
     @State private var confirmation: Confirmation?
@@ -197,7 +199,14 @@ private struct ServerSettingsView: View {
     var body: some View {
         ListPage(isEmpty: false, emptyText: "") {
             CardBox {
-                Text(session.server.name).font(.system(size: 14, weight: .semibold))
+                FieldLabel(text: "Name, on this Mac only")
+                TextField("Name", text: $name)
+                    .modifier(FieldBox())
+                    .focused($isNaming)
+                    .onSubmit(rename)
+                    .onChange(of: isNaming) { if !isNaming { rename() } }
+                    .onAppear { name = session.server.name }
+                    .onChange(of: session.server.name) { name = session.server.name }
                 line("Address", session.server.address)
                 if let version = session.serverVersion { line("Version", version) }
                 HStack(spacing: 8) {
@@ -224,6 +233,12 @@ private struct ServerSettingsView: View {
         }
         .task(id: session.status) { await load() }
         .confirming($confirmation)
+    }
+
+    private func rename() {
+        model.rename(session, to: name)
+        // An empty name is not taken, so the field shows the old one again.
+        name = session.server.name
     }
 
     private func line(_ name: String, _ value: String) -> some View {
