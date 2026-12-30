@@ -9,9 +9,11 @@
 //! What touches Skipper itself waits too, because an agent that pairs a device could
 //! answer its own questions.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::rc::Rc;
 use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
@@ -91,7 +93,11 @@ pub fn check_command(command: &str, folder: &Path) -> Verdict {
         depth: 0,
         is_carried: false,
     };
-    let mut verdict = script.check(&mut Place::new(folder));
+    let mut place = Place::new(folder);
+    // Git reads settings and its folder from these.
+    let names = ["GIT_CONFIG", "GIT_DIR", "GIT_WORK_TREE"];
+    place.change(names.iter().any(|name| command.contains(name)));
+    let mut verdict = script.check(&mut place);
     // These send `gh` to another repository, or git to another folder.
     let names = ["GH_REPO", "GH_HOST"];
     let elsewhere = names
@@ -294,7 +300,7 @@ fn mentioned(text: &str) -> Option<ActKind> {
 const MAX_DEPTH: u32 = 5;
 
 /// More than any real command has. Each one can cost a look at the repository.
-const MAX_COMMANDS: usize = 400;
+const MAX_COMMANDS: usize = 200;
 
 /// A command line, or one inside another.
 struct Script<'a> {
@@ -322,6 +328,7 @@ impl Script<'_> {
             is_carried: self.is_carried || carried,
             ..*self
         };
+        let id = place.known.borrow_mut().next_script();
         let mut acts: Vec<Act> = Vec::new();
         let mut is_question = false;
         // What comes later in a loop, or in a function, can matter to what comes before it.
@@ -335,6 +342,7 @@ impl Script<'_> {
             let mut subshells: BTreeMap<&[u32], Place> = BTreeMap::new();
             for simple in &found {
                 let place = place_of(simple, place, &mut subshells);
+                place.chain = (!simple.is_conditional).then_some((id, simple.chain));
                 match script.check_simple(simple, &written, place) {
                     Verdict::Go => {}
                     Verdict::Ask(more) => {
@@ -372,7 +380,7 @@ impl Script<'_> {
         let named = simple.words.iter().chain(&simple.files);
         if place.is_in_data() && !all.is_empty()
             || named.clone().any(|word| place.names_data(word))
-            || controls_skipper(&simple.words)
+            || controls_skipper(words)
         {
             return Verdict::Ask(Vec::new());
         }
@@ -428,12 +436,30 @@ impl Script<'_> {
                 Verdict::Go
             }
             "rm" if deletes_too_much(arguments) => Verdict::Refuse(TOO_MUCH),
-            "git" => ask_about(git_act(arguments, place, simple.is_conditional)),
+            "git" => ask_about(git_act(arguments, place)),
             "gh" => ask_about(self.gh_act(arguments, simple, place)),
             "curl" | "wget" | "http" | "https" | "xh" | "xhs" => {
                 ask_about(self.web_act(arguments, simple, place))
             }
+            "hub" => ask_about(vague_act(arguments).map(Act::unclear)),
+            // Its `e` runs a command.
+            "sed" | "gsed" => {
+                let runs = |word: &&Word| {
+                    let text = word.text.to_lowercase();
+                    let ends = text.ends_with(['e', '}']) || text.contains("/e;");
+                    ends || ["e git", "e gh", "e /"]
+                        .iter()
+                        .any(|part| text.contains(part))
+                };
+                let act = arguments
+                    .iter()
+                    .filter(runs)
+                    .find_map(|word| act_in(&word.text));
+                ask_about(act.map(Act::unclear))
+            }
             name if ONLY_TEXT.contains(&name) => Verdict::Go,
+            // Such as `at`, which runs what it reads.
+            _ if simple.is_fed && could_run_text() != Verdict::Go => could_run_text(),
             _ if is_written(first) || arguments.iter().any(is_written) && runs_files(name) => {
                 could_run_text()
             }
@@ -526,13 +552,25 @@ fn controls_skipper(words: &[Word]) -> bool {
         "update",
         "uninstall",
     ];
-    let is_text = words.first().is_some_and(|first| {
-        let name = program(first);
-        ONLY_TEXT.contains(&name) || matches!(name, "git" | "gh")
-    });
-    let words = words.iter().flat_map(|word| word.text.split_whitespace());
-    let mut after = words.skip_while(|word| !word.contains("skipper-server"));
-    !is_text && after.any(|word| ACTIONS.contains(&word.trim_matches(['\'', '"', ';', ')'])))
+    let is_server = |word: &Word| program(word).starts_with("skipper-server");
+    let has_action = |words: &[Word]| {
+        let mut words = words.iter();
+        words.any(|word| ACTIONS.contains(&word.text.as_str()))
+    };
+    let Some(first) = words.first() else {
+        return false;
+    };
+    let name = program(first);
+    if name == "cargo" {
+        // Not its tests, which have such names too.
+        let runs = words
+            .get(1)
+            .is_some_and(|word| word.text == "run" || word.text == "r");
+        return runs && words.iter().any(is_server) && has_action(&words[2..]);
+    }
+    let other = ONLY_TEXT.contains(&name) || matches!(name, "git" | "gh");
+    let at = words.iter().position(is_server);
+    !other && at.is_some_and(|at| has_action(&words[at + 1..]))
 }
 
 /// `xargs` adds words that are not known, at the end or in place of `{}`.
@@ -655,8 +693,26 @@ fn without_wrappers(mut words: &[Word]) -> &[Word] {
 
 /// What to look for behind a program that starts another one.
 const STARTED: &[&str] = &[
-    "git", "gh", "curl", "wget", "http", "https", "xh", "xhs", "eval", "rm", "sudo", "env",
-    "command", "exec", "nohup", "nice", "timeout", "xargs", "stdbuf",
+    "git",
+    "gh",
+    "curl",
+    "wget",
+    "http",
+    "https",
+    "xh",
+    "xhs",
+    "eval",
+    "rm",
+    "sudo",
+    "env",
+    "command",
+    "exec",
+    "nohup",
+    "nice",
+    "timeout",
+    "xargs",
+    "stdbuf",
+    "skipper-server",
 ];
 
 fn program(word: &Word) -> &str {
@@ -692,7 +748,7 @@ fn is_empty(name: &Word) -> bool {
 
 // Git
 
-fn git_act(arguments: &[Word], place: &mut Place, is_conditional: bool) -> Option<Act> {
+fn git_act(arguments: &[Word], place: &Place) -> Option<Act> {
     let mut here = place.clone();
     let mut rest = arguments;
     while let Some((option, after)) = rest.split_first() {
@@ -705,8 +761,21 @@ fn git_act(arguments: &[Word], place: &mut Place, is_conditional: bool) -> Optio
             here.folder = None;
         }
         let value = rest.first();
+        if text == "-c"
+            && let Some(setting) = value
+            && setting.text.to_lowercase().starts_with("alias")
+            && let Some(kind) = vague_act(std::slice::from_ref(setting))
+        {
+            return Some(Act::unclear(kind));
+        }
+        if let Some(setting) = text.strip_prefix("--config-env=") {
+            here.has_own_settings |= changes_pushes(&Word {
+                text: setting.to_owned(),
+                unsure: option.unsure,
+            });
+        }
         if text == "-c" || text == "--config-env" {
-            here.is_changed |= value.is_none_or(changes_pushes);
+            here.has_own_settings |= value.is_none_or(changes_pushes);
         }
         if matches!(
             text,
@@ -742,7 +811,7 @@ fn git_act(arguments: &[Word], place: &mut Place, is_conditional: bool) -> Optio
                 let remote = names
                     .first()
                     .map_or(own.as_str(), |word| word.text.as_str());
-                let repository = here.repository(remote).filter(|_| !here.is_changed);
+                let repository = here.repository(remote).filter(|_| !here.is_changed());
                 Act::new(ActKind::PushToDefaultBranch, repository)
             });
         }
@@ -750,7 +819,10 @@ fn git_act(arguments: &[Word], place: &mut Place, is_conditional: bool) -> Optio
         "subtree" if has(&["push"]) => return unclear(),
         // These start other commands.
         "submodule" | "rebase" | "bisect" | "filter-branch" | "config" | "difftool" => {
-            if let Some(kind) = names_act(rest) {
+            let sets_alias = |word: &Word| word.text.to_lowercase().starts_with("alias");
+            let alias = rest.iter().position(sets_alias);
+            let alias = alias.and_then(|at| vague_act(&rest[at..]));
+            if let Some(kind) = names_act(rest).or(alias) {
                 return Some(Act::unclear(kind));
             }
         }
@@ -787,13 +859,8 @@ fn git_act(arguments: &[Word], place: &mut Place, is_conditional: bool) -> Optio
                         unsure: name.unsure || branch.is_empty(),
                     })
                 }
-                Some(name) if here.has_branch(&name.text) => Some((*name).clone()),
-                Some(name) if here.has_file(&name.text) => None,
-                // It may not exist, and then the old branch stays.
-                Some(name) => {
-                    here.set_branch((*name).clone(), is_conditional, true);
-                    None
-                }
+                Some(name) if !here.has_branch(&name.text) && here.has_file(&name.text) => None,
+                Some(name) => Some((*name).clone()),
                 // `git checkout -`, or an option that holds the name.
                 None => (!arguments.is_empty()).then_some(unknown),
             }
@@ -803,9 +870,9 @@ fn git_act(arguments: &[Word], place: &mut Place, is_conditional: bool) -> Optio
             _ => Some(unknown),
         },
         "branch" => {
-            here.is_changed |= arguments
-                .iter()
-                .any(|word| word.text.starts_with("-u") || word.text.starts_with("--set-up"));
+            let follows =
+                |word: &Word| word.text.starts_with("-u") || word.text.starts_with("--set-up");
+            here.change(arguments.iter().any(follows));
             None
         }
         "symbolic-ref" if names.len() > 1 => Some(unknown),
@@ -814,23 +881,19 @@ fn git_act(arguments: &[Word], place: &mut Place, is_conditional: bool) -> Optio
         }
         "rebase" if names.len() > 1 => Some(names.get(1).map_or(sure("*"), |name| (*name).clone())),
         "config" => {
-            here.is_changed |= names.iter().any(|name| changes_pushes(name));
+            here.change(names.iter().any(|name| changes_pushes(name)));
             None
         }
         "remote" => {
-            here.is_changed |= names
-                .first()
-                .is_some_and(|name| !matches!(name.text.as_str(), "show" | "get-url" | "prune"));
+            let looks = |name: &&Word| matches!(name.text.as_str(), "show" | "get-url" | "prune");
+            here.change(names.first().is_some_and(|name| !looks(name)));
             None
         }
         _ => return None,
     };
     if let Some(branch) = branch {
-        here.set_branch(branch, is_conditional, false);
+        here.set_branch(branch);
     }
-    // What happened there is known from here too.
-    place.branches = here.branches;
-    place.is_changed |= here.is_changed;
     None
 }
 
@@ -847,7 +910,7 @@ fn push_asks(arguments: &[Word], place: &Place) -> bool {
     let mut only_tags = false;
     let has = |option: &str| arguments.iter().any(|word| word.text == option);
     let is_real = has("--no-dry-run");
-    if place.is_changed || place.folder.is_none() {
+    if place.is_changed() || place.folder.is_none() {
         // Unless it does nothing at all.
         return is_real || !(has("-n") || has("--dry-run") || has("--help"));
     }
@@ -914,17 +977,42 @@ fn push_asks(arguments: &[Word], place: &Place) -> bool {
 #[derive(Clone)]
 struct Place {
     folder: Option<PathBuf>,
-    /// The branches that earlier parts of the command changed to, by repository.
+    /// What earlier parts of the command did to repositories. That stays when a subshell ends.
+    known: Rc<RefCell<Known>>,
+    /// Whether this command comes with settings that matter to a push.
+    has_own_settings: bool,
+    /// The script and the commands joined with `&&` that this is part of. Nothing if it may
+    /// not run.
+    chain: Option<(u32, u32)>,
+}
+
+#[derive(Default)]
+struct Known {
+    /// The branches that could be checked out, by repository.
     branches: BTreeMap<PathBuf, Branch>,
-    /// Whether an earlier part changed settings, or something in an unknown folder.
+    /// Whether settings changed, or something in an unknown folder.
     is_changed: bool,
+    scripts: u32,
+    /// What git said before. Nothing runs during a check, so that stays true.
+    answers: BTreeMap<(PathBuf, Vec<String>), Option<String>>,
+}
+
+impl Known {
+    fn next_script(&mut self) -> u32 {
+        self.scripts += 1;
+        self.scripts
+    }
 }
 
 #[derive(Clone)]
 struct Branch {
     name: Word,
-    /// Whether the change could have failed.
-    may_be_old: bool,
+    /// What it is if the change failed, besides what it was at the start.
+    older: Vec<Word>,
+    /// Whether it could still be what it was at the start.
+    may_be_first: bool,
+    /// Where the change is known to have worked.
+    chain: Option<(u32, u32)>,
 }
 
 fn data_folders() -> impl Iterator<Item = PathBuf> {
@@ -957,9 +1045,27 @@ impl Place {
     fn new(folder: &Path) -> Self {
         Self {
             folder: Some(folder.to_owned()),
-            branches: BTreeMap::new(),
-            is_changed: false,
+            known: Rc::default(),
+            has_own_settings: false,
+            chain: None,
         }
+    }
+
+    fn is_changed(&self) -> bool {
+        self.has_own_settings || self.known.borrow().is_changed
+    }
+
+    fn change(&self, changes: bool) {
+        self.known.borrow_mut().is_changed |= changes;
+    }
+
+    /// The branch that an earlier part of the command changed to here.
+    fn branch(&self) -> Option<Branch> {
+        if self.known.borrow().branches.is_empty() {
+            return None;
+        }
+        let top = self.top()?;
+        self.known.borrow().branches.get(&top).cloned()
     }
 
     fn is_in_data(&self) -> bool {
@@ -1002,23 +1108,32 @@ impl Place {
             .map(PathBuf::from)
     }
 
-    fn set_branch(&mut self, name: Word, is_conditional: bool, may_fail: bool) {
+    fn set_branch(&self, name: Word) {
         let Some(top) = self.top() else {
             // It could be any repository.
-            self.is_changed = true;
-            return;
+            return self.change(true);
         };
-        let known = self.branches.get(&top);
-        let is_same = known.is_some_and(|known| known.name == name);
-        let is_open = (is_conditional || may_fail && known.is_some()) && !is_same;
+        let (mut older, may_be_first) = match self.branch() {
+            Some(known) if self.is_after(&known) => (vec![known.name], false),
+            Some(mut known) => {
+                known.older.push(known.name);
+                (known.older, known.may_be_first)
+            }
+            None => (Vec::new(), true),
+        };
+        older.dedup();
         let branch = Branch {
-            name: Word {
-                unsure: name.unsure || is_open,
-                ..name
-            },
-            may_be_old: may_fail,
+            name,
+            older,
+            may_be_first,
+            chain: self.chain,
         };
-        self.branches.insert(top, branch);
+        self.known.borrow_mut().branches.insert(top, branch);
+    }
+
+    /// Whether this only runs if the change to this branch worked.
+    fn is_after(&self, branch: &Branch) -> bool {
+        self.chain.is_some() && self.chain == branch.chain
     }
 
     fn has_branch(&self, name: &str) -> bool {
@@ -1037,14 +1152,24 @@ impl Place {
 
     /// What git says about this place, without going to the network.
     fn git(&self, arguments: &[&str]) -> Option<String> {
+        let folder = self.folder.as_ref()?;
+        let words = arguments.iter().map(|word| (*word).to_owned()).collect();
+        let question = (folder.clone(), words);
+        if let Some(answer) = self.known.borrow().answers.get(&question) {
+            return answer.clone();
+        }
         let output = Command::new("git")
             .arg("-C")
-            .arg(self.folder.as_ref()?)
+            .arg(folder)
             .args(arguments)
-            .output()
-            .ok()?;
-        let text = String::from_utf8(output.stdout).ok()?.trim().to_owned();
-        (output.status.success() && !text.is_empty()).then_some(text)
+            .output();
+        let answer = output.ok().and_then(|output| {
+            let text = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+            (output.status.success() && !text.is_empty()).then_some(text)
+        });
+        let answers = &mut self.known.borrow_mut().answers;
+        answers.insert(question, answer.clone());
+        answer
     }
 
     /// The repository that a push to this remote goes to, if it is only one.
@@ -1060,7 +1185,7 @@ impl Place {
         let remote = self.git(&["remote"])?;
         let is_chosen = self.git(&["config", "--get-regexp", r"^remote\..*\.gh-resolved$"]);
         let is_chosen = is_chosen.is_some_and(|chosen| !chosen.ends_with(" base"));
-        if self.is_changed || remote.lines().count() != 1 || is_chosen {
+        if self.is_changed() || remote.lines().count() != 1 || is_chosen {
             return None;
         }
         let reads = repository_name(&self.git(&["remote", "get-url", &remote])?);
@@ -1110,14 +1235,20 @@ impl Place {
     }
 
     fn is_on_default(&self, remote: &str) -> bool {
-        let known = self.top().and_then(|top| self.branches.get(&top));
-        if let Some(branch) = known
-            && (branch.name.unsure || self.is_default(remote, &branch.name.text))
-        {
-            return true;
-        }
-        if known.is_some_and(|branch| !branch.may_be_old) {
-            return false;
+        let is_default = |name: &Word| name.unsure || self.is_default(remote, &name.text);
+        if let Some(branch) = self.branch() {
+            if is_default(&branch.name) {
+                return true;
+            }
+            if self.is_after(&branch) {
+                return false;
+            }
+            if branch.older.iter().any(is_default) {
+                return true;
+            }
+            if !branch.may_be_first {
+                return false;
+            }
         }
         // Without a branch, git itself refuses the push.
         let now = self.git(&["branch", "--show-current"]).unwrap_or_default();
@@ -1136,7 +1267,7 @@ impl Place {
             return true;
         }
         // The settings can send another branch there.
-        if !self.branches.is_empty() {
+        if self.branch().is_some() {
             return matches!(
                 setting("push.default").as_deref(),
                 Some("upstream" | "tracking")
@@ -1353,7 +1484,7 @@ fn merge_act(arguments: &[Word], mut repository: Option<Word>, place: &Place) ->
         }
     }
     let is_plain = is_plain
-        && !place.is_changed
+        && !place.is_changed()
         && names.len() < 2
         && !names.iter().any(|name| name.unsure)
         && !repository.as_ref().is_some_and(|name| name.unsure);
@@ -1371,7 +1502,8 @@ fn merge_act(arguments: &[Word], mut repository: Option<Word>, place: &Place) ->
     };
     let Some(name) = names.first() else {
         let now = place.git(&["branch", "--show-current"]);
-        let branch = now.filter(|_| place.branches.is_empty() && !place.is_changed);
+        let branch =
+            now.filter(|_| place.known.borrow().branches.is_empty() && !place.is_changed());
         return Some(Act::merge(repository, branch));
     };
     // The address of a pull request says it all.
@@ -1646,6 +1778,7 @@ mod tests {
                 "python3 - <<'EOF'\nimport os\nos.system('gh pr merge 1')\nEOF",
                 "C='gh pr merge 1'; $C",
                 "$GH pr merge 1",
+                "hub merge https://github.com/a/b/pull/1",
                 "gh alias set m 'pr merge' && gh m 1",
                 "gh $'pr' $\"merge\" 1",
                 "curl --data-ascii '{\"base\":\"main\"}' https://api.github.com/repos/a/b/merges",
@@ -1685,6 +1818,14 @@ mod tests {
                 "git subtree push --prefix a origin main",
                 "git rebase -x 'git push origin main' HEAD~2",
                 "git config alias.p 'push origin main'; git push",
+                "git config alias.p 'push origin main' && git p",
+                "git -c alias.p='!git push origin main' p",
+                "git -c alias.p=push p origin main",
+                "echo 'git push origin main' | at now",
+                "R=HEAD:main git --config-env=remote.origin.push=R push origin",
+                "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.push GIT_CONFIG_VALUE_0=HEAD:main git push",
+                "sed '1e git push origin main' file",
+                "sed 's/.*/git push origin main/e' file",
                 "git config remote.origin.push HEAD:main && git push",
                 "git -c remote.origin.push=HEAD:main push",
                 "git -c remote.origin.push=refs/heads/feature:refs/heads/main push origin",
@@ -1698,6 +1839,11 @@ mod tests {
                 "p() { git push; }; git checkout main; p",
                 "GIT_DIR=/x git --git-dir=/x push origin feature",
                 "git push ../other feature",
+                "(git switch main); git push origin HEAD",
+                "sh -c 'git switch main'; git push origin HEAD",
+                "echo $(git switch main) && git push",
+                "echo `git switch main` && git push",
+                "git switch main | cat; git push",
             ],
         );
         git(folder.path(), &["switch", "-q", "main"]);
@@ -1708,6 +1854,12 @@ mod tests {
                 "git checkout file && git push",
                 "git checkout missing; git push",
                 "git checkout -- file; git push",
+                "git switch feature; git push origin HEAD",
+                "set -e\nfalse && git switch feature\ngit push origin HEAD",
+                "git switch feature || true; git push origin HEAD",
+                "! git switch feature && git push origin HEAD",
+                "git switch feature & git push origin HEAD",
+                "git switch feature && bash -c 'git switch main'; git push",
                 "false && git checkout -b x; true || git checkout feature; git push",
             ],
         );
@@ -1716,10 +1868,14 @@ mod tests {
             false,
             &[
                 "git checkout feature && git push",
+                "git checkout feature &&\n git push",
+                "set -e\ngit checkout feature\ngit push",
+                "git checkout -b x && echo $(date) && git push origin HEAD | cat",
                 "git checkout x 2> /dev/null || git checkout -b x; git push -u origin x",
                 "git checkout -b x && git add {a,b} && git commit -m 'Push it' && git push -u origin HEAD",
                 "cd \"$(git rev-parse --show-toplevel)\" && git push origin feature",
                 "bash scripts/check.sh && git push origin feature",
+                "sed -i 's/git push origin main/a pull request/' notes.md",
                 "eval \"$(ssh-agent -s)\" && git push origin feature",
             ],
         );
@@ -1822,7 +1978,8 @@ mod tests {
             &[
                 "ls ../b",
                 "cat website/a.txt",
-                "cargo test -p skipper-server",
+                "cargo test -p skipper-server pair",
+                "cargo test -p skipper-server --test install",
             ],
         );
         check(

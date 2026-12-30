@@ -7,7 +7,7 @@
 //! there cannot lose anything. `switch.json` exists for as long as that is undecided.
 
 use std::fs::{File, Permissions};
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -420,10 +420,19 @@ impl Trial {
 
 /// Runs the program to ask for its version.
 pub fn version_of(program: &Path) -> Result<Version> {
-    let output = Command::new(program)
-        .arg("--version")
-        .output()
-        .with_context(|| format!("could not run {}", program.display()))?;
+    let mut tries = 0;
+    let output = loop {
+        let output = Command::new(program).arg("--version").output();
+        // A program that was just written can still be open in a process that started at that
+        // moment.
+        let is_busy = |error: &io::Error| error.kind() == ErrorKind::ExecutableFileBusy;
+        if tries == 20 || !output.as_ref().is_err_and(is_busy) {
+            break output;
+        }
+        tries += 1;
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let output = output.with_context(|| format!("could not run {}", program.display()))?;
     let text = String::from_utf8_lossy(&output.stdout);
     text.trim()
         .strip_prefix(PROGRAM)

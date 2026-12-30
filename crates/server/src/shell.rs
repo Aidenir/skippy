@@ -16,6 +16,9 @@ pub struct Simple {
     pub subshells: Vec<u32>,
     /// Whether it may not run at all, as after `if` or `||`.
     pub is_conditional: bool,
+    /// Commands with the same number are joined with `&&`, so each one that runs shows that
+    /// those before it worked.
+    pub chain: u32,
     /// Whether it may run again after what comes later.
     pub repeats: bool,
     /// The files that it reads or writes with `<` and `>`.
@@ -97,6 +100,11 @@ struct Parser {
     /// Whether a function was defined. What it does happens later, or never.
     has_function: bool,
     follows_or: bool,
+    chain: u32,
+    last_chain: u32,
+    /// After `set -e`, a command that fails ends it all.
+    stops_early: bool,
+    follows_and: bool,
 }
 
 impl Parser {
@@ -119,7 +127,16 @@ impl Parser {
             loops: 0,
             has_function: false,
             follows_or: false,
+            chain: 0,
+            last_chain: 0,
+            stops_early: false,
+            follows_and: false,
         }
+    }
+
+    fn start_chain(&mut self) {
+        self.last_chain += 1;
+        self.chain = self.last_chain;
     }
 
     fn is_conditional(&self) -> bool {
@@ -219,6 +236,20 @@ impl Parser {
                     // `a || b && c` can come to `c` without `b`.
                     let ends = matches!(next, ';' | '\n') || is_background;
                     self.follows_or = is_or || self.follows_or && !ends;
+                    if is_background {
+                        self.found[own].is_conditional = true;
+                    }
+                    // `a && b`, or a new line after `&&`
+                    let is_empty = self.found[own].words.is_empty();
+                    let is_and = next == '&' && !is_background;
+                    // `set -e` lets a failure before `&&` pass.
+                    let stops = self.stops_early && self.blocks == 0 && !self.follows_and;
+                    let joins =
+                        is_and || matches!(next, ';' | '\n') && stops || next == '\n' && is_empty;
+                    if !joins {
+                        self.start_chain();
+                    }
+                    self.follows_and = is_and || self.follows_and && is_empty;
                     own = self.reserve();
                     self.found[own].is_fed = is_pipe;
                     if is_pipe {
@@ -254,6 +285,7 @@ impl Parser {
                     if is_keyword {
                         self.keyword(&word.text);
                         self.mark(own);
+                        self.found[own].is_conditional |= word.text == "!";
                     } else if defines && word.text == "{" {
                         self.has_function = true;
                         words.clear();
@@ -276,12 +308,15 @@ impl Parser {
         self.last_subshell += 1;
         self.subshells.push(self.last_subshell);
         let values = self.values.clone();
+        let chain = self.chain;
+        self.start_chain();
         let follows_or = std::mem::take(&mut self.follows_or);
         self.blocks += u32::from(follows_or);
         self.list(Some(')'))?;
         self.blocks = self.blocks.saturating_sub(u32::from(follows_or));
         self.follows_or = follows_or;
         self.values = values;
+        self.chain = chain;
         self.subshells.pop();
         Some(())
     }
@@ -303,6 +338,7 @@ impl Parser {
     }
 
     fn mark(&mut self, own: usize) {
+        self.found[own].chain = self.chain;
         self.found[own].is_conditional = self.is_conditional();
         self.found[own].repeats = self.loops > 0 || self.has_function;
     }
@@ -323,6 +359,8 @@ impl Parser {
                 self.set(name, value);
             }
         }
+        let stops = |word: &Word| word.text.starts_with('-') && word.text.contains('e');
+        self.stops_early |= first == "set" && words.get(1).is_some_and(stops);
         if SETTERS.contains(&first.as_str()) {
             let names = words[1..].iter().map(|word| word.text.clone());
             self.varying.extend(names);
@@ -582,7 +620,10 @@ impl Parser {
             parser.list(None)?;
             let mut found = parser.found;
             self.last_subshell += 1;
+            let before = self.last_chain + 1;
+            self.last_chain = before + parser.last_chain;
             for simple in &mut found {
+                simple.chain += before;
                 let outside = self.subshells.iter().copied().chain([self.last_subshell]);
                 // Their own numbers start again at one.
                 simple.subshells = outside.chain(simple.subshells.iter().copied()).collect();
