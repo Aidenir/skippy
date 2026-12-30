@@ -398,6 +398,10 @@ impl Script<'_> {
             return ask_about(names_act(&all).map(Act::unclear));
         };
         let name = program(first);
+        // Programs start what some variables say, such as an editor.
+        if let Some(kind) = names_act(&simple.variables) {
+            return ask_about([Act::unclear(kind)]);
+        }
         // A file that this very command wrote, or what another program prints.
         let is_written = |word: &Word| written.contains(&file_name(word));
         let could_run_text = || {
@@ -405,6 +409,7 @@ impl Script<'_> {
             ask_about(act.map(Act::unclear))
         };
         match name {
+            _ if first.unsure && deletes_too_much(arguments) => Verdict::Refuse(TOO_MUCH),
             _ if first.unsure => ask_about(vague_act(words).map(Act::unclear)),
             name if SHELLS.contains(&name) || matches!(name, "." | "source") => {
                 let script = script_of(arguments).filter(|_| SHELLS.contains(&name));
@@ -762,6 +767,12 @@ fn git_act(arguments: &[Word], place: &Place) -> Option<Act> {
             here.folder = None;
         }
         let value = rest.first();
+        // Git starts what some settings say, such as an editor.
+        if text == "-c"
+            && let Some(kind) = value.and_then(|setting| act_in(&setting.text))
+        {
+            return Some(Act::unclear(kind));
+        }
         if text == "-c"
             && let Some(setting) = value
             && setting.text.to_lowercase().starts_with("alias")
@@ -1808,6 +1819,8 @@ mod tests {
                 "python3 - <<'EOF'\nimport os\nos.system('gh pr merge 1')\nEOF",
                 "C='gh pr merge 1'; $C",
                 "$GH pr merge 1",
+                "git -c core.editor='gh pr merge 7 --squash; true' commit --amend",
+                "GIT_EDITOR='gh pr merge 7' git commit --amend",
                 "hub merge https://github.com/a/b/pull/1",
                 "gh alias set m 'pr merge' && gh m 1",
                 "gh $'pr' $\"merge\" 1",
@@ -2287,6 +2300,7 @@ mod tests {
             "r'm' -rf \"$HOME\"/*",
             "r\\m -rf ~",
             "A=r; ${A}m -rf /",
+            "${UNSET:-rm} -rf \"$HOME\"/*",
         ] {
             assert!(refused(command), "{command}");
         }

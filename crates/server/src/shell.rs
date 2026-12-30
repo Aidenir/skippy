@@ -25,6 +25,8 @@ pub struct Simple {
     pub repeats: bool,
     /// The files that it reads or writes with `<` and `>`.
     pub files: Vec<Word>,
+    /// The values that it gets as variables, as in `A=b program`.
+    pub variables: Vec<Word>,
 }
 
 /// A here-document that starts on the next line.
@@ -358,6 +360,8 @@ impl Parser {
             words.next();
             if words.peek().is_none_or(|word| assignment(word).is_some()) {
                 self.set(name, value);
+            } else {
+                self.found[own].variables.push(value);
             }
         }
         let mut words: Vec<Word> = words.collect();
