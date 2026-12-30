@@ -66,9 +66,11 @@ until link=$("$server" pair 2>/dev/null); do
 done
 
 echo "Installed $app. The server's log is $log"
-if [ -z "$("$server" devices)" ]; then
+fingerprint=${link#*fingerprint=}
+fingerprint=${fingerprint%%&*}
+if grep -qs "$fingerprint" "$HOME/Library/Application Support/Skipper/servers.json"; then
+    open -a "$app"
+else
     # Opens the pairing screen with the link filled in.
     open -a "$app" "$link"
-else
-    open -a "$app"
 fi
