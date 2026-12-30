@@ -271,7 +271,7 @@ async fn look_once(server: &Server, looked: &mut HashMap<WorktreeId, Instant>) -
 async fn clean_up(main: &Path, folder: &Path) -> WorktreeState {
     let kept = |message| WorktreeState::Kept(KeptWorktree { message });
     if folder.exists() {
-        match git::unpushed(folder).await {
+        match git::unpushed(main, folder).await {
             Ok(None) => {}
             Ok(Some(message)) => return kept(message),
             Err(error) => return kept(format!("It could not be checked: {error:#}")),
