@@ -18,7 +18,7 @@ It is at an early stage and not ready to use.
 
 ## Working on it
 
-Rust comes from [rustup](https://rustup.rs), which picks the right version by itself.
+Rust comes from [rustup](https://rustup.rs), which picks the right version by itself. The tests also need [GitHub's `gh`](https://cli.github.com), but no login.
 
 ```sh
 cargo test --workspace

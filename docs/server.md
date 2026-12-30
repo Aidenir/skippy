@@ -52,6 +52,22 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 
 The messages and tables for projects, tasks, tickets, pull requests, worktrees, terminals and plan limits exist. What they do is being built, and until then the commands fail with `unsupported`. Each has a file of its own in `crates/server/src`.
 
+## Pull requests
+
+`crates/server/src/github` follows pull requests and merges them. It is not connected to projects yet.
+
+Everything goes through the user's own `gh`, so Skipper never handles a token. About once a minute it asks GitHub whether a pull request or its checks changed. Those requests do not count towards the user's limit when nothing did. Only after a change does it read the whole pull request, which counts.
+
+Some changes do not show in the free requests, such as a comment that is resolved. So it also reads in full every minute while there are open comments or GitHub is still deciding, and otherwise every ten minutes.
+
+A pull request is ready to merge when GitHub allows it, all checks have passed, also those that are not required, no review stands in the way and no comments are open. Skipper merges only on the user's command, and only the commit the user saw. It refuses when the pull request is not ready, because GitHub lets administrators merge past its rules.
+
+To see what Skipper makes of a real one:
+
+```sh
+cargo run -p skipper-server --example follow-pull-request -- OWNER/NAME NUMBER
+```
+
 ## Data
 
 Everything is in `~/.skipper`, which only the user can read. `--data-dir` picks another folder.
