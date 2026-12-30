@@ -9,6 +9,7 @@ use clap::{Parser, Subcommand};
 use semver::Version;
 use skipper_protocol::{DeviceId, PairingLink};
 use skipper_server::agent_tools;
+use skipper_server::asks_first;
 use skipper_server::background::{self, Service};
 use skipper_server::claude_driver::{self, ClaudeDriver};
 use skipper_server::codex_driver::{self, CodexDriver};
@@ -25,6 +26,7 @@ use skipper_server::linear_service::LinearService;
 use skipper_server::link::Holders;
 use skipper_server::listener::{check_address, listen};
 use skipper_server::paths::DataDir;
+use skipper_server::plan_limits;
 use skipper_server::runner::{Runners, Server};
 use skipper_server::setup::look_after_setups;
 use skipper_server::store::Store;
@@ -68,6 +70,9 @@ enum Action {
         /// Offer fake agents, for development. Give the path of skipper-fake-agent.
         #[arg(long)]
         fake_agent: Option<PathBuf>,
+        /// Do not read the limits of the user's plans, for tests.
+        #[arg(long, hide = true)]
+        without_plan_limits: bool,
         /// Another address than Linear's, for development.
         #[arg(long, default_value = ENDPOINT, hide = true)]
         linear_url: String,
@@ -172,6 +177,7 @@ fn main() -> Result<()> {
         None => DataDir::default_path()?,
     };
     let dir = DataDir::open(path)?;
+    asks_first::protect(dir.path());
     match arguments.action {
         Action::Run {
             listen,
@@ -182,6 +188,7 @@ fn main() -> Result<()> {
             linear_url,
             github_host,
             github_seconds,
+            without_plan_limits,
         } => {
             let github = github::Settings {
                 gh: Gh::default(),
@@ -198,6 +205,7 @@ fn main() -> Result<()> {
                     fake: fake_agent,
                 },
                 linear_url,
+                !without_plan_limits,
                 github,
             ))
         }
@@ -317,6 +325,7 @@ async fn run(
     name: Option<String>,
     agents: Agents,
     linear_url: String,
+    reads_plan_limits: bool,
     github: github::Settings,
 ) -> Result<()> {
     tracing_subscriber::fmt()
@@ -344,6 +353,9 @@ async fn run(
     server.resume_all()?;
     server.resume_terminals()?;
     tokio::spawn(back_up_daily(server.clone()));
+    if reads_plan_limits {
+        tokio::spawn(plan_limits::watch(server.clone()));
+    }
     tokio::spawn(look_after_worktrees(server.clone()));
     tokio::spawn(look_after_setups(server.clone()));
     tokio::spawn(look_after_web_pages(server.clone()));

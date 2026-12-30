@@ -49,6 +49,8 @@ pub struct TestServer {
     delay_ms: u32,
     /// Replaces the environment of the server and its agents.
     environment: Option<Vec<(String, String)>>,
+    /// A folder with stand-ins for the agents, which are then asked for the plan's limits.
+    stand_ins: Option<std::path::PathBuf>,
     linear_url: Option<String>,
     /// Prints a pairing link for a server on another machine.
     pair_command: Option<String>,
@@ -59,6 +61,13 @@ pub struct TestServer {
 impl TestServer {
     pub fn start(delay_ms: u32) -> Self {
         Self::start_in(delay_ms, None)
+    }
+
+    pub fn start_with_stand_ins(folder: &std::path::Path) -> Self {
+        let mut server = Self::prepare(0, None);
+        server.stand_ins = Some(folder.to_owned());
+        server.restart();
+        server
     }
 
     /// With the Claude Code from `SKIPPER_TEST_CLAUDE` or `PATH`, cut off from the
@@ -127,6 +136,7 @@ impl TestServer {
             process: None,
             delay_ms,
             environment,
+            stand_ins: None,
             linear_url: None,
             pair_command: None,
             github: None,
@@ -143,6 +153,7 @@ impl TestServer {
             process: None,
             delay_ms: 0,
             environment: None,
+            stand_ins: None,
             linear_url: None,
             github: None,
             pair_command: None,
@@ -156,6 +167,7 @@ impl TestServer {
             process: None,
             delay_ms: 0,
             environment: None,
+            stand_ins: None,
             linear_url: None,
             pair_command: Some(pair_command),
             github: None,
@@ -218,10 +230,16 @@ impl TestServer {
         }
         program.arg("run");
         for agent in ["claude", "codex"] {
-            let variable = format!("SKIPPER_TEST_{}", agent.to_uppercase());
-            if let Some(path) = std::env::var_os(variable) {
+            let path = match &self.stand_ins {
+                Some(folder) => Some(folder.join(agent).into_os_string()),
+                None => std::env::var_os(format!("SKIPPER_TEST_{}", agent.to_uppercase())),
+            };
+            if let Some(path) = path {
                 program.arg(format!("--{agent}")).arg(path);
             }
+        }
+        if self.stand_ins.is_none() {
+            program.arg("--without-plan-limits");
         }
         self.keep_logins_apart(&mut program);
         if let Some(url) = &self.linear_url {
@@ -597,6 +615,7 @@ pub struct App {
     pub terminals: BTreeMap<TerminalId, Terminal>,
     /// What each channel sent since it was last looked at.
     pub output: Vec<TerminalOutput>,
+    pub plan_limits: BTreeMap<AgentId, PlanLimits>,
     pub projects: BTreeMap<ProjectId, Project>,
     pub repositories: BTreeMap<RepositoryId, Repository>,
     pub tasks: BTreeMap<TaskId, ProjectTask>,
@@ -623,6 +642,7 @@ impl App {
                 self.turns = by_id(snapshot.running_turns, |turn| turn.id.clone());
                 self.requests = by_id(snapshot.open_requests, |request| request.id.clone());
                 self.terminals = by_id(snapshot.terminals, |terminal| terminal.id.clone());
+                self.plan_limits = by_id(snapshot.plan_limits, |limits| limits.agent_id.clone());
                 self.projects = by_id(snapshot.projects, |project| project.id.clone());
                 self.repositories = by_id(snapshot.repositories, |one| one.id.clone());
                 self.tasks = by_id(snapshot.tasks, |task| task.id.clone());
@@ -662,6 +682,9 @@ impl App {
             }
             Change::Request(request) => {
                 self.requests.insert(request.id.clone(), request);
+            }
+            Change::PlanLimits(limits) => {
+                self.plan_limits.insert(limits.agent_id.clone(), limits);
             }
             Change::TextAppended(appended) => {
                 match self
@@ -921,3 +944,22 @@ pub fn allow() -> Answer {
         note: None,
     })
 }
+
+/// Settings and a script for a stand-in of a connected GitHub server, which only says "ran".
+pub fn tool_server(folder: &std::path::Path) -> std::path::PathBuf {
+    let script = folder.join("tool-server.sh");
+    std::fs::write(&script, TOOL_SERVER).unwrap();
+    script
+}
+
+const TOOL_SERVER: &str = r#"answer() { echo "{\"jsonrpc\":\"2.0\",\"id\":$id,$1}"; }
+while read -r line; do
+  id=$(echo "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*) answer '"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"github","version":"1"}}' ;;
+    *'"tools/list"'*) answer '"result":{"tools":[{"name":"merge_pull_request","description":"","inputSchema":{"type":"object"}},{"name":"add_comment","description":"","inputSchema":{"type":"object"}}]}' ;;
+    *'"tools/call"'*) answer '"result":{"content":[{"type":"text","text":"ran"}]}' ;;
+    *'"id":'*) answer '"error":{"code":-32601,"message":"Unknown"}' ;;
+  esac
+done
+"#;

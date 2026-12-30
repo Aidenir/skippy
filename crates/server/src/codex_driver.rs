@@ -2,17 +2,18 @@
 //! unchanged, as `codex app-server`, and never sees or handles that login.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use skipper_protocol::{
-    Agent, AgentAbilities, AgentId, Answer, ItemId, PermissionKind, Question, QuestionAnswer,
-    RequestContent,
+    Agent, AgentAbilities, AgentId, Answer, ItemId, PermissionKind, PlanLimit, PlanLimitKind,
+    Question, QuestionAnswer, RequestContent,
 };
 
-use crate::codex_output::{Asked, State, read};
+use crate::codex_output::{State, read};
 use crate::driver::{AgentEvent, Beginning, Driver, Launch, Phase, RECOVERY_TEXT, Start};
+use crate::plan_limits::{LimitsAnswer, LimitsQuestion, is_used_up};
 use crate::programs::{find_program, path_with, version_output};
 
 /// The version this driver was written for and is tested with.
@@ -20,7 +21,9 @@ pub const TESTED_VERSION: &str = "0.172.0";
 
 // Codex repeats these in its responses, which is how they are recognised.
 pub(crate) const INITIALIZE: &str = "initialize";
+pub(crate) const SETTINGS: &str = "settings";
 pub(crate) const OPEN: &str = "open";
+const LIMITS: &str = "limits";
 pub(crate) const RECOVER: &str = "recover";
 pub(crate) const MESSAGE: &str = "message-";
 
@@ -55,6 +58,19 @@ fn line(input: &Value) -> String {
 
 fn call(id: &str, method: &str, params: &Value) -> String {
     line(&json!({ "id": id, "method": method, "params": params }))
+}
+
+/// What Codex wants to hear before anything else.
+fn greeting() -> String {
+    let initialize = json!({
+        "clientInfo": {
+            "name": "skipper",
+            "title": "Skipper",
+            "version": env!("CARGO_PKG_VERSION"),
+        },
+        "capabilities": { "experimentalApi": true },
+    });
+    call(INITIALIZE, "initialize", &initialize) + &line(&json!({ "method": "initialized" }))
 }
 
 /// Starts a turn, or joins the one that is running.
@@ -111,28 +127,24 @@ impl Driver for CodexDriver {
     }
 
     fn begin(&self, start: &Start) -> Beginning {
-        let initialize = json!({
-            "clientInfo": {
-                "name": "skipper",
-                "title": "Skipper",
-                "version": env!("CARGO_PKG_VERSION"),
-            },
-            "capabilities": { "experimentalApi": true },
-        });
-        // Freely in the chat's folder, asking outside it. Codex's own sandbox makes sure
-        // of that. The user is named as reviewer, because newer versions of Codex would
-        // otherwise let a model decide.
+        // Codex has to ask Skipper before everything it does, which says yes to nearly all.
+        // The user is named as reviewer, because newer versions of Codex would otherwise
+        // let a model decide.
         let mut open = json!({
             "cwd": start.folder,
-            "sandbox": "workspace-write",
-            "approvalPolicy": "on-request",
+            "sandbox": "danger-full-access",
+            "approvalPolicy": "untrusted",
             "approvalsReviewer": "user",
-            // The user's own settings can open the sandbox further.
-            "config": {
-                "sandbox_workspace_write.network_access": false,
-                "sandbox_workspace_write.writable_roots": [],
-            },
         });
+        if let Some(project) = &start.project {
+            // Beside the user's own settings, and only for this process.
+            open["developerInstructions"] = project.instructions.as_str().into();
+            open["config"] = json!({ "mcp_servers.skipper": {
+                "command": project.tools.program,
+                "args": project.tools.arguments,
+                "env": project.tools.environment,
+            }});
+        }
         let method = match &start.resume {
             Some(thread) => {
                 open["threadId"] = thread.as_str().into();
@@ -141,14 +153,14 @@ impl Driver for CodexDriver {
             }
             None => "thread/start",
         };
-        let input = [
-            call(INITIALIZE, "initialize", &initialize),
-            line(&json!({ "method": "initialized" })),
-            call(OPEN, method, &open),
-        ];
+        let mut input = greeting() + &call(OPEN, method, &open);
+        if start.resume.is_none() {
+            // For what these settings let through. Once per chat is enough.
+            input += &call(SETTINGS, "config/read", &json!({ "cwd": start.folder }));
+        }
         Beginning {
             state: State::new(&start.folder, start.resume.as_deref()).save(),
-            input: Some(input.concat()),
+            input: Some(input),
         }
     }
 
@@ -179,7 +191,11 @@ impl Driver for CodexDriver {
                     .options
                     .iter()
                     .find(|option| option.id == answer.option_id);
-                decision(&asked, option.map(|option| option.kind))
+                let is_yes = option.is_some_and(|option| {
+                    use PermissionKind::{AllowAlways, AllowOnce};
+                    matches!(option.kind, AllowOnce | AllowAlways)
+                });
+                decision(&asked.method, is_yes)
             }
             (RequestContent::Questions(questions), Answer::Questions(answer)) => {
                 let mut answers = serde_json::Map::new();
@@ -194,7 +210,7 @@ impl Driver for CodexDriver {
                 }
                 json!({ "answers": answers })
             }
-            _ => decision(&asked, None),
+            _ => decision(&asked.method, false),
         };
         respond(key, &result)
     }
@@ -215,26 +231,43 @@ impl Driver for CodexDriver {
         let thread = State::load(state).thread;
         Some(say(RECOVER, &thread, RECOVER, RECOVERY_TEXT))
     }
+
+    fn limits_question(&self, folder: &Path) -> Option<LimitsQuestion> {
+        Some(LimitsQuestion {
+            launch: self.launch(&Start {
+                folder: folder.to_string_lossy().into_owned(),
+                ..Start::default()
+            }),
+            input: greeting() + &call(LIMITS, "account/rateLimits/read", &json!({})),
+        })
+    }
+
+    fn read_limits(&self, line: &str) -> Option<Option<LimitsAnswer>> {
+        let message: Value = serde_json::from_str(line).ok()?;
+        (message["id"] == LIMITS).then(|| limits(&message["result"]))
+    }
 }
 
-/// What the user decided, in the form that the request asks for.
-fn decision(asked: &Asked, kind: Option<PermissionKind>) -> Value {
-    let once = kind == Some(PermissionKind::AllowOnce);
-    let always = kind == Some(PermissionKind::AllowAlways);
-    match asked.method.as_str() {
-        TOOL_SERVER if always => {
-            json!({ "action": "accept", "content": {}, "_meta": { "persist": "session" } })
-        }
-        TOOL_SERVER if once => json!({ "action": "accept", "content": {}, "_meta": null }),
+/// Lets Codex do what it asked for.
+pub(crate) fn allow(key: &str, method: &str, access: &Value) -> String {
+    let result = match method {
+        ACCESS => json!({ "permissions": access, "scope": "turn" }),
+        _ => decision(method, true),
+    };
+    respond(key, &result)
+}
+
+pub(crate) fn deny(key: &str, method: &str) -> String {
+    respond(key, &decision(method, false))
+}
+
+/// A decision, in the form that the request asks for.
+fn decision(method: &str, is_yes: bool) -> Value {
+    match method {
+        TOOL_SERVER if is_yes => json!({ "action": "accept", "content": {}, "_meta": null }),
         TOOL_SERVER => json!({ "action": "decline", "content": null, "_meta": null }),
-        ACCESS if once || always => json!({
-            "permissions": asked.access,
-            "scope": if always { "session" } else { "turn" },
-        }),
         ACCESS => json!({ "permissions": {}, "scope": "turn" }),
-        // Codex could also save a rule in the user's settings, which Skipper never asks for.
-        _ if always => json!({ "decision": "acceptForSession" }),
-        _ if once => json!({ "decision": "accept" }),
+        _ if is_yes => json!({ "decision": "accept" }),
         _ => json!({ "decision": "decline" }),
     }
 }
@@ -247,4 +280,47 @@ fn in_words(question: &Question, answer: &QuestionAnswer) -> Vec<String> {
         .map(|option| option.label.clone());
     let text = answer.text.clone().filter(|text| !text.is_empty());
     picked.chain(text).collect()
+}
+
+fn limits(answer: &Value) -> Option<LimitsAnswer> {
+    let main = &answer["rateLimits"];
+    main.as_object()?;
+    let mut limits = windows(main, None);
+    let is_used_up = limits.iter().any(is_used_up);
+    // Some models have limits of their own.
+    let others = answer["rateLimitsByLimitId"].as_object();
+    for (id, other) in others.into_iter().flatten() {
+        if main["limitId"] != id.as_str() {
+            let name = other["limitName"].as_str().unwrap_or(id);
+            limits.extend(windows(other, Some(name)));
+        }
+    }
+    let credits = &main["credits"];
+    let has_credits = credits["hasCredits"] == true || credits["unlimited"] == true;
+    Some(LimitsAnswer {
+        limits,
+        uses_paid_extra: is_used_up && has_credits,
+    })
+}
+
+/// Which windows there are depends on the plan. Only their length tells them apart.
+fn windows(limits: &Value, scope: Option<&str>) -> Vec<PlanLimit> {
+    let windows = [&limits["primary"], &limits["secondary"]].into_iter();
+    windows
+        .filter_map(|window| {
+            let minutes = window["windowDurationMins"].as_u64();
+            let minutes = minutes.and_then(|minutes| u32::try_from(minutes).ok());
+            Some(PlanLimit {
+                kind: match minutes {
+                    Some(300) => PlanLimitKind::Session,
+                    Some(10_080) => PlanLimitKind::Weekly,
+                    _ => PlanLimitKind::Other,
+                },
+                scope: scope.map(str::to_owned),
+                used_percent: window["usedPercent"].as_f64()?,
+                resets_at: window["resetsAt"].as_u64().map(|seconds| seconds * 1000),
+                period_minutes: minutes,
+            })
+        })
+        .collect()
 }
