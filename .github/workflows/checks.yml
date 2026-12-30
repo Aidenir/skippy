@@ -29,6 +29,9 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - run: cargo test --workspace --locked
+      # The version in claude_driver.rs. The tests need no account.
+      - run: npm install --global @anthropic-ai/claude-code@2.1.358
+      - run: cargo test -p skipper-server --test claude --locked -- --ignored
 
   generated:
     name: Generated Swift is current

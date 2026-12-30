@@ -41,7 +41,22 @@ On a Mac the app does this. The server gets the `PATH` of the user's own shell, 
 
 A driver translates between one kind of agent and Skipper. `crates/server/src/driver.rs` has the interface. A driver keeps nothing in memory: what it needs to remember is saved with the output it came from.
 
-The only driver so far is for `skipper-fake-agent`, which acts out what real agents do, without a model. `fake` behaves like Claude: it lets messages wait during a turn, and continues by itself after it was cut off. `fake-steering` behaves like Codex: messages join the turn, and it waits to be told to continue. Both are offered only with `--fake-agent`.
+### Claude
+
+`claude` runs the Claude Code that is installed on the machine, in its scripted mode. Claude Code uses its own login. Skipper never sees it, and offers no way to sign in: run `claude` once in a terminal for that. API keys in the server's environment are not passed on, so that Claude runs on the user's plan and not on a key.
+
+- **Permissions.** Claude edits files in the chat's folder without asking. It asks before it touches anything outside, and before commands that Claude Code does not consider safe, such as running a script. "Always allow in this chat" lasts until Claude's process ends, and does not change the user's settings.
+- **Hooks.** Claude Code runs the hooks of the repository it works in without asking, so only start chats in folders you trust.
+- **Messages during a turn** join it when Claude next uses a tool. Otherwise they wait for the next turn.
+- **Being cut off.** Skipper sends Claude a short message that tells it to continue. Claude Code saves a new conversation a moment after it begins. If it is killed before that, the chat stops as `failed` and the message has to be sent again.
+- **Paid extra usage.** A notice appears in the chat when Claude goes past the plan's limit and starts to use it. Nothing is stopped yet.
+- **Versions.** The server warns in its log when Claude Code is not the version Skipper was tested with. That version is in `claude_driver.rs` and in the checks on GitHub, which run it against a stand-in for the model.
+
+`claude` is looked for in `PATH`, `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. `run --claude <path>` picks another one.
+
+### Fake agents
+
+`skipper-fake-agent` acts out what real agents do, without a model. `fake` behaves like Claude: it lets messages wait during a turn, and continues by itself after it was cut off. `fake-steering` behaves like Codex: messages join the turn, and it waits to be told to continue. Both are offered only with `--fake-agent`.
 
 ## Data
 

@@ -61,6 +61,7 @@ impl Driver for FakeDriver {
             program: self.program.clone(),
             arguments,
             environment: BTreeMap::new(),
+            without: Vec::new(),
             folder: folder.to_owned(),
         }
     }
@@ -86,7 +87,13 @@ impl Driver for FakeDriver {
         })
     }
 
-    fn answer(&self, key: &str, _content: &RequestContent, answer: &Answer) -> String {
+    fn answer(
+        &self,
+        _state: &Value,
+        key: &str,
+        _content: &RequestContent,
+        answer: &Answer,
+    ) -> String {
         line(&FakeInput::Answer {
             key: key.to_owned(),
             answer: answer.clone(),
