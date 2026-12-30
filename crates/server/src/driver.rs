@@ -1,14 +1,15 @@
 //! What every kind of agent is translated to and from.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use skipper_protocol::{
-    Agent, AgentId, Answer, ContextUsage, ItemContent, ItemId, RequestContent, TurnEndReason,
-    TurnStart,
+    Agent, AgentId, AgentOptions, Answer, Attachment, ChatSettings, ContextUsage, ItemContent,
+    ItemId, RequestContent, TurnEndReason, TurnStart,
 };
 
 /// What an agent is told after it was cut off, if it has to be told to go on.
@@ -43,7 +44,29 @@ pub trait Driver: Send + Sync {
     /// ready, also during a turn. The agent has it once `AgentEvent::MessageTaken` arrives.
     ///
     /// Here and below, `state` is what the driver saved so far.
-    fn message(&self, state: &Value, id: &ItemId, text: &str) -> String;
+    fn message(&self, state: &Value, message: &Message) -> String;
+
+    /// The input that changes the settings of a running agent, for agents that are told
+    /// apart from the next message.
+    fn configure(&self, _state: &Value, _old: &ChatSettings, _new: &ChatSettings) -> String {
+        String::new()
+    }
+
+    /// The input that asks for a message that the agent has not read yet. It answers with
+    /// `MessageReturned` or `MessageKept`.
+    fn take_back(&self, _state: &Value, _id: &ItemId) -> Option<String> {
+        None
+    }
+
+    /// How to ask for what the agent offers, without starting a chat or using the plan.
+    fn ask_options(&self) -> Option<AskOptions> {
+        None
+    }
+
+    /// Finds the answer to that in a line of output.
+    fn read_options(&self, _line: &str) -> Option<AgentOptions> {
+        None
+    }
 
     /// The input that answers a request. `key` is the agent's own name for it.
     fn answer(&self, state: &Value, key: &str, content: &RequestContent, answer: &Answer)
@@ -56,6 +79,29 @@ pub trait Driver: Send + Sync {
     /// agents that do not do so by themselves. Either way a turn has to start, because
     /// the chat counts as working until then.
     fn recover(&self, state: &Value) -> Option<String>;
+}
+
+/// What the user, or Skipper itself, writes to the agent.
+#[derive(Debug, Clone)]
+pub struct Message<'a> {
+    pub id: &'a ItemId,
+    pub text: &'a str,
+    pub files: Vec<SentFile>,
+    pub settings: &'a ChatSettings,
+}
+
+#[derive(Debug, Clone)]
+pub struct SentFile {
+    pub attachment: Attachment,
+    /// Where the agent can read it.
+    pub path: PathBuf,
+}
+
+#[derive(Debug, Clone)]
+pub struct AskOptions {
+    /// Its folder is ignored.
+    pub launch: Launch,
+    pub input: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -79,12 +125,17 @@ pub struct Start {
     pub folder: String,
     /// Continues an earlier conversation.
     pub resume: Option<String>,
-    /// Missing in a quick chat.
+    /// Missing when the agent is only asked something.
     pub project: Option<ProjectStart>,
+    pub settings: ChatSettings,
+    /// The folder with the files that users send, which the agent may read.
+    pub attachments: String,
 }
 
 #[derive(Debug, Clone)]
 pub struct ProjectStart {
+    /// A chat outside a project. It only gets the tools for what the user allows.
+    pub is_quick: bool,
     /// Goes beside the agent's own instructions, not in place of them.
     pub instructions: String,
     /// Folders the agent may read without asking.
@@ -146,6 +197,14 @@ pub enum AgentEvent {
         message: Option<String>,
     },
     MessageTaken {
+        id: ItemId,
+    },
+    /// The agent let go of a message without reading it.
+    MessageReturned {
+        id: ItemId,
+    },
+    /// The agent was asked for a message that it had read already.
+    MessageKept {
         id: ItemId,
     },
     /// The agent dropped a message it was given, so it has to be given again.

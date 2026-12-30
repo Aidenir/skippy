@@ -565,6 +565,7 @@ pub struct App {
     pub web_pages: BTreeMap<WebPageId, WebPage>,
     pub pull_requests: BTreeMap<PullRequestId, PullRequest>,
     pub settings: ServerSettings,
+    pub standing_answers: Vec<StandingAnswer>,
     pub tickets: BTreeMap<TicketId, Ticket>,
     pub services: Vec<Service>,
 }
@@ -590,6 +591,7 @@ impl App {
                 self.web_pages = by_id(snapshot.web_pages, |page| page.id.clone());
                 self.pull_requests = by_id(snapshot.pull_requests, |pull| pull.id.clone());
                 self.settings = snapshot.settings;
+                self.standing_answers = snapshot.standing_answers;
                 self.tickets = by_id(snapshot.tickets, |ticket| ticket.id.clone());
                 self.services = snapshot.services;
             }
@@ -651,6 +653,14 @@ impl App {
             }
             Change::PullRequest(pull) => {
                 self.pull_requests.insert(pull.id.clone(), pull);
+            }
+            Change::StandingAnswer(answer) => self.standing_answers.push(answer),
+            Change::StandingAnswerRemoved(removed) => {
+                let id = removed.standing_answer_id;
+                self.standing_answers.retain(|answer| answer.id != id);
+            }
+            Change::ItemRemoved(removed) => {
+                self.items.remove(&removed.item_id);
             }
             Change::Settings(settings) => self.settings = settings,
             Change::Ticket(ticket) => {

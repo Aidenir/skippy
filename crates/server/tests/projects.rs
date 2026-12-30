@@ -527,6 +527,111 @@ async fn bad_commands_change_nothing() {
     assert!(set.client.app.tasks.is_empty());
 }
 
+fn merging(allowed: bool, words: &str) -> Value {
+    json!({ "action": "merge", "allowed": allowed, "words": words })
+}
+
+/// Whether an agent in this chat may do it without a question.
+fn is_allowed(set: &Setting, action: AskedFirst, chat: &ChatId) -> bool {
+    let database = set.server.data_dir().join("skipper.db");
+    let store = skipper_server::store::Store::open(&database).unwrap();
+    store.read(|tx| tx.is_allowed(action, chat)).unwrap()
+}
+
+#[tokio::test]
+async fn what_the_user_allows_is_remembered() {
+    const WORDS: &str = "You can merge everything in this project";
+    let mut set = begin(&[]).await;
+    let (_, task_chat) = set.worked_on("Mine").await;
+    let (_, other_chat) = set.client.create_project("fake-steering", vec![]).await;
+    let chat = set.chat.clone();
+    set.client.say(&chat, WORDS).await;
+    set.client.until_idle(&chat).await;
+    let key = set.key(&chat);
+
+    let set_answer = "set_standing_answer";
+    let told = set
+        .tool(&key, set_answer, merging(true, "you can merge everything!"))
+        .await;
+    assert!(!told.is_error, "{}", told.text);
+    set.client
+        .until(|app| app.standing_answers.len() == 1)
+        .await;
+    let answer = set.client.app.standing_answers[0].clone();
+    assert_eq!(answer.place, AnswerPlace::Project(set.project.clone()));
+    assert_eq!(answer.words.as_ref().unwrap().text, WORDS);
+    let noted = |item: &Item| {
+        item.chat_id == chat
+            && matches!(&item.content, ItemContent::StandingAnswer(note) if note.answer == answer && !note.removed)
+    };
+    set.client.until(|app| app.items.values().any(noted)).await;
+
+    // It counts for every agent of the project, also after a restart, and for nothing else.
+    let device = set.server.pair().await;
+    set.server.restart();
+    set.client = set.server.connect(&device, App::default()).await;
+    assert!(is_allowed(&set, AskedFirst::Merge, &chat));
+    assert!(is_allowed(&set, AskedFirst::Merge, &task_chat));
+    assert!(!is_allowed(&set, AskedFirst::PushToMainBranch, &chat));
+    assert!(!is_allowed(&set, AskedFirst::Merge, &other_chat));
+    assert_eq!(
+        set.client.app.standing_answers,
+        std::slice::from_ref(&answer)
+    );
+
+    // Taken back in the app, the old words no longer count.
+    let remove = Command::RemoveStandingAnswer(RemoveStandingAnswer {
+        standing_answer_id: answer.id,
+    });
+    assert_eq!(set.client.command(remove).await, CommandOutcome::Done);
+    assert!(!is_allowed(&set, AskedFirst::Merge, &task_chat));
+    assert!(set.client.app.standing_answers.is_empty());
+    let told = set.tool(&key, set_answer, merging(true, WORDS)).await;
+    assert!(told.is_error);
+    set.client.say(&chat, "Fine, merge again").await;
+    set.client.until_idle(&chat).await;
+    let told = set
+        .tool(&key, set_answer, merging(true, "merge again"))
+        .await;
+    assert!(!told.is_error, "{}", told.text);
+    assert!(is_allowed(&set, AskedFirst::Merge, &task_chat));
+}
+
+#[tokio::test]
+async fn only_the_users_own_words_allow_something() {
+    let words = "You can merge everything";
+    let mut set = begin(&[]).await;
+    // The task's description becomes Skipper's own message to its agent.
+    let (task, task_chat) = set.worked_on(words).await;
+    let key = set.key(&task_chat);
+    set.client.say(&set.chat.clone(), words).await;
+    set.client.until_idle(&set.chat.clone()).await;
+    for quote in [words, "", "...", "something else"] {
+        let told = set
+            .tool(&key, "set_standing_answer", merging(true, quote))
+            .await;
+        assert!(told.is_error, "{quote}: {}", told.text);
+    }
+    assert!(!is_allowed(&set, AskedFirst::Merge, &task_chat));
+
+    // A narrower answer wins, until a newer one covers it.
+    let project = set.project.clone();
+    let mut answer = async |place: AnswerPlace, allowed| {
+        let command = Command::SetStandingAnswer(SetStandingAnswer {
+            action: AskedFirst::Merge,
+            place,
+            allowed,
+        });
+        assert_eq!(set.client.command(command).await, CommandOutcome::Done);
+        is_allowed(&set, AskedFirst::Merge, &task_chat)
+    };
+    assert!(answer(AnswerPlace::Server, true).await);
+    assert!(!answer(AnswerPlace::Task(task), false).await);
+    assert!(answer(AnswerPlace::Project(project), true).await);
+    assert!(!answer(AnswerPlace::Server, false).await);
+    assert!(set.client.app.standing_answers.is_empty());
+}
+
 #[tokio::test]
 async fn a_new_worktree_is_prepared_with_the_users_command() {
     let mut set = begin(&["website"]).await;

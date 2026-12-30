@@ -820,10 +820,10 @@ fn command_title(params: &Value, folder: &str) -> String {
 
 fn permission(title: String, can_persist: bool) -> Permission {
     let option = |id: &str, label: &str, kind| PermissionOption {
+        lasting: None,
         id: id.into(),
         label: label.into(),
         kind,
-        lasting: None,
     };
     let mut options = vec![option("allow", "Allow", PermissionKind::AllowOnce)];
     if can_persist {

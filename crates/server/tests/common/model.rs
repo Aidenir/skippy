@@ -67,7 +67,12 @@ async fn answer(
     }
     let request: Value = serde_json::from_slice(&body).ok()?;
     let (asked, results) = latest(&request);
-    *seen.lock().unwrap() = request["messages"].to_string();
+    *seen.lock().unwrap() = json!({
+        "model": request["model"],
+        "output_config": request["output_config"],
+        "messages": request["messages"],
+    })
+    .to_string();
 
     let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
     stream.write_all(head.as_bytes()).await.ok()?;
@@ -81,7 +86,11 @@ async fn answer(
         .await?;
     // A task's title comes first.
     let list = asked.rsplit("\n\n").next().unwrap_or_default();
-    let calls: Vec<Value> = serde_json::from_str(list).unwrap_or_default();
+    let list = match plan_file(&request) {
+        Some(path) => list.replace("PLAN_FILE", &path),
+        None => list.to_owned(),
+    };
+    let calls: Vec<Value> = serde_json::from_str(&list).unwrap_or_default();
     let stop = if let Some(call) = calls.get(results) {
         events
             .block(
@@ -262,6 +271,15 @@ impl Events {
         self.send(json!({ "type": "content_block_stop", "index": index }))
             .await
     }
+}
+
+/// Where Claude Code wants the plan, which it says in one of its notes.
+fn plan_file(request: &Value) -> Option<String> {
+    let all = request.to_string();
+    let folder = all.find("/plans/")?;
+    let end = folder + all[folder..].find(".md")? + 3;
+    let start = all[..folder].rfind([' ', '"', '`', '(', '\n'])? + 1;
+    Some(all[start..end].to_owned())
 }
 
 /// The last thing the user said, and how many tool results came after it.
