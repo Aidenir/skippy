@@ -95,52 +95,56 @@ private struct GeneralSettings: View {
 
     var body: some View {
         ListPage(isEmpty: false, emptyText: "") {
-            CardBox {
-                Text("Start folder").font(.system(size: 14, weight: .semibold))
-                Text(
-                    "New chats start in this folder on \(session.server.name). Agents can work outside it too."
-                )
-                .font(.system(size: 13)).foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-                FolderField(session: session, text: $folder) { path in
-                    save(EditSettings(startFolder: path, defaultAgentId: nil, agentDefaults: nil))
-                }
-                if let failure {
-                    Text(failure).font(.system(size: 13)).foregroundStyle(Theme.red)
-                } else if let saved = settings.startFolder {
-                    Text("Now: \(saved)").font(.system(size: 12)).foregroundStyle(Theme.muted)
-                        .textSelection(.enabled)
-                }
+            Group { onServer }.disabled(session.status != .online)
+            CardBox { NotificationSettings(preferences: model.preferences) }
+        }
+        .onAppear { folder = settings.startFolder ?? "" }
+    }
+
+    @ViewBuilder private var onServer: some View {
+        CardBox {
+            Text("Start folder").font(.system(size: 14, weight: .semibold))
+            Text(
+                "New chats start in this folder on \(session.server.name). Agents can work outside it too."
+            )
+            .font(.system(size: 13)).foregroundStyle(Theme.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            FolderField(session: session, text: $folder) { path in
+                save(EditSettings(startFolder: path, defaultAgentId: nil, agentDefaults: nil))
             }
-            CardBox {
-                Text("Default agent").font(.system(size: 14, weight: .semibold))
-                Picker(
-                    "New chats and projects use",
-                    selection: Binding {
-                        session.defaultAgentId ?? ""
-                    } set: { id in
-                        save(EditSettings(startFolder: nil, defaultAgentId: id, agentDefaults: nil))
-                    }
-                ) {
-                    ForEach(session.agents, id: \.id) { Text($0.name).tag($0.id) }
-                }
-                .fixedSize()
-                ForEach(session.agents, id: \.id) { AgentDefaultsRow(agent: $0, session: session, save: save) }
+            if let failure {
+                Text(failure).font(.system(size: 13)).foregroundStyle(Theme.red)
+            } else if let saved = settings.startFolder {
+                Text("Now: \(saved)").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    .textSelection(.enabled)
             }
-            let answers = session.overview.otherStandingAnswers
-            if !answers.isEmpty {
-                CardBox {
-                    Text("What you allowed").font(.system(size: 14, weight: .semibold))
-                    StandingAnswerList(answers: answers, overview: session.overview) { answer in
-                        perform(
-                            .removeStandingAnswer(
-                                RemoveStandingAnswer(standingAnswerId: answer.id)))
-                    }
+        }
+        CardBox {
+            Text("Default agent").font(.system(size: 14, weight: .semibold))
+            Picker(
+                "New chats and projects use",
+                selection: Binding {
+                    session.defaultAgentId ?? ""
+                } set: { id in
+                    save(EditSettings(startFolder: nil, defaultAgentId: id, agentDefaults: nil))
+                }
+            ) {
+                ForEach(session.agents, id: \.id) { Text($0.name).tag($0.id) }
+            }
+            .fixedSize()
+            ForEach(session.agents, id: \.id) { AgentDefaultsRow(agent: $0, session: session, save: save) }
+        }
+        let answers = session.overview.otherStandingAnswers
+        if !answers.isEmpty {
+            CardBox {
+                Text("What you allowed").font(.system(size: 14, weight: .semibold))
+                StandingAnswerList(answers: answers, overview: session.overview) { answer in
+                    perform(
+                        .removeStandingAnswer(
+                            RemoveStandingAnswer(standingAnswerId: answer.id)))
                 }
             }
         }
-        .disabled(session.status != .online)
-        .onAppear { folder = settings.startFolder ?? "" }
     }
 
     private func save(_ edit: EditSettings) { perform(.editSettings(edit)) }
@@ -152,6 +156,17 @@ private struct GeneralSettings: View {
                 failure = problem.message
             }
         }
+    }
+}
+
+/// What this Mac tells the user about chats that are not on screen.
+private struct NotificationSettings: View {
+    @Bindable var preferences: Preferences
+
+    var body: some View {
+        Text("Notifications on this Mac").font(.system(size: 14, weight: .semibold))
+        Toggle("Tell me when an agent is done or needs me", isOn: $preferences.notifies)
+        Toggle("Play a sound", isOn: $preferences.playsSound).disabled(!preferences.notifies)
     }
 }
 

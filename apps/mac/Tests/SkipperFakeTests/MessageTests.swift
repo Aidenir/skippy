@@ -124,3 +124,22 @@ private func connect() async throws -> (ExampleServer, ServerSession) {
         } ?? false
     }
 }
+
+@Test @MainActor func aFinishedChatIsNews() async throws {
+    let (_, session) = try await connect()
+    defer { session.stop() }
+    var news: [News] = []
+    session.onNews = { news.append($0) }
+    let create = CreateChat(
+        agentId: "claude", folder: nil, title: "Counting", projectId: nil, taskId: nil,
+        settings: nil)
+    guard case .chatCreated(let created) = await session.perform(.createChat(create)) else {
+        Issue.record("The chat was not created")
+        return
+    }
+    session.sendMessage("Count to three", to: created.chatId)
+    try await wait { news.contains { $0.place == .chat(created.chatId) } }
+    let mine = news.filter { $0.place == .chat(created.chatId) }
+    #expect(mine.map(\.kind) == [.finished])
+    #expect(mine.first?.title == "Counting")
+}
