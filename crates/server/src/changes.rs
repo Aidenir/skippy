@@ -113,7 +113,9 @@ async fn in_pull_request(
         let message = "There is no such pull request.";
         return Ok(failed(FailureReason::NotFound, message));
     };
-    let changes = match pull_request_changes(server, &pull).await? {
+    // The list is always read again, because it can change without a new commit: others
+    // can merge a part of it.
+    let changes = match pull_request_changes(server, &pull, path.is_some()).await? {
         Ok(changes) => changes,
         Err(message) => return Ok(failed(FailureReason::WrongState, &message)),
     };
@@ -131,6 +133,7 @@ async fn in_pull_request(
 async fn pull_request_changes(
     server: &Server,
     pull: &PullRequest,
+    can_be_kept: bool,
 ) -> Result<Result<Arc<Changes>, String>> {
     let version = pull.details.as_ref().map(|details| Version {
         pull_request: pull.id.clone(),
@@ -144,7 +147,8 @@ async fn pull_request_changes(
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
     };
-    if let Some(version) = &version
+    if can_be_kept
+        && let Some(version) = &version
         && let Some((_, changes)) = kept().iter().find(|(kept, _)| kept == version)
     {
         return Ok(Ok(changes.clone()));

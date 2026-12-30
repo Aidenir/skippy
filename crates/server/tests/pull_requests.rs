@@ -575,6 +575,13 @@ async fn an_app_reads_what_changed_in_a_pull_request() {
     let (requests, _) = set.github.take_requests();
     assert!(!requests.iter().any(|request| request.contains("/files")));
 
+    // Others can merge a part of it, and then it shrinks without a new commit.
+    set.github.change(1, |it| it.files.truncate(2));
+    let QueryOutcome::ChangedFiles(found) = set.client.query(list.clone()).await else {
+        panic!("no files");
+    };
+    assert_eq!(found.files.len(), 2);
+
     // A new commit is read again.
     set.github.change(1, |it| {
         it.commit = "commit-2".into();

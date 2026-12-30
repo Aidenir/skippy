@@ -91,7 +91,7 @@ When the task is done or closed and its agents are quiet, the server removes the
 An app can ask for the files that changed and then for one file at a time. `changes.rs` answers without touching the worktree.
 
 - **In a worktree** it is everything since the branch left the main branch: commits, whether pushed or not, and what is not committed, also new files. `git diff` does the work, with a copy of git's index in which new files are noted.
-- **In a pull request** it is what GitHub shows, read with the server's account. The last few stay in memory until a new commit comes.
+- **In a pull request** it is what GitHub shows, read with the server's account. The list is read again each time it is asked for, and the contents of its files come from that same answer.
 - A change of more than 512 KB, or in a file of more than 8 MB, is listed but not sent. The same goes for files that are not text. At most 1000 files are listed.
 
 ### Setup commands
