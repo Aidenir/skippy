@@ -556,7 +556,6 @@ impl Tx<'_> {
             return Ok(ProjectStart {
                 is_quick: true,
                 instructions: ASKED_FIRST.to_owned(),
-                readable: Vec::new(),
                 tools,
             });
         };
@@ -602,10 +601,6 @@ impl Tx<'_> {
         Ok(ProjectStart {
             is_quick: false,
             instructions,
-            readable: repositories
-                .into_iter()
-                .map(|repository| repository.folder)
-                .collect(),
             tools,
         })
     }

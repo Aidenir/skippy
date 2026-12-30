@@ -37,6 +37,19 @@ skipper-server uninstall     # stop for good, and keep the data
 
 On a Mac the app does this. The server gets the `PATH` of the user's own shell, so that agents find the same tools. Options for `run` go after `--`, and stay until they are given again.
 
+## What waits for the user
+
+Agents do not ask for permission, with these exceptions, which count for every chat and for subagents:
+
+- merging a pull request, setting it to merge by itself or adding it to a merge queue
+- pushing to the repository's default branch, or deleting it
+- changing branch protection or rulesets
+- pairing a device with Skipper, changing the server, or opening its data folder outside `work/`
+
+Skipper reads each command for these, also inside longer commands and `sh -c`, and in `curl` to GitHub. When it cannot tell what a command does, such as one with an unknown variable, or one that hands text to another program, it asks if the command mentions a merge or a push. So a question can be unneeded. This keeps an agent from merging by mistake. It is no protection against a program that hides what it does, such as a script file. For that, protect the branch on GitHub.
+
+Skipper refuses deletions that are almost certainly a mistake, such as `rm -rf /` or `rm -rf "$X"/*`, and tells Claude why. An agent's own questions and plans always reach the user.
+
 ## Drivers
 
 A driver translates between one kind of agent and Skipper. `crates/server/src/driver.rs` has the interface. A driver keeps nothing in memory: what it needs to remember is saved with the output it came from.
@@ -45,7 +58,7 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 
 `claude` runs the Claude Code that is installed on the machine, in its scripted mode. Claude Code uses its own login. Skipper never sees it, and offers no way to sign in: run `claude` once in a terminal for that. API keys in the server's environment are not passed on, so that Claude runs on the user's plan and not on a key.
 
-- **Permissions.** Claude edits files in the chat's folder without asking. It asks before it touches anything outside, and before commands that Claude Code does not consider safe, such as running a script. "Always allow in this chat" lasts until Claude's process ends, and does not change the user's settings.
+- **Permissions.** Claude Code asks Skipper before every command, before every tool of a connected server and before it changes files outside the folder, also if the user's own settings or Claude's own sandbox allow those. See "What waits for the user".
 - **Hooks.** Claude Code runs the hooks of the repository it works in without asking, so only start chats in folders you trust. In projects, Skipper asks about each repository first.
 - **Messages during a turn** join it when Claude next uses a tool. Otherwise they wait for the next turn.
 - **Being cut off.** Skipper sends Claude a short message that tells it to continue. Claude Code saves a new conversation a moment after it begins. If it is killed before that, the chat stops as `failed` and the message has to be sent again.
@@ -61,7 +74,9 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 
 `codex` runs the Codex that is installed on the machine, as `codex app-server`. Codex uses its own login and settings. Skipper never sees the login: run `codex` once in a terminal to sign in. API keys in the server's environment are not passed on.
 
-- **Permissions.** Codex runs commands and edits files in the chat's folder and the temporary folder without asking. Its own sandbox stops everything else, including the network and changes to `.git`. When Codex wants to do such a thing, it asks, also if the user's own settings give its sandbox more room. "Always allow exactly this in this chat" lasts until Codex's process ends, and does not change the user's settings.
+- **Permissions.** Codex runs without its sandbox and asks Skipper before every command and change. See "What waits for the user". Two settings in the user's own `~/.codex` go before that, and Skipper cannot see past them: a rule that allows a command, which "always allow" in Codex saves, and a connected server whose tools are set to `approve`. A notice in a new chat names those that could let such a thing through.
+- **Projects.** The project's instructions and Skipper's tools are part of the message that opens the conversation, so nothing in the user's `~/.codex` changes, and the tools' key is on no command line.
+- **Shells to type into.** Codex does not ask about what it types into a running command, so Skipper refuses commands that only open a shell.
 - **Messages during a turn** join it right away. Codex drops a message that it has not taken in when the turn is interrupted, so Skipper gives it again.
 - **Commands and subagents** can go on after their turn. A command then becomes a background shell. An interrupt stops the subagents that are working, but Codex lets running commands finish.
 - **Being cut off.** Skipper sends Codex a short message that tells it to continue, as with Claude.
@@ -70,6 +85,12 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 - **Versions.** The same as for Claude. The version is in `codex_driver.rs`.
 
 `codex` is looked for in the same places as `claude`. `run --codex <path>` picks another one.
+
+### Plan limits
+
+The server asks Claude and Codex how much of the user's plan is used up, and shows every limit they report. For that it starts each of them for a moment, outside any chat and without a turn, so asking uses none of the plan. It asks every two minutes while agents work, and otherwise every ten. An agent that is not installed, not signed in or not on a plan has no limits to show.
+
+Claude Code marks this question as experimental. If it stops working after an update, the last known limits stay, with the time they were read.
 
 ### Fake agents
 
@@ -112,7 +133,7 @@ Agents in a project get a few tools from Skipper, in `agent_tools.rs`: create, s
 - A call that the server did not answer is made again with the same id, so that restarting the server neither loses it nor does it twice.
 - Agents can start at most eight tasks at a time.
 
-Claude may use git and open pull requests without asking, but not merge them, push to the main branch or force a push. These rules stop an agent that forgets, not one that tries, because it has the user's own access. Protecting the branch on GitHub is the stronger guard.
+Agents may use git and open pull requests without asking, and "What waits for the user" counts here too. These rules stop an agent that forgets, not one that tries, because it has the user's own access. Protecting the branch on GitHub is the stronger guard.
 
 ### What Skipper asks first
 

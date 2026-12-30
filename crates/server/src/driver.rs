@@ -1,7 +1,7 @@
 //! What every kind of agent is translated to and from.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -11,6 +11,9 @@ use skipper_protocol::{
     Agent, AgentId, AgentOptions, Answer, Attachment, ChatSettings, ContextUsage, ItemContent,
     ItemId, RequestContent, TurnEndReason, TurnStart,
 };
+
+use crate::asks_first::Act;
+use crate::plan_limits::{LimitsAnswer, LimitsQuestion};
 
 /// What an agent is told after it was cut off, if it has to be told to go on.
 pub const RECOVERY_TEXT: &str = "You were interrupted because your process ended. Commands that \
@@ -79,6 +82,17 @@ pub trait Driver: Send + Sync {
     /// agents that do not do so by themselves. Either way a turn has to start, because
     /// the chat counts as working until then.
     fn recover(&self, state: &Value) -> Option<String>;
+
+    /// How to ask for the limits of the user's plan, for agents that have them. `folder`
+    /// is one where nothing of the user's is.
+    fn limits_question(&self, _folder: &Path) -> Option<LimitsQuestion> {
+        None
+    }
+
+    /// Nothing when this line is not the answer. The answer can be that there are none.
+    fn read_limits(&self, _line: &str) -> Option<Option<LimitsAnswer>> {
+        None
+    }
 }
 
 /// What the user, or Skipper itself, writes to the agent.
@@ -138,8 +152,6 @@ pub struct ProjectStart {
     pub is_quick: bool,
     /// Goes beside the agent's own instructions, not in place of them.
     pub instructions: String,
-    /// Folders the agent may read without asking.
-    pub readable: Vec<String>,
     pub tools: ToolServer,
 }
 
@@ -242,6 +254,10 @@ pub enum AgentEvent {
         parent: Option<String>,
         tool_call: Option<String>,
         content: RequestContent,
+        /// What the agent would do, if the user can allow that once and for all. Empty for a
+        /// real question.
+        #[serde(default)]
+        acts: Vec<Act>,
     },
     /// The agent no longer waits for an answer.
     Withdrawn {

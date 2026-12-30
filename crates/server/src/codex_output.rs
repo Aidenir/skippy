@@ -3,6 +3,7 @@
 //! One process serves the chat's own thread and a thread for each subagent.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -13,10 +14,13 @@ use skipper_protocol::{
     ToolStatus, TurnEndReason, TurnStart, WorkStatus,
 };
 
+use crate::asks_first::{Verdict, check_command, check_file, check_tool, opens_shell};
 use crate::claude_tools::on_one_line;
 use crate::codex_driver::{
-    ACCESS, COMMAND, FILES, INITIALIZE, MESSAGE, OPEN, QUESTIONS, RECOVER, TOOL_SERVER, refuse,
+    ACCESS, COMMAND, FILES, INITIALIZE, MESSAGE, OPEN, QUESTIONS, RECOVER, SETTINGS, TOOL_SERVER,
+    allow, deny, refuse,
 };
+use crate::codex_gaps;
 use crate::codex_tools as tools;
 use crate::driver::{AgentEvent, Phase};
 
@@ -90,8 +94,6 @@ struct OpenSubagent {
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub struct Asked {
     pub method: String,
-    /// The access that was asked for.
-    pub access: Value,
     item: Option<String>,
 }
 
@@ -212,6 +214,19 @@ impl State {
                 self.thread = text_of(&message["result"]["thread"]["id"]);
                 if let Some(folder) = message["result"]["cwd"].as_str() {
                     self.folder = folder.to_owned();
+                }
+            }
+            SETTINGS => {
+                let folder = Path::new(&self.folder);
+                let mut gaps = codex_gaps::rules(folder);
+                gaps.extend(codex_gaps::tools(&message["result"]["config"], folder));
+                if !gaps.is_empty() {
+                    let text = format!(
+                        "Your own Codex settings allow things that Skipper would ask you about \
+                         first, such as merging. Codex can do these without a question: {}.",
+                        gaps.join(", ")
+                    );
+                    events.push(notice(NoticeLevel::Warning, text));
                 }
             }
             RECOVER if failed => self.give_up(&message["error"], events),
@@ -694,32 +709,27 @@ impl State {
     fn asked(&mut self, method: &str, key: &str, params: &Value, events: &mut Vec<AgentEvent>) {
         let thread = text_of(&params["threadId"]);
         let mut item = params["itemId"].as_str().map(str::to_owned);
+        // Codex asks about everything, which is more than the user wants to be asked about.
+        let answer = match self.check(method, params) {
+            Verdict::Ask(acts) => Err(acts),
+            Verdict::Go => Ok(allow(key, method, &params["permissions"])),
+            Verdict::Refuse(_) => Ok(deny(key, method)),
+        };
+        let acts = match answer {
+            Ok(input) => {
+                events.push(AgentEvent::Send { input });
+                return;
+            }
+            Err(acts) => acts,
+        };
         let content = match method {
-            COMMAND => {
-                RequestContent::Permission(permission(command_title(params, &self.folder), true))
-            }
-            FILES => {
-                let tool = item.as_ref().and_then(|item| self.tools.get(item));
-                let title = tool.map(|tool| tool.call.title.clone());
-                let mut title = title.unwrap_or_else(|| "Change files".into());
-                if let Some(root) = params["grantRoot"].as_str() {
-                    title = format!("{title}, and change anything in {}", on_one_line(root));
-                }
-                RequestContent::Permission(permission(title, true))
-            }
-            ACCESS => {
-                let title = format!("Get more access: {}", params["permissions"]);
-                RequestContent::Permission(permission(on_one_line(&title), true))
-            }
+            COMMAND => RequestContent::Permission(permission(command_title(params, &self.folder))),
             QUESTIONS if !asks_for_secret(params) => {
                 RequestContent::Questions(questions(&params["questions"]))
             }
             TOOL_SERVER if is_plain_question(params) => {
                 item = self.waiting_tool(&thread, params);
-                let can_persist = params["_meta"]["persist"]
-                    .as_array()
-                    .is_some_and(|scopes| scopes.iter().any(|scope| scope == "session"));
-                RequestContent::Permission(permission(tool_server_title(params), can_persist))
+                RequestContent::Permission(permission(tool_server_title(params)))
             }
             _ => {
                 let input = refuse(key);
@@ -740,13 +750,48 @@ impl State {
             parent: self.parent(&thread),
             tool_call: item.clone(),
             content,
+            acts,
         });
         let asked = Asked {
             method: method.to_owned(),
-            access: params["permissions"].clone(),
             item,
         };
         self.requests.insert(key.to_owned(), asked);
+    }
+
+    fn check(&self, method: &str, params: &Value) -> Verdict {
+        match method {
+            COMMAND if params["command"].is_string() => {
+                let folder = params["cwd"].as_str().unwrap_or(&self.folder);
+                let command = tools::command(&text_of(&params["command"]));
+                if opens_shell(&command) {
+                    // Codex does not ask about what it types into a running command.
+                    return Verdict::Refuse("Run each command by itself.");
+                }
+                check_command(&command, Path::new(folder))
+            }
+            FILES => {
+                let item = params["itemId"]
+                    .as_str()
+                    .and_then(|item| self.tools.get(item));
+                let mut files = item.iter().flat_map(|tool| &tool.call.locations);
+                if files.any(|file| check_file(&file.path, Path::new(&self.folder)) != Verdict::Go)
+                {
+                    return Verdict::Refuse("These files belong to Skipper.");
+                }
+                Verdict::Go
+            }
+            COMMAND | ACCESS => Verdict::Go,
+            TOOL_SERVER if is_plain_question(params) => {
+                // Without a call, it is the tool server itself that wants to know something.
+                let about = &params["_meta"];
+                let Some(tool) = about["tool_name"].as_str() else {
+                    return Verdict::Ask(Vec::new());
+                };
+                check_tool(tool, &about["tool_params"], Path::new(&self.folder))
+            }
+            _ => Verdict::Ask(Vec::new()),
+        }
     }
 
     /// The call that a tool server's question is about, which the question does not say.
@@ -818,20 +863,17 @@ fn command_title(params: &Value, folder: &str) -> String {
     title
 }
 
-fn permission(title: String, can_persist: bool) -> Permission {
+fn permission(title: String) -> Permission {
     let option = |id: &str, label: &str, kind| PermissionOption {
         lasting: None,
         id: id.into(),
         label: label.into(),
         kind,
     };
-    let mut options = vec![option("allow", "Allow", PermissionKind::AllowOnce)];
-    if can_persist {
-        // Codex remembers exactly this command, these files or this tool.
-        let label = "Always allow exactly this in this chat";
-        options.push(option("allow-in-chat", label, PermissionKind::AllowAlways));
-    }
-    options.push(option("deny", "Deny", PermissionKind::RejectOnce));
+    let options = vec![
+        option("allow", "Allow", PermissionKind::AllowOnce),
+        option("deny", "Deny", PermissionKind::RejectOnce),
+    ];
     Permission { title, options }
 }
 

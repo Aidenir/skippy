@@ -295,6 +295,7 @@ impl Agent {
             parent,
             tool_call,
             content,
+            acts: Vec::new(),
         });
         loop {
             let input = self.input.recv().map_err(|_| Stop::Closed)?;

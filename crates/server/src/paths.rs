@@ -11,6 +11,10 @@ use skipper_protocol::{ProjectId, TaskId};
 pub struct DataDir(PathBuf);
 
 impl DataDir {
+    pub fn folder(&self) -> &Path {
+        &self.0
+    }
+
     pub fn open(path: PathBuf) -> Result<Self> {
         create_private_dir(&path)?;
         // Holders run with other working directories.

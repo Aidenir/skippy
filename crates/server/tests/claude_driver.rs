@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use skipper_protocol::*;
 use skipper_server::claude_driver::ClaudeDriver;
 use skipper_server::driver::{AgentEvent, Driver, Start};
+use skipper_server::plan_limits::LimitsAnswer;
 
 const DRIVER: ClaudeDriver = ClaudeDriver { program: None };
 
@@ -153,15 +154,41 @@ fn asked_title(command: &str) -> String {
 fn a_permission_shows_the_command_as_it_will_run() {
     // On one plain line, the second command would look like a part of the comment.
     assert_eq!(
-        asked_title("echo fine # note\nrm notes.txt"),
-        "echo fine # note ↵ rm notes.txt"
+        asked_title("echo fine # note\ngh pr merge 1"),
+        "echo fine # note ↵ gh pr merge 1"
     );
-    assert_eq!(asked_title("echo 'a   b'"), "echo 'a   b'");
+    let merge = "gh pr merge 1 -t 'a   b'";
+    assert_eq!(asked_title(merge), merge);
     // Characters that hide or reorder text are spelled out.
     assert_eq!(
-        asked_title("echo a\u{202e}b\u{1b}[2K\rc"),
-        "echo a\\u{202e}b\\u{1b}[2K\\rc"
+        asked_title("gh pr merge a\u{202e}b\u{1b}[2K\rc"),
+        "gh pr merge a\\u{202e}b\\u{1b}[2K\\rc"
     );
+}
+
+/// What Skipper answers by itself.
+fn decided(command: &str) -> Value {
+    let request = json!({ "type": "control_request", "request_id": "1", "request": {
+        "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "t",
+        "input": { "command": command },
+    }});
+    let events = read(&mut Value::Null, &[request]);
+    let [AgentEvent::Send { input }] = events.as_slice() else {
+        panic!("expected only an answer, got {events:?}");
+    };
+    serde_json::from_str::<Value>(input).unwrap()["response"]["response"].clone()
+}
+
+#[test]
+fn most_commands_are_decided_without_the_user() {
+    assert_eq!(decided("cargo test")["behavior"], "allow");
+    assert_eq!(
+        decided("cargo test")["updatedInput"]["command"],
+        "cargo test"
+    );
+    let refused = decided("rm -rf /");
+    assert_eq!(refused["behavior"], "deny");
+    assert!(refused["message"].as_str().unwrap().contains("delete"));
 }
 
 #[test]
@@ -172,4 +199,53 @@ fn a_relative_program_is_found_from_every_folder() {
     let expected = std::env::current_dir().unwrap().join("bin/claude");
     let program = driver.launch(&Start::default()).program;
     assert_eq!(std::path::Path::new(&program), expected);
+}
+
+fn answered(rate_limits: Value) -> Option<LimitsAnswer> {
+    let answer = json!({ "type": "control_response", "response": {
+        "subtype": "success", "request_id": "limits",
+        "response": { "rate_limits_available": true, "rate_limits": rate_limits },
+    }});
+    DRIVER.read_limits(&answer.to_string()).unwrap()
+}
+
+#[test]
+fn the_limits_of_the_plan_are_read() {
+    let window = |used: f64| json!({ "utilization": used, "resets_at": "2030-01-01T00:00:00Z" });
+    let answer = answered(json!({
+        "five_hour": window(42.0), "seven_day": window(7.5), "seven_day_opus": null,
+        "model_scoped": [{ "display_name": "Fable", "utilization": 100, "resets_at": null }],
+        "extra_usage": { "is_enabled": true },
+    }));
+    let limit = |kind, scope: Option<&str>, used_percent, resets_at, period| PlanLimit {
+        kind,
+        scope: scope.map(str::to_owned),
+        used_percent,
+        resets_at,
+        period_minutes: Some(period),
+    };
+    let time = Some(1_893_456_000_000);
+    let expected = LimitsAnswer {
+        limits: vec![
+            limit(PlanLimitKind::Session, None, 42.0, time, 300),
+            limit(PlanLimitKind::Weekly, None, 7.5, time, 10_080),
+            limit(PlanLimitKind::Weekly, Some("Fable"), 100.0, None, 10_080),
+        ],
+        // One model that is used up does not make the others cost extra.
+        uses_paid_extra: false,
+    };
+    assert_eq!(answer, Some(expected));
+
+    let used_up = |extra: bool| {
+        let answer = json!({ "five_hour": window(100.0), "extra_usage": { "is_enabled": extra } });
+        answered(answer).unwrap().uses_paid_extra
+    };
+    assert!(used_up(true));
+    assert!(!used_up(false));
+}
+
+#[test]
+fn without_a_plan_there_are_no_limits() {
+    assert_eq!(answered(Value::Null), None);
+    assert_eq!(DRIVER.read_limits(&init().to_string()), None);
 }
