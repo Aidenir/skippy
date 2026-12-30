@@ -41,6 +41,8 @@ pub struct TestServer {
     delay_ms: u32,
     /// Replaces the environment of the server and its agents.
     environment: Option<Vec<(String, String)>>,
+    /// Prints a pairing link for a server on another machine.
+    pair_command: Option<String>,
 }
 
 impl TestServer {
@@ -76,6 +78,7 @@ impl TestServer {
             process: None,
             delay_ms,
             environment,
+            pair_command: None,
         };
         server.restart();
         server
@@ -91,6 +94,18 @@ impl TestServer {
             process: None,
             delay_ms: 0,
             environment: None,
+            pair_command: None,
+        }
+    }
+
+    /// A server on another machine.
+    pub fn elsewhere(pair_command: String) -> Self {
+        Self {
+            folder: tempfile::tempdir().unwrap(),
+            process: None,
+            delay_ms: 0,
+            environment: None,
+            pair_command: Some(pair_command),
         }
     }
 
@@ -135,12 +150,16 @@ impl TestServer {
     }
 
     pub fn command_line(&self, arguments: &[&str]) -> Option<String> {
-        let output = Program::new(env!("CARGO_BIN_EXE_skipper-server"))
+        let mut program = Program::new(env!("CARGO_BIN_EXE_skipper-server"));
+        program
             .arg("--data-dir")
             .arg(self.data_dir())
-            .args(arguments)
-            .output()
-            .unwrap();
+            .args(arguments);
+        Self::output(&mut program)
+    }
+
+    fn output(program: &mut Program) -> Option<String> {
+        let output = program.output().unwrap();
         output
             .status
             .success()
@@ -150,7 +169,11 @@ impl TestServer {
     /// A new pairing link, once the server is up.
     pub async fn link(&self) -> PairingLink {
         for _ in 0..500 {
-            if let Some(text) = self.command_line(&["pair"]) {
+            let text = match &self.pair_command {
+                Some(command) => Self::output(Program::new("sh").args(["-c", command])),
+                None => self.command_line(&["pair"]),
+            };
+            if let Some(text) = text {
                 let link: PairingLink = text.parse().unwrap();
                 // The address can still be the one from before a restart.
                 if TcpStream::connect(&link.address).await.is_ok() {

@@ -13,6 +13,7 @@ GitHub builds the app for both kinds of Mac and the server for Linux. Nothing th
 | `Skipper-VERSION.zip` | The Mac app, with the server in it |
 | `appcast.xml` | Where installed apps look for a new version |
 | `skipper-server-TARGET` | The server for Linux |
+| `install-linux.sh` | Installs that server, see [home-server.md](home-server.md) |
 | `server.json`, `server.json.sig` | Where installed servers look for a new version |
 
 ## Keys
@@ -32,14 +33,7 @@ On a Mac, unzip the app, move it to Applications, and allow it once:
 xattr -dr com.apple.quarantine /Applications/Skipper.app
 ```
 
-It sets up its own server when it opens. On Linux, download `skipper-server-TARGET` and make it a program:
-
-```sh
-chmod +x skipper-server-*
-./skipper-server-* install                          # or: install -- --listen 100.64.0.1:7420
-loginctl enable-linger                              # keeps it running while you are signed out
-~/.skipper/current/skipper-server update            # later, for a new version
-```
+It sets up its own server when it opens. For Linux, see [home-server.md](home-server.md).
 
 ## How an update goes
 
@@ -58,4 +52,4 @@ For this to keep working from version to version:
 - A migration that shipped never changes.
 - `prepare` in `main.rs` must not do anything that putting back the database does not undo.
 
-`scripts/test-update-mac.sh` and `scripts/test-update-linux.sh` run a whole update on GitHub while an agent works.
+`scripts/test-update-mac.sh` and `scripts/test-update-linux.sh` run a whole update on GitHub while an agent works. `scripts/test-home-server.sh` installs a server on a clean Linux machine and restarts it.
