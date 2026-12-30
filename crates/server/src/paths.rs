@@ -1,0 +1,91 @@
+use std::fs::{DirBuilder, File, Permissions, TryLockError};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, bail};
+
+/// Where a server keeps everything it stores. Only the user can read it.
+#[derive(Debug, Clone)]
+pub struct DataDir(PathBuf);
+
+impl DataDir {
+    pub fn open(path: PathBuf) -> Result<Self> {
+        create_private_dir(&path)?;
+        // Holders run with other working directories.
+        let path = path.canonicalize()?;
+        create_private_dir(&path.join("agents"))?;
+        create_private_dir(&path.join("backups"))?;
+        Ok(Self(path))
+    }
+
+    /// `~/.skipper`. It is short because socket paths have a low length limit.
+    pub fn default_path() -> Result<PathBuf> {
+        Ok(std::env::home_dir()
+            .context("this user has no home folder")?
+            .join(".skipper"))
+    }
+
+    pub fn database(&self) -> PathBuf {
+        self.0.join("skipper.db")
+    }
+
+    pub fn certificate(&self) -> PathBuf {
+        self.0.join("certificate.pem")
+    }
+
+    pub fn private_key(&self) -> PathBuf {
+        self.0.join("private-key.pem")
+    }
+
+    pub fn backups(&self) -> PathBuf {
+        self.0.join("backups")
+    }
+
+    pub fn agent(&self, session_id: &str) -> PathBuf {
+        self.0.join("agents").join(session_id)
+    }
+
+    /// Makes sure only one server uses this folder. The lock lasts as long as the file.
+    pub fn lock(&self) -> Result<File> {
+        // An old server can still be shutting down, and `is_locked` holds it for a moment.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            if let Some(lock) = lock_file(&self.0.join("lock"))? {
+                return Ok(lock);
+            }
+            if Instant::now() >= deadline {
+                bail!("a Skipper server is already running with this data folder");
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    pub fn is_locked(&self) -> Result<bool> {
+        Ok(lock_file(&self.0.join("lock"))?.is_none())
+    }
+}
+
+pub fn create_private_dir(path: &Path) -> Result<()> {
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)
+        .with_context(|| format!("could not create {}", path.display()))?;
+    std::fs::set_permissions(path, Permissions::from_mode(0o700))?;
+    Ok(())
+}
+
+/// Returns nothing when another process holds the lock.
+pub fn lock_file(path: &Path) -> Result<Option<File>> {
+    let file = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(path)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(error.into()),
+    }
+}

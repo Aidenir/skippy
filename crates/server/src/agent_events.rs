@@ -1,0 +1,621 @@
+//! Turns what agents do into chats, and keeps track of their processes.
+
+use anyhow::{Context, Result};
+use rusqlite::{OptionalExtension, params};
+use serde_json::Value;
+use skipper_protocol::{
+    AgentId, AgentText, ChatId, ChatStatus, Delivery, Item, ItemContent, ItemId, Notice,
+    NoticeLevel, Request, RequestId, RequestState, ToolStatus, Turn, TurnEnd, TurnEndReason,
+    TurnId, TurnStart, WorkStatus,
+};
+
+use crate::driver::{AgentEvent, Driver};
+use crate::store::{Tx, new_id};
+
+/// One run of an agent process.
+#[derive(Debug, Clone)]
+pub struct Session {
+    pub id: String,
+    pub chat_id: ChatId,
+    pub agent_id: AgentId,
+    /// How much of the agent's output is already in the database.
+    pub offset: u64,
+    pub driver_state: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Input {
+    pub seq: u64,
+    pub data: String,
+}
+
+impl Tx<'_> {
+    // Sessions
+
+    pub fn live_session(&self, chat: &ChatId) -> Result<Option<Session>> {
+        self.session("chat_id = ?1 AND live", &chat.0)
+    }
+
+    fn session(&self, condition: &str, value: &str) -> Result<Option<Session>> {
+        let row = self
+            .sql
+            .prepare_cached(&format!(
+                "SELECT id, chat_id, agent_id, read_offset, driver_state
+                 FROM sessions WHERE {condition}"
+            ))?
+            .query_row([value], |row| {
+                Ok((
+                    row.get(0)?,
+                    ChatId(row.get(1)?),
+                    AgentId(row.get(2)?),
+                    row.get::<_, i64>(3)? as u64,
+                    row.get::<_, String>(4)?,
+                ))
+            })
+            .optional()?;
+        row.map(|(id, chat_id, agent_id, offset, state)| {
+            Ok(Session {
+                id,
+                chat_id,
+                agent_id,
+                offset,
+                driver_state: serde_json::from_str(&state)?,
+            })
+        })
+        .transpose()
+    }
+
+    /// Chats whose agent has to be found again, or started, after the server starts.
+    pub fn chats_with_work(&self) -> Result<Vec<ChatId>> {
+        let mut statement = self.sql.prepare(
+            "SELECT id FROM chats WHERE EXISTS
+                 (SELECT 1 FROM sessions WHERE chat_id = chats.id AND live)
+             OR (NOT failed AND (recover OR EXISTS
+                 (SELECT 1 FROM items WHERE chat_id = chats.id AND waiting)))",
+        )?;
+        let rows = statement.query_map([], |row| Ok(ChatId(row.get(0)?)))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn needs_agent(&self, chat: &ChatId) -> Result<bool> {
+        self.exists(
+            "SELECT 1 FROM chats WHERE id = ?1 AND NOT failed AND (recover OR EXISTS
+                 (SELECT 1 FROM items WHERE chat_id = chats.id AND waiting))",
+            [&chat.0],
+        )
+    }
+
+    /// An archived chat that has nothing left to do does not need its process.
+    pub fn is_done_with_agent(&self, chat: &ChatId) -> Result<bool> {
+        let chat = self.chat(chat)?.context("the chat is missing")?;
+        Ok(chat.archived && chat.status == ChatStatus::Idle)
+    }
+
+    /// Registers a new process. Returns it with the conversation it should continue.
+    pub fn create_session(
+        &self,
+        chat: &ChatId,
+        driver: &dyn Driver,
+    ) -> Result<(Session, Option<String>)> {
+        let (resume_id, recover): (Option<String>, bool) = self.sql.query_row(
+            "SELECT resume_id, recover FROM chats WHERE id = ?1",
+            [&chat.0],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let session = Session {
+            // Short, because it is part of a socket's path.
+            id: new_id().split_off(20),
+            chat_id: chat.clone(),
+            agent_id: driver.agent().id,
+            offset: 0,
+            driver_state: Value::Null,
+        };
+        self.run(
+            "INSERT INTO sessions (id, chat_id, agent_id, live) VALUES (?1, ?2, ?3, 1)",
+            params![session.id, chat.0, session.agent_id.0],
+        )?;
+        // The chat stays marked until a turn starts, so that a start that fails is noticed.
+        if recover && let Some(input) = driver.recover() {
+            self.add_input(&session.id, &input)?;
+        }
+        Ok((session, resume_id))
+    }
+
+    // Input
+
+    pub fn add_input(&self, session: &str, data: &str) -> Result<()> {
+        self.run(
+            "INSERT INTO inputs (session_id, data) VALUES (?1, ?2)",
+            [session, data],
+        )?;
+        Ok(())
+    }
+
+    /// Queues the messages that this process has not been given yet.
+    pub fn hand_over_messages(&self, session: &Session, driver: &dyn Driver) -> Result<()> {
+        let waiting: Vec<Item> = self.many(
+            "SELECT value FROM items
+             WHERE chat_id = ?1 AND waiting AND session_id IS NOT ?2 ORDER BY position",
+            [&session.chat_id.0, &session.id],
+        )?;
+        for item in waiting {
+            if let ItemContent::UserMessage(message) = &item.content {
+                self.add_input(&session.id, &driver.message(&item.id, &message.text))?;
+            }
+            self.run(
+                "UPDATE items SET session_id = ?2 WHERE id = ?1",
+                [&item.id.0, &session.id],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn inputs_after(&self, session: &str, seq: u64) -> Result<Vec<Input>> {
+        let mut statement = self.sql.prepare_cached(
+            "SELECT seq, data FROM inputs WHERE session_id = ?1 AND seq > ?2 ORDER BY seq",
+        )?;
+        let rows = statement.query_map(params![session, seq as i64], |row| {
+            Ok(Input {
+                seq: row.get::<_, i64>(0)? as u64,
+                data: row.get(1)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    pub fn input_arrived(&self, session: &str, seq: u64) -> Result<()> {
+        self.run(
+            "DELETE FROM inputs WHERE session_id = ?1 AND seq <= ?2",
+            params![session, seq as i64],
+        )?;
+        Ok(())
+    }
+
+    // Output
+
+    /// Saves what the agent did, together with how far its output was read, so that
+    /// nothing is lost or handled twice when the server is killed.
+    pub fn apply(&self, session: &Session, events: Vec<AgentEvent>) -> Result<()> {
+        for event in merge_text(events) {
+            self.apply_one(session, event)?;
+        }
+        self.run(
+            "UPDATE sessions SET read_offset = ?2, driver_state = ?3 WHERE id = ?1",
+            params![
+                session.id,
+                session.offset as i64,
+                session.driver_state.to_string()
+            ],
+        )?;
+        self.refresh_status(&session.chat_id)
+    }
+
+    fn apply_one(&self, session: &Session, event: AgentEvent) -> Result<()> {
+        match event {
+            AgentEvent::Conversation { resume_id } => {
+                self.run(
+                    "UPDATE chats SET resume_id = ?2 WHERE id = ?1",
+                    [&session.chat_id.0, &resume_id],
+                )?;
+                Ok(())
+            }
+            AgentEvent::TurnStarted { by } => self.start_turn(session, by),
+            AgentEvent::TurnEnded { reason, message } => {
+                self.run(
+                    "UPDATE chats SET losses = 0 WHERE id = ?1",
+                    [&session.chat_id.0],
+                )?;
+                self.end_turn(&session.chat_id, reason, message)
+            }
+            AgentEvent::MessageTaken { id } => self.take_message(session, &id),
+            AgentEvent::Text {
+                key,
+                parent,
+                thought,
+                text,
+            } => self.add_text(session, &key, parent.as_deref(), thought, &text),
+            AgentEvent::TextDone { key } => self.edit_item(session, &key, |content| {
+                if let ItemContent::AgentMessage(text) | ItemContent::Thought(text) = content {
+                    text.complete = true;
+                }
+            }),
+            AgentEvent::ShellOutput { key, text } => {
+                let Some(mut item) = self.item_by_key(session, &key)? else {
+                    return Ok(());
+                };
+                if let ItemContent::Shell(shell) = &mut item.content {
+                    shell.output.push_str(&text);
+                    self.put_appended(&item, &text)?;
+                }
+                Ok(())
+            }
+            AgentEvent::Item {
+                key,
+                parent,
+                content,
+            } => self.set_item(session, &key, parent.as_deref(), content),
+            AgentEvent::Asked {
+                key,
+                parent,
+                tool_call,
+                content,
+            } => {
+                let turn = self.running_turn(&session.chat_id)?;
+                let request = Request {
+                    id: RequestId(new_id()),
+                    chat_id: session.chat_id.clone(),
+                    turn_id: turn.map(|turn| turn.id),
+                    subagent_id: self.id_by_key(session, parent.as_deref())?,
+                    tool_call_id: self.id_by_key(session, tool_call.as_deref())?,
+                    created_at: self.now,
+                    content,
+                    state: RequestState::Open,
+                };
+                self.put_request(&request)?;
+                self.run(
+                    "UPDATE requests SET session_id = ?2, agent_key = ?3 WHERE id = ?1",
+                    [&request.id.0, &session.id, &key],
+                )?;
+                Ok(())
+            }
+            AgentEvent::Withdrawn { key } => self.withdraw(
+                "open AND session_id = ?1 AND agent_key = ?2",
+                &[&session.id, &key],
+            ),
+            AgentEvent::Context { usage } => {
+                if let Some(mut chat) = self.chat(&session.chat_id)? {
+                    chat.context = Some(usage);
+                    self.put_chat(&chat)?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    fn start_turn(&self, session: &Session, by: TurnStart) -> Result<()> {
+        // Only one turn can run, so an end that never came is implied here.
+        self.end_turn(&session.chat_id, TurnEndReason::Finished, None)?;
+        self.run(
+            "UPDATE chats SET recover = 0 WHERE id = ?1",
+            [&session.chat_id.0],
+        )?;
+        self.put_turn(&Turn {
+            id: TurnId(new_id()),
+            chat_id: session.chat_id.clone(),
+            agent_id: session.agent_id.clone(),
+            started_by: by,
+            started_at: self.now,
+            end: None,
+        })
+    }
+
+    fn end_turn(
+        &self,
+        chat: &ChatId,
+        reason: TurnEndReason,
+        message: Option<String>,
+    ) -> Result<()> {
+        let Some(mut turn) = self.running_turn(chat)? else {
+            return Ok(());
+        };
+        self.withdraw(
+            "open AND chat_id = ?1 AND value ->> 'turnId' = ?2",
+            &[&chat.0, &turn.id.0],
+        )?;
+        let unfinished: Vec<Item> = self.many(
+            "SELECT value FROM items WHERE chat_id = ?1 AND unfinished
+                 AND value ->> 'turnId' = ?2 ORDER BY position",
+            [&chat.0, &turn.id.0],
+        )?;
+        for mut item in unfinished {
+            let ends_with_turn = match &item.content {
+                // Shells are meant to go on without the turn.
+                ItemContent::Shell(_) => false,
+                // After a normal end, tools and subagents can go on in the background.
+                // The agent then says itself when they end.
+                ItemContent::AgentMessage(_) | ItemContent::Thought(_)
+                    if item.parent_id.is_none() =>
+                {
+                    true
+                }
+                _ => reason != TurnEndReason::Finished,
+            };
+            if ends_with_turn {
+                stop(&mut item.content);
+                self.put_agent_item(&item)?;
+            }
+        }
+        turn.end = Some(TurnEnd {
+            reason,
+            at: self.now,
+            message,
+        });
+        self.put_turn(&turn)
+    }
+
+    fn take_message(&self, session: &Session, id: &ItemId) -> Result<()> {
+        let Some(mut item) = self.item(id)? else {
+            return Ok(());
+        };
+        let ItemContent::UserMessage(message) = &mut item.content else {
+            return Ok(());
+        };
+        if item.chat_id != session.chat_id || message.delivery == Delivery::Delivered {
+            return Ok(());
+        }
+        message.delivery = Delivery::Delivered;
+        let next = self.next_position(&item.chat_id)?;
+        if item.position + 1 != next {
+            item.position = next;
+        }
+        item.turn_id = self.running_turn(&item.chat_id)?.map(|turn| turn.id);
+        self.put_item(&item)?;
+        self.run("UPDATE items SET waiting = 0 WHERE id = ?1", [&id.0])?;
+        Ok(())
+    }
+
+    fn id_by_key(&self, session: &Session, key: Option<&str>) -> Result<Option<ItemId>> {
+        let Some(key) = key else { return Ok(None) };
+        Ok(self
+            .sql
+            .prepare_cached("SELECT id FROM items WHERE session_id = ?1 AND agent_key = ?2")?
+            .query_row([&session.id, key], |row| Ok(ItemId(row.get(0)?)))
+            .optional()?)
+    }
+
+    fn item_by_key(&self, session: &Session, key: &str) -> Result<Option<Item>> {
+        self.one(
+            "SELECT value FROM items WHERE session_id = ?1 AND agent_key = ?2",
+            [&session.id, key],
+        )
+    }
+
+    /// Saves an item from the agent, and remembers whether it can still change.
+    fn put_agent_item(&self, item: &Item) -> Result<()> {
+        self.put_item(item)?;
+        self.run(
+            "UPDATE items SET unfinished = ?2 WHERE id = ?1",
+            params![item.id.0, is_unfinished(&item.content)],
+        )?;
+        Ok(())
+    }
+
+    fn set_item(
+        &self,
+        session: &Session,
+        key: &str,
+        parent: Option<&str>,
+        content: ItemContent,
+    ) -> Result<()> {
+        if let Some(mut item) = self.item_by_key(session, key)? {
+            item.content = content;
+            return self.put_agent_item(&item);
+        }
+        let turn = self.running_turn(&session.chat_id)?;
+        let item = Item {
+            id: ItemId(new_id()),
+            chat_id: session.chat_id.clone(),
+            turn_id: turn.map(|turn| turn.id),
+            parent_id: self.id_by_key(session, parent)?,
+            position: self.next_position(&session.chat_id)?,
+            created_at: self.now,
+            content,
+        };
+        self.put_agent_item(&item)?;
+        self.run(
+            "UPDATE items SET session_id = ?2, agent_key = ?3 WHERE id = ?1",
+            [&item.id.0, &session.id, key],
+        )?;
+        Ok(())
+    }
+
+    fn edit_item(
+        &self,
+        session: &Session,
+        key: &str,
+        edit: impl FnOnce(&mut ItemContent),
+    ) -> Result<()> {
+        if let Some(mut item) = self.item_by_key(session, key)? {
+            edit(&mut item.content);
+            self.put_agent_item(&item)?;
+        }
+        Ok(())
+    }
+
+    fn add_text(
+        &self,
+        session: &Session,
+        key: &str,
+        parent: Option<&str>,
+        thought: bool,
+        text: &str,
+    ) -> Result<()> {
+        if let Some(mut item) = self.item_by_key(session, key)? {
+            if let ItemContent::AgentMessage(old) | ItemContent::Thought(old) = &mut item.content {
+                old.text.push_str(text);
+                self.put_appended(&item, text)?;
+            }
+            return Ok(());
+        }
+        let content = AgentText {
+            text: text.to_owned(),
+            attachments: Vec::new(),
+            complete: false,
+        };
+        let content = if thought {
+            ItemContent::Thought(content)
+        } else {
+            ItemContent::AgentMessage(content)
+        };
+        self.set_item(session, key, parent, content)
+    }
+
+    // Requests
+
+    fn withdraw(&self, condition: &str, values: &[&String]) -> Result<()> {
+        let requests: Vec<Request> = self.many(
+            &format!("SELECT value FROM requests WHERE {condition}"),
+            rusqlite::params_from_iter(values),
+        )?;
+        for mut request in requests {
+            request.state = RequestState::Withdrawn;
+            self.put_request(&request)?;
+        }
+        Ok(())
+    }
+
+    /// The process that asked, and its own name for the request.
+    pub fn request_source(&self, id: &RequestId) -> Result<(Session, String)> {
+        let (session, key): (String, String) = self.sql.query_row(
+            "SELECT session_id, agent_key FROM requests WHERE id = ?1",
+            [&id.0],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let session = self
+            .session("id = ?1", &session)?
+            .context("the session is missing")?;
+        Ok((session, key))
+    }
+
+    // Status
+
+    pub fn chat_status(&self, chat: &ChatId) -> Result<ChatStatus> {
+        let id = [&chat.0];
+        Ok(
+            if self.exists("SELECT 1 FROM requests WHERE chat_id = ?1 AND open", id)? {
+                ChatStatus::NeedsYou
+            } else if self.exists("SELECT 1 FROM chats WHERE id = ?1 AND failed", id)? {
+                ChatStatus::Failed
+            } else if self.running_turn(chat)?.is_some() || self.needs_agent(chat)? {
+                ChatStatus::Working
+            } else {
+                ChatStatus::Idle
+            },
+        )
+    }
+
+    pub fn refresh_status(&self, id: &ChatId) -> Result<()> {
+        let Some(mut chat) = self.chat(id)? else {
+            return Ok(());
+        };
+        let status = self.chat_status(id)?;
+        if chat.status != status {
+            chat.status = status;
+            chat.updated_at = self.now;
+            self.put_chat(&chat)?;
+        }
+        Ok(())
+    }
+
+    // Endings
+
+    /// Settles everything after an agent's process ended. If it was cut off, it gets
+    /// one new start. After a second time in a row, the user has to step in.
+    pub fn session_ended(&self, session: &Session, detail: &str) -> Result<()> {
+        let was_recovering = self.exists(
+            "SELECT 1 FROM chats WHERE id = ?1 AND recover",
+            [&session.chat_id.0],
+        )?;
+        let was_running = was_recovering || self.running_turn(&session.chat_id)?.is_some();
+        let was_cut_off = was_running || self.needs_agent(&session.chat_id)?;
+
+        self.withdraw("open AND session_id = ?1", &[&session.id])?;
+        self.end_turn(&session.chat_id, TurnEndReason::AgentLost, None)?;
+        let unfinished: Vec<Item> = self.many(
+            "SELECT value FROM items WHERE session_id = ?1 AND unfinished ORDER BY position",
+            [&session.id],
+        )?;
+        for mut item in unfinished {
+            stop(&mut item.content);
+            self.put_agent_item(&item)?;
+        }
+        self.run("UPDATE sessions SET live = 0 WHERE id = ?1", [&session.id])?;
+        self.run("DELETE FROM inputs WHERE session_id = ?1", [&session.id])?;
+
+        if was_cut_off {
+            self.after_loss(session, was_running, detail)?;
+        }
+        self.refresh_status(&session.chat_id)
+    }
+
+    fn after_loss(&self, session: &Session, was_running: bool, detail: &str) -> Result<()> {
+        let chat = &session.chat_id;
+        let (losses, can_resume): (u32, bool) = self.sql.query_row(
+            "SELECT losses, resume_id IS NOT NULL FROM chats WHERE id = ?1",
+            [&chat.0],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        let gives_up = losses > 0 || (was_running && !can_resume);
+        self.run(
+            "UPDATE chats SET losses = losses + 1, failed = ?2, recover = ?3 WHERE id = ?1",
+            params![chat.0, gives_up, was_running && !gives_up],
+        )?;
+        let (level, text) = if gives_up {
+            let mut text = "The agent stopped and could not continue by itself. \
+                            Send a message to try again."
+                .to_owned();
+            if !detail.is_empty() {
+                text.push_str("\n\n");
+                text.push_str(detail);
+            }
+            (NoticeLevel::Error, text)
+        } else {
+            let text = "The agent was interrupted and is starting again.".to_owned();
+            (NoticeLevel::Warning, text)
+        };
+        self.set_item(
+            session,
+            &format!("skipper-{}", new_id()),
+            None,
+            ItemContent::Notice(Notice { level, text }),
+        )
+    }
+}
+
+/// Joins text that arrived in small pieces, so that each batch is one event per text.
+fn merge_text(events: Vec<AgentEvent>) -> Vec<AgentEvent> {
+    let mut merged: Vec<AgentEvent> = Vec::with_capacity(events.len());
+    for event in events {
+        match (merged.last_mut(), &event) {
+            (
+                Some(AgentEvent::Text { key, text, .. }),
+                AgentEvent::Text {
+                    key: next_key,
+                    text: next,
+                    ..
+                },
+            )
+            | (
+                Some(AgentEvent::ShellOutput { key, text }),
+                AgentEvent::ShellOutput {
+                    key: next_key,
+                    text: next,
+                },
+            ) if key == next_key => text.push_str(next),
+            _ => merged.push(event),
+        }
+    }
+    merged
+}
+
+fn is_unfinished(content: &ItemContent) -> bool {
+    match content {
+        ItemContent::AgentMessage(text) | ItemContent::Thought(text) => !text.complete,
+        ItemContent::ToolCall(call) => {
+            matches!(call.status, ToolStatus::Pending | ToolStatus::Running)
+        }
+        ItemContent::Subagent(subagent) => subagent.status == WorkStatus::Running,
+        ItemContent::Shell(shell) => shell.status == WorkStatus::Running,
+        _ => false,
+    }
+}
+
+fn stop(content: &mut ItemContent) {
+    match content {
+        ItemContent::AgentMessage(text) | ItemContent::Thought(text) => text.complete = true,
+        ItemContent::ToolCall(call) => call.status = ToolStatus::Failed,
+        ItemContent::Subagent(subagent) => subagent.status = WorkStatus::Stopped,
+        ItemContent::Shell(shell) => shell.status = WorkStatus::Stopped,
+        _ => {}
+    }
+}
