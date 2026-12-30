@@ -136,8 +136,6 @@ impl Tx<'_> {
             | Command::UploadAttachment(_)
             | Command::EditMessage(_)
             | Command::RemoveMessage(_)
-            | Command::SetRepositorySetup(_)
-            | Command::DismissOutsideMerge(_)
             | Command::SetStandingAnswer(_)
             | Command::RemoveStandingAnswer(_)
             | Command::SwitchAgent(_)
@@ -160,6 +158,12 @@ impl Tx<'_> {
             Command::EditProject(command) => self.edit_project(command, drivers),
             Command::AddRepository(command) => Ok((self.add_repository(command)?, Vec::new())),
             Command::RemoveRepository(command) => self.remove_repository(command),
+            Command::DismissOutsideMerge(command) => {
+                Ok((self.dismiss_outside_merge(command)?, Vec::new()))
+            }
+            Command::SetRepositorySetup(command) => {
+                Ok((self.set_repository_setup(command)?, Vec::new()))
+            }
             Command::TrustRepository(command) => self.trust_repository(command),
             Command::CreateTask(command) => Ok((self.create_task(command)?, Vec::new())),
             Command::EditTask(command) => Ok((self.edit_task(command)?, Vec::new())),

@@ -11,6 +11,10 @@ use skipper_protocol::{ProjectId, TaskId, TerminalId};
 pub struct DataDir(PathBuf);
 
 impl DataDir {
+    pub fn folder(&self) -> &Path {
+        &self.0
+    }
+
     pub fn open(path: PathBuf) -> Result<Self> {
         create_private_dir(&path)?;
         // Holders run with other working directories.
@@ -68,6 +72,11 @@ impl DataDir {
     /// What the server is started with in the background.
     pub fn service(&self) -> PathBuf {
         self.0.join("service.json")
+    }
+
+    /// Where the setup command of a worktree is held.
+    pub fn setup(&self, worktree: &str) -> PathBuf {
+        self.0.join("agents").join(format!("setup-{worktree}"))
     }
 
     pub fn path(&self) -> &Path {

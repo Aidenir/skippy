@@ -29,6 +29,10 @@ pub struct StandIn {
 
 #[derive(Default)]
 pub struct State {
+    /// What GitHub says about the main branch.
+    pub main_branch: Value,
+    pub rules: Value,
+    pub bypass: Option<&'static str>,
     pub pulls: BTreeMap<u64, Pull>,
     /// Every request, such as `GET /repos/acme/app/pulls/1`.
     pub requests: Vec<String>,
@@ -42,6 +46,8 @@ pub struct State {
     pub merges: Vec<Value>,
     /// The connection is lost right after a merge.
     pub loses_merge_answer: bool,
+    /// Merges, and then answers nothing useful any more.
+    pub breaks_after_merge: bool,
     /// Whose logins were used.
     pub accounts: BTreeSet<String>,
     /// Hides everything from other accounts.
@@ -59,6 +65,8 @@ pub struct Failure {
 #[derive(Clone)]
 pub struct Pull {
     pub state: &'static str,
+    /// Whose account merged it, and when.
+    pub merged: Option<(&'static str, &'static str)>,
     pub is_draft: bool,
     /// Whether the user opened it, and what they may do in the copy it comes from.
     pub copy: Option<(bool, Option<&'static str>)>,
@@ -79,6 +87,8 @@ pub struct Pull {
 
 #[derive(Clone)]
 pub struct Thread {
+    /// Nobody when the account is gone. `robot` is an app, and `writer` can push.
+    pub author: Option<&'static str>,
     pub text: &'static str,
     pub is_resolved: bool,
 }
@@ -125,6 +135,7 @@ impl Default for Pull {
     fn default() -> Self {
         Self {
             state: "OPEN",
+            merged: None,
             is_draft: false,
             copy: None,
             branch: "topic".into(),
@@ -336,7 +347,12 @@ impl State {
                     pull.commit = commit.into();
                     pull.checks.clear();
                 }
-                Some(self.graphql(&body["variables"]))
+                let query = body["query"].as_str().unwrap();
+                Some(if query.contains("defaultBranchRef") {
+                    json!({ "data": { "repository": self.main_branch } })
+                } else {
+                    self.graphql(&body["variables"])
+                })
             }
             ("GET", ["user"]) => Some(json!({ "login": account })),
             ("GET", ["repos", "acme", "app", "pulls"]) => Some(self.list(parameters)),
@@ -351,6 +367,35 @@ impl State {
                 let mut pulls = self.pulls.values();
                 let pull = pulls.find(|pull| pull.commit == *commit);
                 pull.map(|pull| pull.list(list))
+            }
+            (
+                "GET",
+                [
+                    "repos",
+                    "acme",
+                    "app",
+                    "collaborators",
+                    person,
+                    "permission",
+                ],
+            ) => {
+                assert_ne!(*person, "robot");
+                let permission = if *person == "writer" { "write" } else { "read" };
+                Some(json!({ "permission": permission }))
+            }
+            (
+                "GET",
+                [
+                    "repos",
+                    "acme",
+                    "app",
+                    "rules",
+                    "branches",
+                    "release%2Fnext",
+                ],
+            ) => Some(self.rules.clone()),
+            ("GET", ["repos", "acme", "app", "rulesets", "5"]) => {
+                Some(json!({ "current_user_can_bypass": self.bypass }))
             }
             _ => panic!("the stand-in does not know {request}"),
         };
@@ -393,6 +438,16 @@ impl State {
             return Some(response(409, "", body));
         }
         pull.state = "MERGED";
+        pull.merged = Some(("someone", "2026-12-30T12:00:00Z"));
+        if self.breaks_after_merge {
+            let broken = Failure {
+                status: 502,
+                headers: "",
+                message: "Bad gateway",
+            };
+            self.failures = vec![("/", broken)];
+            return None;
+        }
         if self.loses_merge_answer {
             return None;
         }
@@ -473,7 +528,10 @@ impl Pull {
                 "path": "src/main.rs",
                 "line": 7,
                 "comments": { "nodes": [{
-                    "author": null,
+                    "author": thread.author.map(|author| json!({
+                        "__typename": if author == "robot" { "Bot" } else { "User" },
+                        "login": author,
+                    })),
                     "body": thread.text,
                     "url": format!("{url}#comment"),
                 }]},
@@ -518,7 +576,10 @@ impl Pull {
             "title": "Add a thing",
             "url": url,
             "state": self.state,
+            "mergedAt": self.merged.map(|(_, at)| at),
+            "mergedBy": self.merged.map(|(by, _)| json!({ "login": by })),
             "isDraft": self.is_draft,
+            "author": { "login": "stranger" },
             "isCrossRepository": self.copy.is_some(),
             "viewerDidAuthor": self.copy.is_none_or(|(is_own, _)| is_own),
             "headRepository": match self.copy {

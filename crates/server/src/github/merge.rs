@@ -18,6 +18,8 @@ pub enum Merge {
     Closed,
     /// There are newer commits than the one the user saw.
     Outdated,
+    /// GitHub was asked to merge, and the answer got lost. It can have gone through.
+    Unconfirmed(String),
     /// GitHub lets an administrator merge past its rules without a word, so Skipper
     /// checks first.
     NotReady(Vec<MergeBlocker>),
@@ -76,6 +78,9 @@ pub async fn merge(
     match after {
         Ok(Some(reply)) if reply.body["merged"] == true => Ok(Merge::Merged),
         Ok(Some(reply)) if reply.body["head"]["sha"] != commit => Ok(Merge::Outdated),
-        _ => Err(problem),
+        _ => match problem {
+            Problem::Unreachable(detail) => Ok(Merge::Unconfirmed(detail)),
+            problem => Err(problem),
+        },
     }
 }

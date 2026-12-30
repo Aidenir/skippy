@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use skipper_protocol::{
     Chat, ChatId, CommandOutcome, Project, ProjectTask, PullRequest, PullRequestState, StartTask,
-    TaskClosure, TaskId, TaskStatus, WorktreeId, WorktreeState,
+    TaskClosure, TaskId, TaskStatus, Worktree, WorktreeId, WorktreeSetup, WorktreeState,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -30,6 +30,8 @@ pub const KEY_VARIABLE: &str = "SKIPPER_TOOLS_KEY";
 
 const MAX_CALL_BYTES: u64 = 1024 * 1024;
 const MAX_PROGRESS_CHARS: usize = 200;
+/// How long an agent waits for a worktree. Codex gives up on a tool after a minute.
+const WAIT_FOR_WORKTREE: Duration = Duration::from_secs(45);
 /// Agents can start others by themselves. This stops a mistake from using up a plan.
 const MAX_WORKING_TASKS: usize = 8;
 
@@ -99,7 +101,8 @@ pub fn definitions() -> Value {
             "create_worktree",
             "Gives this task its own checkout of one of the project's repositories, on a new \
              branch, and returns its folder. Work only there, never in the user's own \
-             checkout. Skipper removes it when the work is merged or closed.",
+             checkout. If the user set a command that prepares the repository, it runs there first. \
+             Skipper removes the worktree when the work is merged or closed.",
             json!({
                 "repository": text("The repository's name."),
                 "branch": text("A name for the branch. Skipper picks one if you leave it out."),
@@ -512,10 +515,6 @@ impl Tx<'_> {
         let key = self.create_tools_key(session)?;
         Ok(Some(ProjectStart {
             instructions,
-            readable: repositories
-                .into_iter()
-                .map(|repository| repository.folder)
-                .collect(),
             tools: ToolServer {
                 program: program.to_string_lossy().into_owned(),
                 arguments: vec![
@@ -639,26 +638,57 @@ async fn answer(server: &Arc<Server>, stream: UnixStream) -> Result<()> {
 
 async fn finished_worktree(server: &Server, id: &WorktreeId) -> Result<Told<String>> {
     let mut changes = server.store.watch();
+    let deadline = tokio::time::Instant::now() + WAIT_FOR_WORKTREE;
+    let mut is_late = false;
     loop {
         changes.mark_unchanged();
         let worktree = server.store.read(|tx| tx.worktree(id))?;
         let worktree = worktree.context("the worktree is missing")?;
-        match worktree.state {
-            WorktreeState::Creating => {}
-            WorktreeState::Ready | WorktreeState::Kept(_) => {
-                return Ok(Ok(format!(
-                    "The worktree is in {} on the branch {}.",
-                    worktree.folder, worktree.branch
-                )));
-            }
-            WorktreeState::Failed(failure) => {
-                return Ok(Err(format!(
-                    "The worktree could not be made: {}",
-                    failure.message
-                )));
-            }
-            WorktreeState::Removed => return Ok(Err("The worktree was removed.".into())),
+        if let Some(told) = describe_worktree(&worktree, is_late) {
+            return Ok(told);
         }
-        changes.changed().await?;
+        match tokio::time::timeout_at(deadline, changes.changed()).await {
+            Ok(changed) => changed?,
+            Err(_) => is_late = true,
+        }
     }
+}
+
+/// Returns nothing while it is worth waiting.
+fn describe_worktree(worktree: &Worktree, is_late: bool) -> Option<Told<String>> {
+    let later = "Call create_worktree again to wait for it.";
+    match &worktree.state {
+        WorktreeState::Creating if is_late => {
+            return Some(Ok(format!("The worktree is still being made. {later}")));
+        }
+        WorktreeState::Creating => return None,
+        WorktreeState::Ready | WorktreeState::Kept(_) => {}
+        WorktreeState::Failed(failure) => {
+            return Some(Err(format!(
+                "The worktree could not be made: {}",
+                failure.message
+            )));
+        }
+        WorktreeState::Removed => return Some(Err("The worktree was removed.".into())),
+    }
+    let place = format!(
+        "The worktree is in {} on the branch {}.",
+        worktree.folder, worktree.branch
+    );
+    Some(Ok(match &worktree.setup {
+        None => place,
+        Some(WorktreeSetup::Running) if is_late => format!(
+            "{place} The repository's setup command is still running there. You can read and \
+             edit files already. {later}"
+        ),
+        Some(WorktreeSetup::Running) => return None,
+        Some(WorktreeSetup::Done) => {
+            format!("{place} The repository's setup command has prepared it.")
+        }
+        Some(WorktreeSetup::Failed(failure)) => format!(
+            "{place} The repository's setup command failed there: {}. Prepare it yourself if \
+             the work needs it. The end of what the command printed:\n{}",
+            failure.message, failure.output
+        ),
+    }))
 }
