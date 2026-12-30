@@ -1,23 +1,30 @@
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
+use semver::Version;
 use skipper_protocol::{DeviceId, PairingLink};
+use skipper_server::download::{self, RELEASES, Releases};
 use skipper_server::driver::Drivers;
 use skipper_server::fake_driver::FakeDriver;
 use skipper_server::identity::Identity;
+use skipper_server::install::{Installer, Outcome, Trial, read_json, write_json};
 use skipper_server::link::Holders;
 use skipper_server::listener::{check_address, listen};
 use skipper_server::paths::DataDir;
 use skipper_server::runner::{Runners, Server};
+use skipper_server::service::{self, Service};
 use skipper_server::store::Store;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
+
+/// A large database can take a while to bring up to date.
+const START_PATIENCE: Duration = Duration::from_secs(120);
 
 /// Runs coding agents on this machine and serves Skipper's apps.
 #[derive(Parser)]
@@ -54,6 +61,24 @@ enum Action {
     Devices,
     /// Remove a device and cut its connections.
     RemoveDevice { id: String },
+    /// Run this version in the background from now on, also after a restart of the
+    /// machine. It takes over from an older version, and leaves a newer one in place.
+    Install {
+        /// Do nothing if this version already failed to start here.
+        #[arg(long)]
+        skip_failed: bool,
+        /// Options for `run`, after `--`. Without any, the ones from before stay.
+        #[arg(last = true)]
+        options: Vec<String>,
+    },
+    /// Download the newest version and run it in the background.
+    Update {
+        /// Where releases are, for tests.
+        #[arg(long, hide = true, default_value = RELEASES)]
+        from: String,
+    },
+    /// Stop the server in the background for good. Its data stays.
+    Uninstall,
     /// Own one agent. The server starts this by itself.
     #[command(hide = true)]
     Hold { folder: PathBuf },
@@ -92,7 +117,68 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Action::Install {
+            skip_failed,
+            options,
+        } => install(&dir, &std::env::current_exe()?, skip_failed, options),
+        Action::Update { from } => update(&dir, &from),
+        Action::Uninstall => {
+            let service = background_service(&dir, Vec::new())?;
+            service.stop()?;
+            service.remove()
+        }
         Action::Hold { .. } => Ok(()),
+    }
+}
+
+/// What the server in the background is started with. New options replace the old ones.
+fn background_service(dir: &DataDir, options: Vec<String>) -> Result<Box<dyn Service>> {
+    let arguments = if options.is_empty() {
+        read_json(&dir.service())?.unwrap_or_default()
+    } else {
+        write_json(&dir.service(), &options)?;
+        options
+    };
+    service::for_this_machine(service::Options {
+        data_dir: dir.path().to_owned(),
+        arguments,
+    })
+}
+
+fn install(dir: &DataDir, program: &Path, skip_failed: bool, options: Vec<String>) -> Result<()> {
+    // Goes on when the app or terminal that started it is closed.
+    let _ = nix::unistd::setsid();
+    let service = background_service(dir, options)?;
+    let installer = Installer {
+        dir,
+        service: service.as_ref(),
+        patience: START_PATIENCE,
+    };
+    match installer.install(program, skip_failed)? {
+        Outcome::AlreadyRunning => println!("This version is already running."),
+        Outcome::KeptNewer(version) => println!("The newer version {version} stays."),
+        Outcome::SkippedFailed => println!("This version did not start before. Skipped."),
+        Outcome::Installed(version) => println!("Skipper's server {version} is running."),
+        Outcome::WentBack { version, reason } => {
+            bail!("version {version} did not start, so everything is as it was before: {reason}")
+        }
+    }
+    Ok(())
+}
+
+fn update(dir: &DataDir, from: &str) -> Result<()> {
+    let own: Version = env!("CARGO_PKG_VERSION").parse()?;
+    let folder = tempfile::tempdir_in(dir.path())?;
+    let releases = Releases {
+        address: from.to_owned(),
+        public_key: download::public_key()?,
+    };
+    match releases.download_newer(&own, folder.path())? {
+        Some(program) => install(dir, &program, false, Vec::new()),
+        None => {
+            println!("There is nothing newer than {own}.");
+            Ok(())
+        }
     }
 }
 
@@ -107,6 +193,34 @@ async fn run(
         .with_writer(std::io::stderr)
         .init();
     let _lock = dir.lock()?;
+    let trial = Trial::begin(&dir)?;
+    let prepared = prepare(dir, addresses, name, fake_agent).await;
+    if let (Some(trial), Err(error)) = (&trial, &prepared) {
+        trial.fail(error);
+    }
+    let (server, identity, listeners) = prepared?;
+    // Everything up to here can be undone. From here on, apps and agents see it.
+    if let Some(trial) = trial {
+        trial.pass().await?;
+    }
+    server.resume_all()?;
+    tokio::spawn(back_up_daily(server.clone()));
+
+    let mut terminate = signal(SignalKind::terminate())?;
+    tokio::select! {
+        result = listen_until_failure(server, identity, listeners) => result,
+        _ = tokio::signal::ctrl_c() => Ok(()),
+        _ = terminate.recv() => Ok(()),
+    }
+}
+
+/// Gets everything ready that can go wrong, without talking to an app or an agent.
+async fn prepare(
+    dir: DataDir,
+    addresses: Vec<SocketAddr>,
+    name: Option<String>,
+    fake_agent: Option<PathBuf>,
+) -> Result<(Arc<Server>, Arc<Identity>, Vec<TcpListener>)> {
     let store = Store::open(&dir.database())?;
     let identity = Arc::new(Identity::load_or_create(&dir)?);
 
@@ -126,7 +240,7 @@ async fn run(
         if let Some(name) = &name {
             tx.set_meta("server_name", name)?;
         } else if tx.meta("server_name")?.is_none() {
-            tx.set_meta("server_name", "Skipper")?;
+            tx.set_meta("server_name", &machine_name())?;
         }
         tx.set_meta("address", &first)
     })?;
@@ -153,14 +267,15 @@ async fn run(
         },
         runners: Runners::default(),
     });
-    server.resume_all()?;
-    tokio::spawn(back_up_daily(server.clone()));
+    Ok((server, identity, listeners))
+}
 
-    let mut terminate = signal(SignalKind::terminate())?;
-    tokio::select! {
-        result = listen_until_failure(server, identity, listeners) => result,
-        _ = tokio::signal::ctrl_c() => Ok(()),
-        _ = terminate.recv() => Ok(()),
+fn machine_name() -> String {
+    let name = nix::unistd::gethostname().unwrap_or_default();
+    let name = name.to_string_lossy();
+    match name.split('.').next() {
+        Some(name) if !name.is_empty() => name.to_owned(),
+        _ => "Skipper".to_owned(),
     }
 }
 

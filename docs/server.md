@@ -25,7 +25,17 @@ Each agent has a small process of its own, the **holder**. It is the same progra
 
 When an agent dies, its open requests are withdrawn, because the new process cannot take the answers. The agent has to ask again.
 
-A service manager must not stop the holders with the server. For systemd that means `KillMode=process`. For launchd it means `AbandonProcessGroup`.
+A service manager must not stop the holders with the server. For systemd that means `KillMode=process`. For launchd it means `AbandonProcessGroup`. `skipper-server install` sets that up, and `docs/releases.md` explains how a new version takes over.
+
+## In the background
+
+```sh
+skipper-server install       # run this version from now on, also after a restart
+skipper-server update        # download the newest version and install that
+skipper-server uninstall     # stop for good, and keep the data
+```
+
+On a Mac the app does this. The server gets the `PATH` of the user's own shell, so that agents find the same tools. Options for `run` go after `--`, and stay until they are given again.
 
 ## Drivers
 
@@ -42,7 +52,8 @@ Everything is in `~/.skipper`, which only the user can read. `--data-dir` picks 
 | `skipper.db` | The database |
 | `certificate.pem`, `private-key.pem` | What devices recognise the server by. Without them, every device has to pair again. |
 | `agents/` | The files of running agents |
-| `backups/` | A daily copy of the database, for the last seven days |
+| `backups/` | A daily copy of the database, for the last seven days, and one from before the last update |
+| `versions/`, `current` | The programs of this version and the one before it |
 
 To go back to a backup, stop the server, delete `skipper.db`, `skipper.db-wal` and `skipper.db-shm`, and copy the backup to `skipper.db`. Apps notice and start over.
 
