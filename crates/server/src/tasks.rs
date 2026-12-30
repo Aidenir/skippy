@@ -83,6 +83,10 @@ impl Tx<'_> {
         self.put_task(&task)?;
         // The ticket or the subtasks may already say more.
         self.refresh_task(&task.id)?;
+        // The task above has something new to do, whatever state this one is in.
+        if let Some(parent) = &task.parent_id {
+            self.refresh_task(parent)?;
+        }
         self.touch_project(project)?;
         self.task(&task.id)?.context("the task is missing")
     }

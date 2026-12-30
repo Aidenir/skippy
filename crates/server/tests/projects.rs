@@ -60,9 +60,13 @@ impl Setting {
     }
 
     async fn add_task(&mut self, title: &str) -> TaskId {
+        self.add_subtask(None, title).await
+    }
+
+    async fn add_subtask(&mut self, parent: Option<&TaskId>, title: &str) -> TaskId {
         let create = CreateTask {
             project_id: self.project.clone(),
-            parent_id: None,
+            parent_id: parent.cloned(),
             title: title.into(),
             description: "What to do".into(),
             ticket_id: None,
@@ -243,6 +247,39 @@ async fn a_task_is_worked_on_in_its_own_worktree() {
 }
 
 #[tokio::test]
+async fn repositories_with_the_same_name_get_their_own_folders() {
+    let mut set = begin(&["a/website", "b/website"]).await;
+    set.trust(true).await;
+    let (task, chat) = set.worked_on("Add a form").await;
+    let key = set.key(&chat);
+    let folders: Vec<_> = set.client.app.repositories.values().cloned().collect();
+    assert_eq!(folders.len(), 2);
+    // Both are asked for before either has been made.
+    let ask = |id: &str, repository: &Repository| ToolCall {
+        key: key.clone(),
+        id: id.into(),
+        tool: "create_worktree".into(),
+        arguments: json!({ "repository": repository.folder }),
+    };
+    let (first, second) = (ask("first", &folders[0]), ask("second", &folders[1]));
+    let (first, second) = tokio::join!(set.call(&first), set.call(&second));
+    assert!(!first.is_error && !second.is_error);
+    set.client
+        .until(|app| {
+            let ready = |tree: &&Worktree| tree.state == WorktreeState::Ready;
+            app.worktrees.values().filter(ready).count() == 2
+        })
+        .await;
+    for worktree in set.client.app.worktrees.values() {
+        assert_eq!(worktree.task_id.as_ref(), Some(&task));
+        let ask = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+        let main = git(Path::new(&worktree.folder), &ask);
+        let repository = &set.client.app.repositories[&worktree.repository_id];
+        assert_eq!(main, format!("{}/.git", repository.folder));
+    }
+}
+
+#[tokio::test]
 async fn an_unpushed_commit_keeps_its_worktree() {
     let mut set = begin(&["website"]).await;
     set.trust(true).await;
@@ -289,6 +326,34 @@ async fn a_key_only_opens_its_own_project() {
         let result = set.tool(&theirs, tool, arguments).await;
         assert!(result.is_error, "{tool}: {}", result.text);
     }
+
+    // Nor can it take a pull request from another project.
+    let url = json!({ "url": "https://github.com/example/website/pull/12" });
+    let linked = set.tool(&mine, "register_pull_request", url.clone()).await;
+    assert!(!linked.is_error);
+    let create = CreateTask {
+        project_id: other_project.clone(),
+        parent_id: None,
+        title: "Theirs".into(),
+        description: String::new(),
+        ticket_id: None,
+    };
+    let created = set.client.command(Command::CreateTask(create)).await;
+    let CommandOutcome::TaskCreated(created) = created else {
+        panic!("{created:?}");
+    };
+    let CommandOutcome::ChatCreated(started) = set.start(&created.task_id).await else {
+        panic!("the task did not start");
+    };
+    set.client.until_idle(&started.chat_id).await;
+    let their_task = set.key(&started.chat_id);
+    let taken = set.tool(&their_task, "register_pull_request", url).await;
+    assert!(taken.is_error, "{}", taken.text);
+    set.client
+        .until(|app| app.tasks[&task].status == TaskStatus::InReview)
+        .await;
+    assert_eq!(only(&set.client.app.pull_requests).task_id, Some(task));
+
     let nobody = set.tool("a-guess", "list_tasks", json!({})).await;
     assert!(nobody.is_error);
     let list = set.tool(&mine, "list_tasks", json!({})).await;
@@ -378,6 +443,17 @@ async fn a_task_shows_how_it_is_going() {
     assert_eq!(task_now(&set).status, TaskStatus::InReview);
     // Nobody works on this one, and nothing is part of it.
     assert_eq!(set.client.app.tasks[&whole].status, TaskStatus::NotStarted);
+}
+
+#[tokio::test]
+async fn a_new_subtask_opens_a_finished_task_again() {
+    let mut set = begin(&[]).await;
+    let whole = set.add_task("Everything").await;
+    let first = set.add_subtask(Some(&whole), "First").await;
+    set.close(&first, Some(TaskClosure::Done)).await;
+    assert_eq!(set.client.app.tasks[&whole].status, TaskStatus::Done);
+    set.add_subtask(Some(&whole), "Second").await;
+    assert_eq!(set.client.app.tasks[&whole].status, TaskStatus::Paused);
 }
 
 #[tokio::test]

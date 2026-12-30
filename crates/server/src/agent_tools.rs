@@ -285,6 +285,12 @@ impl Tx<'_> {
                     let example = "https://github.com/owner/repository/pull/12";
                     return done(Err(format!("Give an address such as {example}.")));
                 };
+                let known = self.known_pull_request(&repository, number)?;
+                if known.is_some_and(|pull| pull.project_id != caller.project.id) {
+                    let message = "That pull request belongs to another project. Only the user \
+                                   can move it.";
+                    return done(Err(message.into()));
+                }
                 self.link_pull_request(task, repository, number)?;
                 done(Ok("Skipper follows it from now on.".into()))
             }
