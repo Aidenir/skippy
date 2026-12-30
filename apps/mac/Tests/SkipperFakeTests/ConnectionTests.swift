@@ -184,7 +184,8 @@ private func wait(until condition: () -> Bool) async throws {
     try await wait { session.status == .online }
     #expect(session.overview.openRequests.count == 2)
     let chat = try #require(session.overview.chatsByActivity.first)
-    #expect(example.extras.tasks[chat.id]?.isEmpty == false)
+    let projectId = try #require(chat.projectId)
+    #expect(!session.overview.tasks(in: projectId).isEmpty)
     session.open(chat.id)
     try await wait { session.timeline(for: chat.id).timeline?.plan != nil }
 }
