@@ -92,10 +92,16 @@ impl Tx<'_> {
             Some(branch) => return Ok(Err(format!("{branch} cannot be the name of a branch."))),
             None => branch_name(&task.title, &task.id.0),
         };
-        // Two repositories can have the same name.
+        // Two repositories can have the same name, and the folder of the other one may
+        // not have been made yet.
         let id = new_id();
         let mut folder = dir.task(&task.project_id, &task.id).join(&repository.name);
-        if folder.exists() {
+        let is_taken = self.exists(
+            "SELECT 1 FROM worktrees WHERE task_id = ?1 AND NOT removed
+                 AND value ->> '$.folder' = ?2",
+            [task.id.0.as_str(), &folder.to_string_lossy()],
+        )?;
+        if is_taken || folder.exists() {
             folder.set_file_name(format!("{}-{}", repository.name, &id[id.len() - 4..]));
         }
         let worktree = Worktree {
