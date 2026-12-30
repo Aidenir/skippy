@@ -41,11 +41,20 @@ pub struct TestServer {
     delay_ms: u32,
     /// Replaces the environment of the server and its agents.
     environment: Option<Vec<(String, String)>>,
+    /// A folder with stand-ins for the agents, which are then asked for the plan's limits.
+    stand_ins: Option<std::path::PathBuf>,
 }
 
 impl TestServer {
     pub fn start(delay_ms: u32) -> Self {
         Self::start_in(delay_ms, None)
+    }
+
+    pub fn start_with_stand_ins(folder: &std::path::Path) -> Self {
+        let mut server = Self::prepare(0, None);
+        server.stand_ins = Some(folder.to_owned());
+        server.restart();
+        server
     }
 
     /// With the Claude Code from `SKIPPER_TEST_CLAUDE` or `PATH`, cut off from the
@@ -114,6 +123,7 @@ impl TestServer {
             process: None,
             delay_ms,
             environment,
+            stand_ins: None,
         }
     }
 
@@ -127,6 +137,7 @@ impl TestServer {
             process: None,
             delay_ms: 0,
             environment: None,
+            stand_ins: None,
         }
     }
 
@@ -153,10 +164,16 @@ impl TestServer {
         }
         program.arg("run");
         for agent in ["claude", "codex"] {
-            let variable = format!("SKIPPER_TEST_{}", agent.to_uppercase());
-            if let Some(path) = std::env::var_os(variable) {
+            let path = match &self.stand_ins {
+                Some(folder) => Some(folder.join(agent).into_os_string()),
+                None => std::env::var_os(format!("SKIPPER_TEST_{}", agent.to_uppercase())),
+            };
+            if let Some(path) = path {
                 program.arg(format!("--{agent}")).arg(path);
             }
+        }
+        if self.stand_ins.is_none() {
+            program.arg("--without-plan-limits");
         }
         let process = program
             .arg("--data-dir")
@@ -471,6 +488,7 @@ pub struct App {
     pub results: BTreeMap<CommandId, CommandOutcome>,
     pub answers: Vec<QueryOutcome>,
     pub detached: Vec<TerminalDetached>,
+    pub plan_limits: BTreeMap<AgentId, PlanLimits>,
 }
 
 impl App {
@@ -483,6 +501,7 @@ impl App {
                 self.chats = by_id(snapshot.chats, |chat| chat.id.clone());
                 self.turns = by_id(snapshot.running_turns, |turn| turn.id.clone());
                 self.requests = by_id(snapshot.open_requests, |request| request.id.clone());
+                self.plan_limits = by_id(snapshot.plan_limits, |limits| limits.agent_id.clone());
             }
             ServerMessage::Event(event) => {
                 let cursor = self.cursor.as_mut().unwrap();
@@ -513,6 +532,9 @@ impl App {
             }
             Change::Request(request) => {
                 self.requests.insert(request.id.clone(), request);
+            }
+            Change::PlanLimits(limits) => {
+                self.plan_limits.insert(limits.agent_id.clone(), limits);
             }
             Change::TextAppended(appended) => {
                 match self

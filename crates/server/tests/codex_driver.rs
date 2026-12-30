@@ -465,3 +465,42 @@ fn unknown_lines_do_no_harm() {
     };
     assert!(matches!(content, ItemContent::Other(other) if other.kind == "somethingNew"));
 }
+
+#[test]
+fn the_limits_of_the_plan_are_read() {
+    let limits = |id: &str, used: u32, minutes: u32, credits: bool| {
+        json!({ "limitId": id, "limitName": null, "secondary": null,
+                "primary": { "usedPercent": used, "windowDurationMins": minutes,
+                             "resetsAt": 1_893_456_000 },
+                "credits": { "hasCredits": credits, "unlimited": false } })
+    };
+    let answer = |used: u32, credits: bool| {
+        let main = limits("codex", used, 10_080, credits);
+        let spark = limits("spark", 100, 300, false);
+        let result = json!({
+            "rateLimits": main, "rateLimitsByLimitId": { "codex": main, "spark": spark },
+        });
+        let line = json!({ "id": "limits", "result": result }).to_string();
+        DRIVER.read_limits(&line).unwrap().unwrap()
+    };
+    let limit = |kind, scope: Option<&str>, used_percent, period| PlanLimit {
+        kind,
+        scope: scope.map(str::to_owned),
+        used_percent,
+        resets_at: Some(1_893_456_000_000),
+        period_minutes: Some(period),
+    };
+    let expected = [
+        limit(PlanLimitKind::Weekly, None, 12.0, 10_080),
+        limit(PlanLimitKind::Session, Some("spark"), 100.0, 300),
+    ];
+    assert_eq!(answer(12, true).limits, expected);
+    assert!(!answer(12, true).uses_paid_extra);
+    assert!(answer(100, true).uses_paid_extra);
+    assert!(!answer(100, false).uses_paid_extra);
+
+    let refused = json!({ "id": "limits", "error": { "message": "not signed in" } });
+    assert_eq!(DRIVER.read_limits(&refused.to_string()), Some(None));
+    let other = json!({ "id": "initialize", "result": {} });
+    assert_eq!(DRIVER.read_limits(&other.to_string()), None);
+}

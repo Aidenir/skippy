@@ -2,16 +2,20 @@
 //! in to, unchanged, and never sees or handles that login.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use skipper_protocol::{
-    Agent, AgentAbilities, AgentId, Answer, ItemId, PermissionKind, QuestionAnswer, RequestContent,
+    Agent, AgentAbilities, AgentId, Answer, ItemId, PermissionKind, PlanLimit, PlanLimitKind,
+    QuestionAnswer, RequestContent,
 };
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 use crate::claude_output::{State, read};
 use crate::driver::{AgentEvent, Driver, Launch, RECOVERY_TEXT};
+use crate::plan_limits::{LimitsAnswer, LimitsQuestion, is_used_up};
 use crate::programs::{find_program, version_output};
 
 /// The version this driver was written for and is tested with.
@@ -20,6 +24,8 @@ pub const TESTED_VERSION: &str = "2.1.358";
 pub(crate) const ALLOW: &str = "allow";
 pub(crate) const ALLOW_IN_CHAT: &str = "allow-in-chat";
 pub(crate) const DENY: &str = "deny";
+
+const LIMITS: &str = "limits";
 
 /// Marks the message that Skipper itself sends after Claude was cut off.
 const RECOVERY_MARK: &str = "5c1bbe50-";
@@ -181,6 +187,36 @@ impl Driver for ClaudeDriver {
         let id = format!("{RECOVERY_MARK}{}", &id[RECOVERY_MARK.len()..]);
         Some(user_message(&id, RECOVERY_TEXT))
     }
+
+    fn limits_question(&self, folder: &Path) -> Option<LimitsQuestion> {
+        let mut launch = self.launch(&folder.to_string_lossy(), None);
+        // Without the user's hooks and tool servers, which have no part in this.
+        launch.arguments = [
+            "--print",
+            "--input-format=stream-json",
+            "--output-format=stream-json",
+            "--verbose",
+            "--safe-mode",
+            "--no-session-persistence",
+        ]
+        .map(str::to_owned)
+        .into();
+        // Without `skip_behaviors` it would read through all recent conversations.
+        let request = json!({ "subtype": "get_usage", "skip_behaviors": true });
+        let input = json!({
+            "type": "control_request", "request_id": LIMITS, "request": request,
+        });
+        Some(LimitsQuestion {
+            launch,
+            input: line(&input),
+        })
+    }
+
+    fn read_limits(&self, line: &str) -> Option<Option<LimitsAnswer>> {
+        let message: Value = serde_json::from_str(line).ok()?;
+        let response = &message["response"];
+        (response["request_id"] == LIMITS).then(|| limits(&response["response"]["rate_limits"]))
+    }
 }
 
 fn deny(note: Option<&str>) -> Value {
@@ -199,4 +235,40 @@ fn in_words(question: &skipper_protocol::Question, answer: &QuestionAnswer) -> S
         .map(|option| option.label.as_str());
     let text = answer.text.as_deref().filter(|text| !text.is_empty());
     picked.chain(text).collect::<Vec<_>>().join(", ")
+}
+
+/// Claude Code calls this answer experimental, so anything can be missing from it.
+fn limits(answer: &Value) -> Option<LimitsAnswer> {
+    const DAY: u32 = 24 * 60;
+    answer.as_object()?;
+    let limit = |window: &Value, kind, scope: Option<&str>, minutes| {
+        let resets_at = window["resets_at"].as_str();
+        let resets_at = resets_at.and_then(|time| OffsetDateTime::parse(time, &Rfc3339).ok());
+        Some(PlanLimit {
+            kind,
+            scope: scope.map(str::to_owned),
+            used_percent: window["utilization"].as_f64()?,
+            resets_at: resets_at
+                .and_then(|time| u64::try_from(time.unix_timestamp()).ok())
+                .map(|seconds| seconds * 1000),
+            period_minutes: Some(minutes),
+        })
+    };
+    let weekly = |window, scope| limit(window, PlanLimitKind::Weekly, scope, 7 * DAY);
+    let by_model = answer["model_scoped"].as_array().into_iter().flatten();
+    let limits: Vec<PlanLimit> = [
+        limit(&answer["five_hour"], PlanLimitKind::Session, None, 5 * 60),
+        weekly(&answer["seven_day"], None),
+        weekly(&answer["seven_day_opus"], Some("Opus")),
+        weekly(&answer["seven_day_sonnet"], Some("Sonnet")),
+    ]
+    .into_iter()
+    .chain(by_model.map(|model| weekly(model, Some(model["display_name"].as_str()?))))
+    .flatten()
+    .collect();
+    let is_used_up = limits.iter().any(is_used_up);
+    Some(LimitsAnswer {
+        limits,
+        uses_paid_extra: is_used_up && answer["extra_usage"]["is_enabled"] == true,
+    })
 }

@@ -10,6 +10,9 @@ use common::model::Model;
 use common::{App, Client, TestServer};
 use serde_json::{Value, json};
 use skipper_protocol::*;
+use skipper_server::codex_driver::CodexDriver;
+use skipper_server::driver::Driver;
+use skipper_server::plan_limits::ask;
 
 async fn begin_with(delay_ms: u64, settings: &str) -> (Model, TestServer, Client, ChatId) {
     let model = Model::start(delay_ms).await;
@@ -448,4 +451,18 @@ async fn settings_that_codex_cannot_read_are_explained() {
         .until(|app| app.status(&chat) == ChatStatus::Failed)
         .await;
     assert!(told(&client.app, "config.toml"));
+}
+
+/// Nobody is signed in here, so there are no limits. But it understands the question.
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn it_answers_the_question_about_limits() {
+    let driver = CodexDriver {
+        program: std::env::var_os("SKIPPER_TEST_CODEX").map(PathBuf::from),
+    };
+    let home = tempfile::tempdir().unwrap();
+    let mut question = driver.limits_question(home.path()).unwrap();
+    let path = home.path().to_str().unwrap().to_owned();
+    question.launch.environment.insert("HOME".into(), path);
+    assert_eq!(ask(&driver, question).await.unwrap(), None);
 }

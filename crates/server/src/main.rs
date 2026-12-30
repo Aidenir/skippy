@@ -20,6 +20,7 @@ use skipper_server::linear::{ENDPOINT, Key, Keys, Linear};
 use skipper_server::link::Holders;
 use skipper_server::listener::{check_address, listen};
 use skipper_server::paths::DataDir;
+use skipper_server::plan_limits;
 use skipper_server::runner::{Runners, Server};
 use skipper_server::store::Store;
 use tokio::net::TcpListener;
@@ -60,6 +61,9 @@ enum Action {
         /// Offer fake agents, for development. Give the path of skipper-fake-agent.
         #[arg(long)]
         fake_agent: Option<PathBuf>,
+        /// Do not read the limits of the user's plans, for tests.
+        #[arg(long, hide = true)]
+        without_plan_limits: bool,
     },
     /// Show a link that pairs one device within five minutes.
     Pair {
@@ -133,6 +137,7 @@ fn main() -> Result<()> {
             claude,
             codex,
             fake_agent,
+            without_plan_limits,
         } => tokio::runtime::Runtime::new()?.block_on(run(
             dir,
             listen,
@@ -140,6 +145,7 @@ fn main() -> Result<()> {
             ClaudeDriver { program: claude },
             CodexDriver { program: codex },
             fake_agent,
+            !without_plan_limits,
         )),
         Action::Pair { address } => pair(&dir, address),
         Action::Devices => {
@@ -231,6 +237,7 @@ async fn run(
     claude: ClaudeDriver,
     codex: CodexDriver,
     fake_agent: Option<PathBuf>,
+    reads_plan_limits: bool,
 ) -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
@@ -249,6 +256,9 @@ async fn run(
     }
     server.resume_all()?;
     tokio::spawn(back_up_daily(server.clone()));
+    if reads_plan_limits {
+        tokio::spawn(plan_limits::watch(server.clone()));
+    }
 
     let mut terminate = signal(SignalKind::terminate())?;
     tokio::select! {

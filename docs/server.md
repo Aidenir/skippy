@@ -68,6 +68,12 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 
 `codex` is looked for in the same places as `claude`. `run --codex <path>` picks another one.
 
+### Plan limits
+
+The server asks Claude and Codex how much of the user's plan is used up, and shows every limit they report. For that it starts each of them for a moment, outside any chat and without a turn, so asking uses none of the plan. It asks every two minutes while agents work, and otherwise every ten. An agent that is not installed, not signed in or not on a plan has no limits to show.
+
+Claude Code marks this question as experimental. If it stops working after an update, the last known limits stay, with the time they were read.
+
 ### Fake agents
 
 `skipper-fake-agent` acts out what real agents do, without a model. `fake` behaves like Claude: it lets messages wait during a turn, and continues by itself after it was cut off. `fake-steering` behaves like Codex: messages join the turn, and it waits to be told to continue. Both are offered only with `--fake-agent`.

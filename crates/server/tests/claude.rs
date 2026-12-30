@@ -9,6 +9,9 @@ use common::model::Model;
 use common::{App, Client, TestServer};
 use serde_json::json;
 use skipper_protocol::*;
+use skipper_server::claude_driver::ClaudeDriver;
+use skipper_server::driver::Driver;
+use skipper_server::plan_limits::ask;
 
 async fn begin(delay_ms: u64) -> (Model, TestServer, Client, ChatId) {
     let model = Model::start(delay_ms).await;
@@ -388,4 +391,18 @@ fn told(app: &App, text: &str) -> bool {
     items.any(
         |item| matches!(&item.content, ItemContent::Notice(notice) if notice.text.contains(text)),
     )
+}
+
+/// Nobody is signed in here, so there are no limits. But it understands the question.
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn it_answers_the_question_about_limits() {
+    let driver = ClaudeDriver {
+        program: std::env::var_os("SKIPPER_TEST_CLAUDE").map(PathBuf::from),
+    };
+    let home = tempfile::tempdir().unwrap();
+    let mut question = driver.limits_question(home.path()).unwrap();
+    let path = home.path().to_str().unwrap().to_owned();
+    question.launch.environment.insert("HOME".into(), path);
+    assert_eq!(ask(&driver, question).await.unwrap(), None);
 }

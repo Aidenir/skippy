@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 use skipper_protocol::*;
 use skipper_server::claude_driver::ClaudeDriver;
 use skipper_server::driver::{AgentEvent, Driver};
+use skipper_server::plan_limits::LimitsAnswer;
 
 const DRIVER: ClaudeDriver = ClaudeDriver { program: None };
 
@@ -166,4 +167,53 @@ fn a_relative_program_is_found_from_every_folder() {
     let expected = std::env::current_dir().unwrap().join("bin/claude");
     let program = driver.launch("/work", None).program;
     assert_eq!(std::path::Path::new(&program), expected);
+}
+
+fn answered(rate_limits: Value) -> Option<LimitsAnswer> {
+    let answer = json!({ "type": "control_response", "response": {
+        "subtype": "success", "request_id": "limits",
+        "response": { "rate_limits_available": true, "rate_limits": rate_limits },
+    }});
+    DRIVER.read_limits(&answer.to_string()).unwrap()
+}
+
+#[test]
+fn the_limits_of_the_plan_are_read() {
+    let window = |used: f64| json!({ "utilization": used, "resets_at": "2030-01-01T00:00:00Z" });
+    let answer = answered(json!({
+        "five_hour": window(42.0), "seven_day": window(7.5), "seven_day_opus": null,
+        "model_scoped": [{ "display_name": "Fable", "utilization": 100, "resets_at": null }],
+        "extra_usage": { "is_enabled": true },
+    }));
+    let limit = |kind, scope: Option<&str>, used_percent, resets_at, period| PlanLimit {
+        kind,
+        scope: scope.map(str::to_owned),
+        used_percent,
+        resets_at,
+        period_minutes: Some(period),
+    };
+    let time = Some(1_893_456_000_000);
+    let expected = LimitsAnswer {
+        limits: vec![
+            limit(PlanLimitKind::Session, None, 42.0, time, 300),
+            limit(PlanLimitKind::Weekly, None, 7.5, time, 10_080),
+            limit(PlanLimitKind::Weekly, Some("Fable"), 100.0, None, 10_080),
+        ],
+        // One model that is used up does not make the others cost extra.
+        uses_paid_extra: false,
+    };
+    assert_eq!(answer, Some(expected));
+
+    let used_up = |extra: bool| {
+        let answer = json!({ "five_hour": window(100.0), "extra_usage": { "is_enabled": extra } });
+        answered(answer).unwrap().uses_paid_extra
+    };
+    assert!(used_up(true));
+    assert!(!used_up(false));
+}
+
+#[test]
+fn without_a_plan_there_are_no_limits() {
+    assert_eq!(answered(Value::Null), None);
+    assert_eq!(DRIVER.read_limits(&init().to_string()), None);
 }
