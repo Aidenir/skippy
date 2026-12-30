@@ -12,9 +12,6 @@ struct PanelView: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        // A chat alone also goes in a split, so that it stays as it is, such as how far it is
-        // scrolled, when something joins it.
-        let root = if case .tabs = layout { PanelNode.split(.vertical, [.init(layout)]) } else { layout }
         GeometryReader { space in
             PanelTree(node: root, path: [], session: session, chat: chat, drag: drag)
                 .overlay(alignment: .topLeading) {
@@ -34,6 +31,12 @@ struct PanelView: View {
                 .onChange(of: space.size) { drag.size = space.size }
         }
         .coordinateSpace(.named(PanelDrag.space))
+    }
+
+    /// A chat alone also goes in a split, so that it stays as it is, such as how far it is
+    /// scrolled, when something joins it.
+    private var root: PanelNode {
+        if case .tabs = layout { .split(.vertical, [.init(layout)]) } else { layout }
     }
 }
 

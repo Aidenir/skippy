@@ -1,3 +1,4 @@
+import SkipperCore
 import SkipperProtocol
 import SwiftUI
 

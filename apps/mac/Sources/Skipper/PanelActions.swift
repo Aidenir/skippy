@@ -127,7 +127,7 @@ final class ProbeView: NSView {
         Self.all.add(self)
         watching = window?.observe(\.firstResponder) { [weak self] _, _ in
             // After the change, and not while SwiftUI is still drawing.
-            Task { @MainActor in self?.check() }
+            Task { @MainActor [weak self] in self?.check() }
         }
     }
 

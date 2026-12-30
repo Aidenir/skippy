@@ -234,7 +234,7 @@ private struct OpenElsewhere: View {
     private static let editors: [URL] = {
         let types = [UTType.sourceCode, .plainText]
         var found: [URL] = []
-        for app in types.flatMap(NSWorkspace.shared.urlsForApplications(toOpen:))
+        for app in types.flatMap({ NSWorkspace.shared.urlsForApplications(toOpen: $0) })
         where !found.contains(app) {
             found.append(app)
         }
