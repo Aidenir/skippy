@@ -145,6 +145,7 @@ async fn a_command_sent_twice_runs_once() {
     let chat = client.create_chat(&server, "fake").await;
     let id = CommandId("the-same".into());
     let send = Command::SendMessage(SendMessage {
+        attachments: vec![],
         chat_id: chat.clone(),
         text: "hello".into(),
     });
@@ -203,8 +204,9 @@ async fn chats_are_checked_named_paged_and_archived() {
         ("fake", ".".into()),
     ] {
         let create = Command::CreateChat(CreateChat {
+            settings: None,
             agent_id: AgentId(agent.into()),
-            folder,
+            folder: Some(folder),
             title: None,
             project_id: None,
             task_id: None,

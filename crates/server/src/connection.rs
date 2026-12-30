@@ -7,9 +7,9 @@ use anyhow::{Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use skipper_protocol::{
     ClientMessage, Command, CommandCall, CommandOutcome, CommandResult, Cursor, DetachReason,
-    DeviceId, Failure, FailureReason, Hello, OLDEST_PROTOCOL_VERSION, PROTOCOL_VERSION, Paired,
-    Query, QueryCall, QueryOutcome, QueryResult, Refused, RefusedReason, ServerMessage, SignIn,
-    TerminalDetached, TerminalFrame, Welcome,
+    DeviceId, Failure, FailureReason, Folders, Hello, OLDEST_PROTOCOL_VERSION, PROTOCOL_VERSION,
+    Paired, Query, QueryCall, QueryOutcome, QueryResult, Refused, RefusedReason, ServerMessage,
+    SignIn, TerminalDetached, TerminalFrame, Welcome,
 };
 use tokio::sync::{OwnedSemaphorePermit, oneshot};
 use tokio::task::JoinSet;
@@ -17,6 +17,7 @@ use tokio_tungstenite::tungstenite::{Bytes, Message};
 use tracing::{error, info};
 
 use crate::access::random_text;
+use crate::folders;
 use crate::listener::Socket;
 use crate::runner::Server;
 use crate::store::Tx;
@@ -158,7 +159,7 @@ struct SignedIn {
     /// The last event sent. Missing until the client has subscribed.
     seen: Option<u64>,
     subscribed: bool,
-    /// Results that take a while, because they wait for Linear.
+    /// Results that take a while.
     slow: JoinSet<ServerMessage>,
     /// Closes when the last command about Linear is done. The next one waits for it.
     linear_done: Option<oneshot::Receiver<()>>,
@@ -196,8 +197,12 @@ impl SignedIn {
                     }
                 }
                 Some(result) = self.slow.join_next() => {
+                    // The device may have been removed since it asked.
+                    if !server.store.read(|tx| tx.is_paired(&self.device))? {
+                        break Some(RefusedReason::DeviceRemoved);
+                    }
                     // The client sees what changed before it sees the result.
-                    if !self.send_new_events().await? {
+                    if self.seen.is_some() && !self.send_new_events().await? {
                         break Some(RefusedReason::DeviceRemoved);
                     }
                     self.connection.send(&result?).await?;
@@ -371,6 +376,23 @@ impl SignedIn {
 
     /// Events sent before the result are in it, and events sent after it are not.
     async fn query(&mut self, call: QueryCall) -> Result<Result<(), RefusedReason>> {
+        if let Query::FindFolders(query) = call.query {
+            let settings = self.connection.server.store.read(|tx| {
+                let is_paired = tx.is_paired(&self.device)?;
+                is_paired.then(|| tx.settings()).transpose()
+            })?;
+            let Some(settings) = settings else {
+                return Ok(Err(RefusedReason::DeviceRemoved));
+            };
+            self.slow.spawn_blocking(move || {
+                let folders = folders::find(&query, settings.start_folder.as_deref());
+                ServerMessage::QueryResult(QueryResult {
+                    id: call.id,
+                    outcome: QueryOutcome::Folders(Folders { folders }),
+                })
+            });
+            return Ok(Ok(()));
+        }
         if let Query::FindTickets(query) = call.query {
             let server = self.connection.server.clone();
             self.slow.spawn(async move {

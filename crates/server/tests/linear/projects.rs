@@ -396,6 +396,7 @@ async fn a_project_catches_up_when_it_comes_back_from_the_archive() {
             agent_id: None,
             pinned: None,
             archived: Some(archived),
+            automatic_fixes: None,
         })
     };
     setting.client.command(archive(true)).await;
@@ -619,6 +620,7 @@ async fn pull_requests_show_up_on_the_ticket() {
         ticket_id: None,
         pinned: false,
         archived: false,
+        automatic_fixes: true,
         created_at: 1,
         updated_at: 1,
     };
@@ -669,5 +671,6 @@ fn details(state: PullRequestState) -> PullRequestDetails {
         blockers: vec![],
         merge_methods: vec![],
         default_merge_method: None,
+        outsider: None,
     }
 }

@@ -294,6 +294,7 @@ fn describe(blocker: MergeBlocker) -> &'static str {
         MergeBlocker::BehindTarget => "it needs the latest changes of its target branch",
         MergeBlocker::OtherRule => "a rule on GitHub is in the way",
         MergeBlocker::Unknown => "GitHub is still checking whether it can be",
+        MergeBlocker::FromOutside => "it comes from someone else's copy of the repository",
     }
 }
 

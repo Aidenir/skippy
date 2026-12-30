@@ -47,10 +47,12 @@ public actor FakeServer {
     public static let agents = [
         Agent(
             id: "claude", name: "Claude",
-            abilities: AgentAbilities(interrupt: true, steer: false, resume: true)),
+            abilities: AgentAbilities(interrupt: true, steer: false, resume: true, attachments: false,
+                editWaiting: false, planFirst: false)),
         Agent(
             id: "codex", name: "Codex",
-            abilities: AgentAbilities(interrupt: true, steer: false, resume: true)),
+            abilities: AgentAbilities(interrupt: true, steer: false, resume: true, attachments: false,
+                editWaiting: false, planFirst: false)),
     ]
 
     public init(name: String, fingerprint: String, pace: Duration = .milliseconds(60)) {
@@ -163,8 +165,11 @@ public actor FakeServer {
                         cursor: Cursor(logId: logId, seq: seq), chats: Array(chats.values),
                         runningTurns: turns.values.filter { $0.end == nil },
                         openRequests: requests.values.filter { $0.state == .open },
+                        openDecisions: [], runningWork: [],
                         projects: [], repositories: [], tasks: [], tickets: [], pullRequests: [],
-                        worktrees: [], terminals: [], planLimits: [], services: [])))
+                        worktrees: [], terminals: [], planLimits: [], webPages: [], services: [],
+                        standingAnswers: [],
+                        settings: ServerSettings(startFolder: nil, defaultAgentId: nil, agentDefaults: []))))
         }
         send(.caughtUp)
     }
@@ -195,12 +200,14 @@ public actor FakeServer {
                             pairedAt: paired.device.pairedAt, lastUsedAt: nil,
                             isThisDevice: paired.device.id == deviceId)
                     }))
-        case .findTickets: return .failed(Self.notYet)
+        case .findTickets, .findFolders, .findFiles, .listFolder, .readFile, .agentOptions, .attachment, .changedFiles, .fileChange, .search: return .failed(Self.notYet)
         }
     }
 
     // MARK: Commands
 
+    private static let settings = ChatSettings(
+        model: nil, effort: nil, planFirst: false)
     private static let noChat = Failure(reason: .notFound, message: "That chat does not exist.")
     private static let notYet = Failure(
         reason: .unsupported, message: "The example server cannot do that yet.")
@@ -208,13 +215,13 @@ public actor FakeServer {
     private func run(_ command: Command) -> CommandOutcome {
         switch command {
         case .createChat(let create):
-            guard create.folder.hasPrefix("/") else {
+            guard let folder = create.folder, folder.hasPrefix("/") else {
                 return .failed(
                     Failure(reason: .invalid, message: "The folder has to start with a slash."))
             }
             let id = addChat(
                 title: create.title ?? "New chat", agentId: create.agentId,
-                folder: create.folder)
+                folder: folder)
             return .chatCreated(ChatCreated(chatId: id))
         case .renameChat(let rename):
             return change(rename.chatId) { $0.with(title: rename.title) }
@@ -224,7 +231,7 @@ public actor FakeServer {
             guard chats[message.chatId] != nil else { return .failed(Self.noChat) }
             let item = addItem(
                 to: message.chatId, turnId: nil,
-                .userMessage(UserMessage(text: message.text, delivery: .waiting)))
+                .userMessage(UserMessage(text: message.text, attachments: [], sender: .user, delivery: .waiting)))
             startWorking(in: message.chatId)
             return .messageSaved(MessageSaved(itemId: item.id))
         case .interrupt(let interrupt):
@@ -290,7 +297,7 @@ public actor FakeServer {
             Item(
                 id: next.id, chatId: chatId, turnId: turn.id, parentId: nil, position: position,
                 createdAt: next.createdAt,
-                content: .userMessage(UserMessage(text: message.text, delivery: .delivered))))
+                content: .userMessage(UserMessage(text: message.text, attachments: [], sender: .user, delivery: .delivered))))
         work[chatId] = Task { await reply(to: message.text, in: turn) }
     }
 
@@ -412,7 +419,7 @@ public actor FakeServer {
         set(
             Chat(
                 id: id, projectId: nil, taskId: nil, title: title, agentId: agentId,
-                folder: folder, status: .idle, archived: false, context: context,
+                nextAgentId: nil, settings: Self.settings, folder: folder, status: .idle, archived: false, context: context,
                 createdAt: updatedAt ?? now,
                 updatedAt: updatedAt ?? now))
         return id
@@ -458,7 +465,7 @@ extension Chat {
     ) -> Chat {
         Chat(
             id: id, projectId: projectId, taskId: taskId, title: title ?? self.title,
-            agentId: agentId, folder: folder, status: status ?? self.status,
+            agentId: agentId, nextAgentId: nextAgentId, settings: settings, folder: folder, status: status ?? self.status,
             archived: archived ?? self.archived, context: context, createdAt: createdAt, updatedAt: updatedAt)
     }
 }
