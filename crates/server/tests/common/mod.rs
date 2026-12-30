@@ -1,6 +1,8 @@
 //! Runs the real server with the real fake agent, and talks to it like an app does.
 #![allow(dead_code)] // Each test file uses a part of this.
 
+pub mod model;
+
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::net::SocketAddr;
@@ -37,10 +39,33 @@ pub struct TestServer {
     folder: TempDir,
     process: Option<Child>,
     delay_ms: u32,
+    /// Replaces the environment of the server and its agents.
+    environment: Option<Vec<(String, String)>>,
 }
 
 impl TestServer {
     pub fn start(delay_ms: u32) -> Self {
+        Self::start_in(delay_ms, None)
+    }
+
+    /// With the Claude Code from `SKIPPER_TEST_CLAUDE` or `PATH`, cut off from the
+    /// user's own settings and login, and with a stand-in for the model.
+    pub fn start_with_claude(model: &str) -> Self {
+        let variable = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        let path = std::env::var("PATH").unwrap();
+        Self::start_in(
+            0,
+            Some(vec![
+                variable("PATH", &path),
+                variable("ANTHROPIC_BASE_URL", model),
+                variable("CLAUDE_CODE_OAUTH_TOKEN", "not-a-real-token"),
+                variable("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+                variable("NO_PROXY", "127.0.0.1"),
+            ]),
+        )
+    }
+
+    fn start_in(delay_ms: u32, environment: Option<Vec<(String, String)>>) -> Self {
         // Not the usual place on a Mac, whose long path leaves no room for a socket.
         let folder = tempfile::Builder::new()
             .prefix("skipper-")
@@ -50,6 +75,7 @@ impl TestServer {
             folder,
             process: None,
             delay_ms,
+            environment,
         };
         server.restart();
         server
@@ -69,10 +95,22 @@ impl TestServer {
 
     pub fn restart(&mut self) {
         self.kill();
-        let process = Program::new(env!("CARGO_BIN_EXE_skipper-server"))
+        let mut program = Program::new(env!("CARGO_BIN_EXE_skipper-server"));
+        if let Some(environment) = &self.environment {
+            program
+                .env_clear()
+                .envs(environment.iter().cloned())
+                .env("HOME", self.folder.path().join("home"));
+        }
+        if let Some(claude) = std::env::var_os("SKIPPER_TEST_CLAUDE") {
+            program.args(["run", "--claude"]).arg(claude);
+        } else {
+            program.arg("run");
+        }
+        let process = program
             .arg("--data-dir")
             .arg(self.data_dir())
-            .args(["run", "--listen", "127.0.0.1:0", "--name", "Test server"])
+            .args(["--listen", "127.0.0.1:0", "--name", "Test server"])
             .args(["--fake-agent", env!("CARGO_BIN_EXE_skipper-fake-agent")])
             .env("SKIPPER_FAKE_DELAY_MS", self.delay_ms.to_string())
             .env("TMPDIR", self.folder.path())

@@ -1,3 +1,4 @@
+use std::io::IsTerminal;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -6,9 +7,11 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use skipper_protocol::{DeviceId, PairingLink};
+use skipper_server::claude_driver::{ClaudeDriver, TESTED_VERSION};
 use skipper_server::driver::Drivers;
 use skipper_server::fake_driver::FakeDriver;
 use skipper_server::identity::Identity;
+use skipper_server::linear::{ENDPOINT, Key, Keys, Linear};
 use skipper_server::link::Holders;
 use skipper_server::listener::{check_address, listen};
 use skipper_server::paths::DataDir;
@@ -16,7 +19,7 @@ use skipper_server::runner::{Runners, Server};
 use skipper_server::store::Store;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
-use tracing::{error, info};
+use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
 
 /// Runs coding agents on this machine and serves Skipper's apps.
@@ -40,6 +43,9 @@ enum Action {
         /// What apps call this server.
         #[arg(long)]
         name: Option<String>,
+        /// Where Claude Code is, if it is not in one of the usual places.
+        #[arg(long)]
+        claude: Option<PathBuf>,
         /// Offer fake agents, for development. Give the path of skipper-fake-agent.
         #[arg(long)]
         fake_agent: Option<PathBuf>,
@@ -54,9 +60,28 @@ enum Action {
     Devices,
     /// Remove a device and cut its connections.
     RemoveDevice { id: String },
+    /// Connect this server to Linear, or see whether it is.
+    Linear {
+        #[command(subcommand)]
+        action: LinearAction,
+    },
     /// Own one agent. The server starts this by itself.
     #[command(hide = true)]
     Hold { folder: PathBuf },
+}
+
+#[derive(Subcommand)]
+enum LinearAction {
+    /// Ask for a personal API key, check it and keep it on this machine.
+    Connect {
+        /// Another address than Linear's, for development.
+        #[arg(long, default_value = ENDPOINT, hide = true)]
+        url: String,
+    },
+    /// Show whose key is in use. The key itself is never shown.
+    Status,
+    /// Forget the key.
+    Disconnect,
 }
 
 fn main() -> Result<()> {
@@ -76,8 +101,9 @@ fn main() -> Result<()> {
         Action::Run {
             listen,
             name,
+            claude,
             fake_agent,
-        } => tokio::runtime::Runtime::new()?.block_on(run(dir, listen, name, fake_agent)),
+        } => tokio::runtime::Runtime::new()?.block_on(run(dir, listen, name, claude, fake_agent)),
         Action::Pair { address } => pair(&dir, address),
         Action::Devices => {
             for device in Store::open(&dir.database())?.read(|tx| tx.devices(None))? {
@@ -92,6 +118,7 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Action::Linear { action } => linear(&dir, action),
         Action::Hold { .. } => Ok(()),
     }
 }
@@ -100,6 +127,7 @@ async fn run(
     dir: DataDir,
     addresses: Vec<SocketAddr>,
     name: Option<String>,
+    claude: Option<PathBuf>,
     fake_agent: Option<PathBuf>,
 ) -> Result<()> {
     tracing_subscriber::fmt()
@@ -132,6 +160,10 @@ async fn run(
     })?;
 
     let mut drivers = Drivers::default();
+    drivers.add(ClaudeDriver {
+        program: claude.clone(),
+    });
+    tokio::spawn(check_claude(ClaudeDriver { program: claude }));
     if let Some(program) = fake_agent {
         let program = program
             .canonicalize()
@@ -161,6 +193,18 @@ async fn run(
         result = listen_until_failure(server, identity, listeners) => result,
         _ = tokio::signal::ctrl_c() => Ok(()),
         _ = terminate.recv() => Ok(()),
+    }
+}
+
+/// Claude Code updates itself, and its scripted mode can change with it.
+async fn check_claude(driver: ClaudeDriver) {
+    match driver.version().await {
+        Ok(version) if version == TESTED_VERSION => info!("found Claude Code {version}"),
+        Ok(version) => warn!(
+            "found Claude Code {version}, but Skipper was tested with {TESTED_VERSION}. \
+             Most versions work, but look here first if something is odd."
+        ),
+        Err(error) => warn!("Claude Code could not be started: {error:#}"),
     }
 }
 
@@ -199,4 +243,34 @@ fn pair(dir: &DataDir, address: Option<String>) -> Result<()> {
     };
     println!("{link}");
     Ok(())
+}
+
+fn linear(dir: &DataDir, action: LinearAction) -> Result<()> {
+    let keys = Keys::new(dir);
+    match action {
+        LinearAction::Connect { url } => {
+            let key = Key::new(&read_key()?).context("that is not a key")?;
+            let client = Linear::new(&key, &url)?;
+            let account = tokio::runtime::Runtime::new()?.block_on(client.account())?;
+            keys.save(&key, &account)?;
+            println!("Connected to {} as {}", account.workspace, account.user);
+        }
+        LinearAction::Status => match keys.account()? {
+            Some(account) => println!("Connected to {} as {}", account.workspace, account.user),
+            None => println!("Not connected"),
+        },
+        LinearAction::Disconnect => keys.remove()?,
+    }
+    Ok(())
+}
+
+/// Never takes the key as an argument, which other programs could see.
+fn read_key() -> Result<String> {
+    if std::io::stdin().is_terminal() {
+        eprintln!("Create a personal API key in Linear, under Settings > Security & access.");
+        return Ok(rpassword::prompt_password("Key (not shown): ")?);
+    }
+    let mut key = String::new();
+    std::io::stdin().read_line(&mut key)?;
+    Ok(key)
 }
