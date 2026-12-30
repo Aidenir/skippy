@@ -7,15 +7,17 @@ use anyhow::{Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use skipper_protocol::{
     ClientMessage, CommandCall, CommandOutcome, CommandResult, Cursor, DeviceId, Failure,
-    FailureReason, Hello, OLDEST_PROTOCOL_VERSION, PROTOCOL_VERSION, Paired, QueryCall,
-    QueryOutcome, QueryResult, Refused, RefusedReason, ServerMessage, SignIn, TerminalFrame,
-    Welcome,
+    FailureReason, Folders, Hello, OLDEST_PROTOCOL_VERSION, PROTOCOL_VERSION, Paired, Query,
+    QueryCall, QueryOutcome, QueryResult, Refused, RefusedReason, ServerMessage, SignIn,
+    TerminalFrame, Welcome,
 };
 use tokio::sync::OwnedSemaphorePermit;
+use tokio::task::JoinSet;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 use tracing::{error, info};
 
 use crate::access::random_text;
+use crate::folders;
 use crate::listener::Socket;
 use crate::runner::Server;
 use crate::store::Tx;
@@ -26,6 +28,8 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(30);
 const CHECK_EVERY: Duration = Duration::from_secs(1);
 const PING_AFTER: Duration = Duration::from_secs(20);
 const GONE_AFTER: Duration = Duration::from_secs(60);
+/// How many slow results one client can wait for. Its next message waits too.
+const MAX_SLOW: usize = 8;
 const EVENT_BATCH: u32 = 500;
 /// With more than this to catch up on, starting over is quicker.
 const MAX_MISSED: u64 = 10_000;
@@ -58,6 +62,7 @@ impl Connection {
             seen: None,
             subscribed: false,
             terminals: Attachments::new(),
+            slow: JoinSet::new(),
         }
         .run()
         .await;
@@ -156,6 +161,8 @@ struct SignedIn {
     seen: Option<u64>,
     subscribed: bool,
     terminals: Attachments,
+    /// Results that take a while.
+    slow: JoinSet<ServerMessage>,
 }
 
 impl SignedIn {
@@ -169,7 +176,7 @@ impl SignedIn {
 
         let refusal = loop {
             tokio::select! {
-                message = self.connection.socket.next() => {
+                message = self.connection.socket.next(), if self.slow.len() < MAX_SLOW => {
                     heard = Instant::now();
                     let message = match message {
                         Some(Ok(Message::Text(text))) => serde_json::from_str(&text).ok(),
@@ -193,6 +200,13 @@ impl SignedIn {
                     if let Err(reason) = self.handle(message).await? {
                         break Some(reason);
                     }
+                }
+                Some(result) = self.slow.join_next() => {
+                    // The client sees what changed before it sees the result.
+                    if self.seen.is_some() && !self.send_new_events().await? {
+                        break Some(RefusedReason::DeviceRemoved);
+                    }
+                    self.connection.send(&result?).await?;
                 }
                 changed = changes.changed(), if self.seen.is_some() => {
                     changed?;
@@ -345,6 +359,23 @@ impl SignedIn {
 
     /// Events sent before the result are in it, and events sent after it are not.
     async fn query(&mut self, call: QueryCall) -> Result<Result<(), RefusedReason>> {
+        if let Query::FindFolders(query) = call.query {
+            let settings = self.connection.server.store.read(|tx| {
+                let is_paired = tx.is_paired(&self.device)?;
+                is_paired.then(|| tx.settings()).transpose()
+            })?;
+            let Some(settings) = settings else {
+                return Ok(Err(RefusedReason::DeviceRemoved));
+            };
+            self.slow.spawn_blocking(move || {
+                let folders = folders::find(&query, settings.start_folder.as_deref());
+                ServerMessage::QueryResult(QueryResult {
+                    id: call.id,
+                    outcome: QueryOutcome::Folders(Folders { folders }),
+                })
+            });
+            return Ok(Ok(()));
+        }
         let device = self.device.clone();
         let sent = self
             .send_events_and(|tx| {

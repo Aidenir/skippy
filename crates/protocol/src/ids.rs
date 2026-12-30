@@ -97,6 +97,30 @@ pub struct WorktreeId(pub String);
 #[serde(transparent)]
 pub struct TerminalId(pub String);
 
+/// Identifies something Skipper asked the user.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct DecisionId(pub String);
+
+/// Identifies a file sent with a message. The client chooses it, and it has to be a UUID.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AttachmentId(pub String);
+
+/// Identifies a web page that something on the server offers.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct WebPageId(pub String);
+
+/// Identifies a lasting answer of the user.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct StandingAnswerId(pub String);
+
 /// A key or password on its way to the server. It is never logged, and the server never
 /// sends one.
 #[typeshare]

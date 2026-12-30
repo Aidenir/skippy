@@ -50,6 +50,10 @@ public struct Timeline: Sendable, Equatable {
         items.insert(item, at: index)
     }
 
+    public mutating func remove(_ itemId: ItemId) {
+        items.removeAll { $0.id == itemId }
+    }
+
     public mutating func append(_ change: TextAppended) {
         guard let index = items.lastIndex(where: { $0.id == change.itemId }) else { return }
         items[index] = items[index].appending(change.text)
@@ -185,6 +189,16 @@ extension Timeline {
             case .userMessage(let message): row = .userMessage(item, message)
             case .shell(let shell): row = .shell(item, shell)
             case .notice(let notice): row = .notice(item, notice)
+            case .agentSwitch(let change):
+                let text = "\(change.to) took over from \(change.from)."
+                row = .notice(item, Notice(level: .info, text: text))
+            case .standingAnswer(let note):
+                let text =
+                    note.removed
+                    ? "A lasting answer was taken back."
+                    : note.answer.allowed
+                        ? "Skipper no longer asks about this first." : "Skipper asks about this first again."
+                row = .notice(item, Notice(level: .info, text: text))
             case .subagent(let subagent):
                 row = .subagent(
                     item, subagent, Self.rows(under: item.id, in: children, followedBy: [:], depth: depth + 1))

@@ -4,6 +4,7 @@ import SwiftUI
 
 struct MainView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         @Bindable var model = model
@@ -25,6 +26,11 @@ struct MainView: View {
         .toolbar { toolbar }
         .toolbarBackground(Theme.sidebar, for: .windowToolbar)
         .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
+        .onChange(of: model.wantsSettings) {
+            guard model.wantsSettings else { return }
+            model.wantsSettings = false
+            openSettings()
+        }
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
             case .newProject: NewWorkView(kind: .project)
@@ -38,22 +44,13 @@ struct MainView: View {
                     .editProject(
                         EditProject(
                             projectId: project.id, title: $0, agentId: nil, pinned: nil,
-                            archived: nil))
+                            archived: nil, automaticFixes: nil))
                 }
             case .newTask(let project): TaskEditor(projectId: project.id, task: nil)
             case .editTask(let task): TaskEditor(projectId: task.projectId, task: task)
             }
         }
-        .confirmationDialog(
-            model.confirmation?.title ?? "", isPresented: isPresented($model.confirmation),
-            presenting: model.confirmation
-        ) { confirmation in
-            Button(
-                confirmation.button, role: confirmation.isDestructive ? .destructive : nil,
-                action: confirmation.run)
-        } message: {
-            Text($0.message)
-        }
+        .confirming($model.confirmation)
         .alert(
             "That did not work", isPresented: isPresented($model.alert), presenting: model.alert
         ) { _ in
@@ -77,7 +74,6 @@ struct MainView: View {
         case .needsYou: "Needs you"
         case .allProjects: "All projects"
         case .allChats: "All chats"
-        case .connections: "Linear and GitHub"
         case .tasks: model.project?.name ?? "Tasks"
         case .chat, nil: model.chat.flatMap { model.session?.overview.name(of: $0) } ?? "Skipper"
         }
@@ -139,7 +135,6 @@ struct MainView: View {
         case .needsYou: NeedsYouView(session: session)
         case .allProjects: AllProjectsView(session: session)
         case .allChats: AllChatsView(session: session)
-        case .connections: ConnectionsView(session: session)
         case .tasks(let id):
             if let project = session.overview.projects[id] {
                 TasksView(session: session, project: project).id(id)

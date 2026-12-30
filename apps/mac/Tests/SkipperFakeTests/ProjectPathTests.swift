@@ -76,3 +76,34 @@ private func wait(for what: String, until condition: () -> Bool) async throws {
     let session = ServerSession(server: example.saved, connect: example.connect)
     #expect(await session.findTickets("") == .failure(SearchFailure(message: "Not connected.")))
 }
+
+@Test @MainActor func newChatsBeginInTheStartFolder() async throws {
+    let example = try await ExampleServer.make()
+    let session = ServerSession(server: example.saved, connect: example.connect)
+    session.start()
+    defer { session.stop() }
+    try await wait(for: "the connection") { session.status == .online }
+
+    let folder = try #require(try await session.findFolders("/work/sh", repositoriesOnly: false).get().first)
+    #expect(folder.name == "shop")
+    #expect(folder.parent == "/work")
+    await session.perform(
+        .editSettings(EditSettings(startFolder: folder.path, defaultAgentId: "codex", agentDefaults: nil)))
+    try await wait(for: "the settings") { session.overview.settings.startFolder == "/work/shop" }
+    #expect(session.defaultAgentId == "codex")
+
+    let create = CreateChat(
+        agentId: "codex", folder: nil, title: nil, projectId: nil, taskId: nil, settings: nil)
+    guard case .chatCreated(let created) = await session.perform(.createChat(create)) else {
+        throw Failed(description: "The chat was not created")
+    }
+    try await wait(for: "the chat") {
+        session.overview.chats[created.chatId]?.folder == "/work/shop"
+    }
+
+    let wrong = EditSettings(startFolder: "/nowhere", defaultAgentId: nil, agentDefaults: nil)
+    guard case .failed(let failure) = await session.perform(.editSettings(wrong)) else {
+        throw Failed(description: "A folder that does not exist was accepted")
+    }
+    #expect(failure.reason == .invalid)
+}

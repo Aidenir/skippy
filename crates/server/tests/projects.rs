@@ -366,6 +366,7 @@ async fn a_key_only_opens_its_own_project() {
         agent_id: None,
         pinned: None,
         archived: Some(true),
+        automatic_fixes: Some(false),
     };
     set.client.command(Command::EditProject(edit)).await;
     for _ in 0..200 {
@@ -479,8 +480,9 @@ async fn bad_commands_change_nothing() {
             folder: "relative".into(),
         }),
         Command::CreateChat(CreateChat {
+            settings: None,
             agent_id: agent(),
-            folder,
+            folder: Some(folder),
             title: None,
             project_id: Some(set.project.clone()),
             task_id: None,

@@ -1,4 +1,8 @@
-import CryptoKit
+#if canImport(CryptoKit)
+    import CryptoKit
+#else
+    import Crypto
+#endif
 import Foundation
 import SkipperProtocol
 import Testing
@@ -77,8 +81,9 @@ import Testing
     func chat(_ status: ChatStatus, daysAgo: Double) -> Chat {
         let time = Timestamp(now - daysAgo * 86400)
         return Chat(
-            id: "chat", projectId: nil, taskId: nil, title: "", agentId: "fake", folder: "/",
-            status: status, archived: false, context: nil, createdAt: time, updatedAt: time)
+            id: "chat", projectId: nil, taskId: nil, title: "", agentId: "fake",
+            nextAgentId: nil,
+            settings: ChatSettings(model: nil, effort: nil, planFirst: false), folder: "/", status: status, archived: false, context: nil, createdAt: time, updatedAt: time)
     }
     #expect(chat(.idle, daysAgo: 6).isActive(now: now))
     #expect(!chat(.idle, daysAgo: 8).isActive(now: now))
@@ -107,7 +112,7 @@ import Testing
         PlanLimits(
             agentId: "claude",
             limits: [limit(.weekly, "One model", 90), limit(.weekly, nil, 40)],
-            usesPaidExtra: true, readAt: 0), name: "Claude")
+            usesPaidExtra: true, automaticWork: .allowed, readAt: 0), name: "Claude")
     #expect(usage.week?.used == 0.4)
     #expect(usage.week?.period == TimeInterval(18_000))
     #expect(usage.session == nil)

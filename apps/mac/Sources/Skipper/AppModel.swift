@@ -12,8 +12,6 @@ enum Destination: Hashable {
     case needsYou
     case allProjects
     case allChats
-    /// Linear and GitHub.
-    case connections
 }
 
 enum Sheet: Identifiable, Equatable {
@@ -58,6 +56,9 @@ final class AppModel {
     var confirmation: Confirmation?
     /// Something went wrong that belongs to no other place.
     var alert: String?
+    var settingsPage = SettingsPage.general
+    /// Set for a moment when something other than a view wants the settings window.
+    var wantsSettings = false
     var showsSidebar = true
     var showsChatSidebar = true
     var drafts: [ChatId: String] = [:]
@@ -131,13 +132,16 @@ final class AppModel {
         if sessions.isEmpty, pairing == nil { pairing = PairingDraft() }
     }
 
-    /// Runs the actions named after `--run`, for taking pictures.
+    /// Runs the actions named in `--run=name`, for taking pictures. The name is not a word of
+    /// its own, because macOS would take that for a file to open, and show no window.
     private func runActions(in arguments: [String]) async {
-        for (flag, name) in zip(arguments, arguments.dropFirst()) where flag == "--run" {
+        for argument in arguments where argument.hasPrefix("--run=") {
+            let name = String(argument.dropFirst("--run=".count))
             for _ in 0..<50 where session?.status != .online {
                 try? await Task.sleep(for: .milliseconds(100))
             }
             AppAction(rawValue: name)?.run(in: self)
+            if let page = SettingsPage(rawValue: name) { openSettings(page) }
         }
     }
 
@@ -150,6 +154,11 @@ final class AppModel {
         sessions.append(session)
         if selectedServerId == nil { selectedServerId = server.id }
         session.start()
+    }
+
+    func openSettings(_ page: SettingsPage) {
+        settingsPage = page
+        wantsSettings = true
     }
 
     func select(_ server: SavedServer) {
@@ -250,10 +259,11 @@ final class AppModel {
     }
 
     /// Returns what went wrong, if anything.
-    func createChat(agentId: AgentId, folder: String, message: String) async -> String? {
+    func createChat(agentId: AgentId, folder: String?, message: String) async -> String? {
         guard let session else { return nil }
         let create = CreateChat(
-            agentId: agentId, folder: folder, title: nil, projectId: nil, taskId: nil)
+            agentId: agentId, folder: folder, title: nil, projectId: nil, taskId: nil,
+            settings: nil)
         switch await session.perform(.createChat(create)) {
         case .chatCreated(let created):
             destinations[session.server.id] = .chat(created.chatId)

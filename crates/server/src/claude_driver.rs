@@ -131,6 +131,9 @@ impl Driver for ClaudeDriver {
                 // A message only joins the turn if Claude uses another tool in it.
                 steer: false,
                 resume: true,
+                attachments: false,
+                edit_waiting: false,
+                plan_first: false,
             },
         }
     }

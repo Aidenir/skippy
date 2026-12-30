@@ -52,6 +52,8 @@ import Testing
         func chat(_ id: ChatId, task: TaskId? = nil, project: ProjectId? = "p") -> Chat {
             Chat(
                 id: id, projectId: project, taskId: task, title: id, agentId: "claude",
+                nextAgentId: nil,
+                settings: ChatSettings(model: nil, effort: nil, planFirst: false),
                 folder: "/\(id)", status: .idle, archived: false, context: nil, createdAt: 0,
                 updatedAt: 0)
         }
@@ -59,15 +61,15 @@ import Testing
             .worktree(
                 Worktree(
                     id: id, projectId: "p", taskId: "t", repositoryId: "r", folder: "/\(id)",
-                    branch: id, state: state, createdAt: 0))
+                    branch: id, state: state, setup: nil, createdAt: 0))
         }
         var overview = Overview()
         overview.apply(
             .project(
                 Project(
                     id: "p", title: "", chatId: "main", agentId: "claude",
-                    repositoryIds: [], ticketId: nil, pinned: false, archived: false, createdAt: 0,
-                    updatedAt: 0)))
+                    repositoryIds: [], ticketId: nil, pinned: false, archived: false,
+                    automaticFixes: false, createdAt: 0, updatedAt: 0)))
         let task = chat("task", task: "t")
         #expect(overview.terminalPlace(for: chat("quick", project: nil)) == .folder("/quick"))
         #expect(overview.terminalPlace(for: chat("main")) == .project("p"))

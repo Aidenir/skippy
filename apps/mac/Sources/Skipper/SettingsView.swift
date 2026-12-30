@@ -1,0 +1,257 @@
+import SkipperCore
+import SkipperProtocol
+import SwiftUI
+
+/// The pages of the settings window. A new page needs a case here and a view of its own.
+enum SettingsPage: String, CaseIterable, Identifiable {
+    case general, connections, server
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .general: "General"
+        case .connections: "Linear and GitHub"
+        case .server: "Server"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .general: "gearshape"
+        case .connections: "link"
+        case .server: "server.rack"
+        }
+    }
+
+    @MainActor @ViewBuilder func content(for session: ServerSession) -> some View {
+        switch self {
+        case .general: GeneralSettings(session: session)
+        case .connections: ConnectionsView(session: session)
+        case .server: ServerSettingsView(session: session)
+        }
+    }
+}
+
+struct SettingsView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        TabView(selection: $model.settingsPage) {
+            ForEach(SettingsPage.allCases) { page in
+                content(page)
+                    .tabItem { Label(page.title, systemImage: page.symbol) }
+                    .tag(page)
+            }
+        }
+        .frame(width: 620, height: 520)
+        .background(Theme.backdrop)
+        .foregroundStyle(Theme.text)
+        .tint(Theme.blue)
+    }
+
+    @ViewBuilder private func content(_ page: SettingsPage) -> some View {
+        if let session = model.session {
+            VStack(spacing: 0) {
+                if model.sessions.count > 1 { servers(session) }
+                // Each server has its own settings, so nothing typed for one stays for another.
+                page.content(for: session).id(session.server.id)
+            }
+        } else {
+            Text("Connect to a server first.").foregroundStyle(Theme.muted)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func servers(_ session: ServerSession) -> some View {
+        Picker(
+            "Settings for",
+            selection: Binding {
+                session.server.id
+            } set: { id in
+                if let other = model.sessions.first(where: { $0.server.id == id }) {
+                    model.select(other.server)
+                }
+            }
+        ) {
+            ForEach(model.sessions, id: \.server.id) { Text($0.server.name).tag($0.server.id) }
+        }
+        .fixedSize()
+        .padding(.top, 16)
+    }
+}
+
+/// Where new chats start, and with which agent.
+private struct GeneralSettings: View {
+    let session: ServerSession
+    @Environment(AppModel.self) private var model
+    @State private var folder = ""
+    @State private var failure: String?
+
+    private var settings: ServerSettings { session.overview.settings }
+
+    var body: some View {
+        ListPage(isEmpty: false, emptyText: "") {
+            CardBox {
+                Text("Start folder").font(.system(size: 14, weight: .semibold))
+                Text(
+                    "New chats start in this folder on \(session.server.name). Agents can work outside it too."
+                )
+                .font(.system(size: 13)).foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                FolderField(session: session, text: $folder) { path in
+                    save(EditSettings(startFolder: path, defaultAgentId: nil, agentDefaults: nil))
+                }
+                if let failure {
+                    Text(failure).font(.system(size: 13)).foregroundStyle(Theme.red)
+                } else if let saved = settings.startFolder {
+                    Text("Now: \(saved)").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                        .textSelection(.enabled)
+                }
+            }
+            CardBox {
+                Text("Default agent").font(.system(size: 14, weight: .semibold))
+                Picker(
+                    "New chats and projects use",
+                    selection: Binding {
+                        session.defaultAgentId ?? ""
+                    } set: { id in
+                        save(EditSettings(startFolder: nil, defaultAgentId: id, agentDefaults: nil))
+                    }
+                ) {
+                    ForEach(session.agents, id: \.id) { Text($0.name).tag($0.id) }
+                }
+                .fixedSize()
+            }
+        }
+        .disabled(session.status != .online)
+        .onAppear { folder = settings.startFolder ?? "" }
+    }
+
+    private func save(_ edit: EditSettings) {
+        Task {
+            failure = nil
+            if case .failed(let problem) = await session.perform(.editSettings(edit)) {
+                failure = problem.message
+            }
+        }
+    }
+}
+
+/// The server itself, and the devices that can use it.
+private struct ServerSettingsView: View {
+    let session: ServerSession
+    @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+    @State private var devices: [Device] = []
+    @State private var failure: String?
+    @State private var confirmation: Confirmation?
+
+    var body: some View {
+        ListPage(isEmpty: false, emptyText: "") {
+            CardBox {
+                Text(session.server.name).font(.system(size: 14, weight: .semibold))
+                line("Address", session.server.address)
+                if let version = session.serverVersion { line("Version", version) }
+                HStack(spacing: 8) {
+                    Button("Add another server…") {
+                        AppAction.addServer.run(in: model)
+                        openWindow(id: "main")
+                    }
+                    .buttonStyle(SecondaryButton())
+                    Button("Remove from this Mac…") {
+                        confirmation = model.removal(of: session)
+                    }
+                    .buttonStyle(SecondaryButton())
+                }
+            }
+            CardBox {
+                Text("Paired devices").font(.system(size: 14, weight: .semibold))
+                Text("These can use everything on this server.")
+                    .font(.system(size: 13)).foregroundStyle(Theme.muted)
+                ForEach(devices, id: \.id) { row($0) }
+                if let failure {
+                    Text(failure).font(.system(size: 13)).foregroundStyle(Theme.red)
+                }
+            }
+        }
+        .task(id: session.status) { await load() }
+        .confirming($confirmation)
+    }
+
+    private func line(_ name: String, _ value: String) -> some View {
+        HStack(spacing: 8) {
+            Text(name).foregroundStyle(Theme.muted)
+            Text(value).textSelection(.enabled)
+        }
+        .font(.system(size: 13))
+    }
+
+    private func row(_ device: Device) -> some View {
+        HStack(spacing: 8) {
+            Text(device.name)
+            Text(device.isThisDevice ? "This Mac" : "Paired \(device.pairedAt.day)")
+                .foregroundStyle(Theme.muted)
+            Spacer(minLength: 8)
+            // This Mac leaves with "Remove from this Mac" instead.
+            if !device.isThisDevice {
+                Button("Remove…") { confirmRemoval(of: device) }.buttonStyle(.link)
+            }
+        }
+        .font(.system(size: 13))
+    }
+
+    private func confirmRemoval(of device: Device) {
+        confirmation = Confirmation(
+            title: "Remove “\(device.name)”?",
+            message: "It is disconnected at once. To get back in, it has to be paired again.",
+            button: "Remove"
+        ) {
+            Task {
+                let command = Command.removeDevice(RemoveDevice(deviceId: device.id))
+                if case .failed(let problem) = await session.perform(command) {
+                    failure = problem.message
+                } else {
+                    await load()
+                }
+            }
+        }
+    }
+
+    private func load() async {
+        guard session.status == .online else { return }
+        switch await session.findDevices() {
+        case .success(let found):
+            devices = found.sorted { ($0.pairedAt, $0.id) < ($1.pairedAt, $1.id) }
+            failure = nil
+        case .failure(let problem): failure = problem.message
+        }
+    }
+}
+
+extension Timestamp {
+    fileprivate var day: String {
+        Date(timeIntervalSince1970: Double(self) / 1000).formatted(date: .abbreviated, time: .omitted)
+    }
+}
+
+extension View {
+    /// Asks before something is lost or stopped.
+    func confirming(_ confirmation: Binding<Confirmation?>) -> some View {
+        confirmationDialog(
+            confirmation.wrappedValue?.title ?? "",
+            isPresented: Binding {
+                confirmation.wrappedValue != nil
+            } set: {
+                if !$0 { confirmation.wrappedValue = nil }
+            }, presenting: confirmation.wrappedValue
+        ) { confirmation in
+            Button(
+                confirmation.button, role: confirmation.isDestructive ? .destructive : nil,
+                action: confirmation.run)
+        } message: {
+            Text($0.message)
+        }
+    }
+}

@@ -19,6 +19,8 @@ pub struct Project {
     pub ticket_id: Option<TicketId>,
     pub pinned: bool,
     pub archived: bool,
+    /// Agents fix failing checks and review comments without being asked.
+    pub automatic_fixes: bool,
     pub created_at: Timestamp,
     /// When something last happened in the project.
     pub updated_at: Timestamp,
@@ -36,6 +38,26 @@ pub struct Repository {
     /// Missing when it is not on GitHub.
     pub github: Option<GitHubRepository>,
     pub trust: RepositoryTrust,
+    /// The user's command that prepares each new worktree, such as `npm install`.
+    pub setup: Option<String>,
+    /// What a file in the repository suggests for it. It never runs by itself.
+    pub suggested_setup: Option<String>,
+    /// Missing until Skipper has checked.
+    pub main_branch: Option<MainBranchRule>,
+}
+
+/// Whether GitHub itself keeps this account from changing the main branch without a
+/// review.
+#[typeshare]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum MainBranchRule {
+    NeedsApproval,
+    /// There is a rule, but this account may pass it.
+    CanBeBypassed,
+    Unprotected,
+    /// GitHub does not let this account see it.
+    Unknown,
 }
 
 #[typeshare]

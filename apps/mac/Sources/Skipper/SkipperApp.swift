@@ -20,5 +20,11 @@ struct SkipperApp: App {
         .defaultSize(width: 1440, height: 900)
         .windowToolbarStyle(.unified)
         .commands { ActionMenus(model: model) }
+        // Adds its own item with ⌘, to the app menu.
+        Settings {
+            SettingsView()
+                .environment(model)
+                .preferredColorScheme(.dark)
+        }
     }
 }

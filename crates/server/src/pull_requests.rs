@@ -101,6 +101,8 @@ impl Tx<'_> {
             details: None,
             problem: None,
             merge: None,
+            fix: None,
+            outside_merge: None,
             updated_at: self.now,
         });
         if old_task.as_ref() == Some(&task.id) {

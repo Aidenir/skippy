@@ -18,7 +18,7 @@ private func project(archived: Bool = false, updatedAt: Timestamp = 0) -> Projec
     Project(
         id: "project", title: "", chatId: "chat", agentId: "claude",
         repositoryIds: ["repository"], ticketId: nil, pinned: false, archived: archived,
-        createdAt: 0, updatedAt: updatedAt)
+        automaticFixes: false, createdAt: 0, updatedAt: updatedAt)
 }
 
 private func pullRequest(
@@ -34,7 +34,8 @@ private func pullRequest(
             commit: "abc",
             checks: checks.map { Check(name: "Tests", status: $0, url: nil, required: true) },
             openComments: [], blockers: blockers, mergeMethods: [.squash],
-            defaultMergeMethod: nil), problem: nil, merge: merge, updatedAt: 0)
+            defaultMergeMethod: nil), problem: nil, merge: merge, fix: nil, outsideMerge: nil,
+        updatedAt: 0)
 }
 
 @Test func tasksAreListedWithTheirSubtasks() {
@@ -80,7 +81,8 @@ private func pullRequest(
 @Test func needsYouCollectsEverythingThatWaits() {
     var overview = Overview()
     let repository = Repository(
-        id: "repository", name: "shop", folder: "/work/shop", github: nil, trust: .undecided)
+        id: "repository", name: "shop", folder: "/work/shop", github: nil, trust: .undecided,
+        setup: nil, suggestedSetup: nil, mainBranch: nil)
     overview.apply(.repository(repository))
     #expect(overview.needsYou.isEmpty)
     overview.apply(.project(project()))
@@ -108,7 +110,8 @@ private func pullRequest(
     func worktree(_ state: WorktreeState) -> Worktree {
         Worktree(
             id: "worktree", projectId: "project", taskId: "a", repositoryId: "repository",
-            folder: "/work", branch: "a", state: state, createdAt: 0)
+            folder: "/work", branch: "a", state: state, setup: nil,
+            createdAt: 0)
     }
     overview.apply(.worktree(worktree(.ready)))
     #expect(overview.worktrees.count == 1)

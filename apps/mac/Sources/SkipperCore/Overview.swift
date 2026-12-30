@@ -15,6 +15,8 @@ public struct Overview: Sendable, Equatable {
     public private(set) var terminals: [TerminalId: Terminal] = [:]
     public private(set) var planLimits: [AgentId: PlanLimits] = [:]
     public private(set) var services: [ServiceId: Service] = [:]
+    public private(set) var settings = ServerSettings(
+        startFolder: nil, defaultAgentId: nil, agentDefaults: [])
 
     public init() {}
 
@@ -36,6 +38,7 @@ public struct Overview: Sendable, Equatable {
         terminals = byId(snapshot.terminals, \.id)
         planLimits = byId(snapshot.planLimits, \.agentId)
         services = byId(snapshot.services, \.id)
+        settings = snapshot.settings
     }
 
     /// Items and their text belong to a `Timeline` instead.
@@ -56,7 +59,11 @@ public struct Overview: Sendable, Equatable {
             terminals[terminal.id] = terminal.state == .closed ? nil : terminal
         case .planLimits(let limits): planLimits[limits.agentId] = limits
         case .service(let service): services[service.id] = service
-        case .item, .textAppended: break
+        case .settings(let settings): self.settings = settings
+        // The app does not show these yet, or a `Timeline` does.
+        case .item, .itemRemoved, .textAppended, .decision, .webPage, .standingAnswer,
+            .standingAnswerRemoved:
+            break
         }
     }
 

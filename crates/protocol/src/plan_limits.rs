@@ -13,6 +13,7 @@ pub struct PlanLimits {
     pub limits: Vec<PlanLimit>,
     /// The plan is used up, and the agent now costs extra.
     pub uses_paid_extra: bool,
+    pub automatic_work: AutomaticWork,
     pub read_at: Timestamp,
 }
 
@@ -37,4 +38,33 @@ pub enum PlanLimitKind {
     Session,
     Weekly,
     Other,
+}
+
+/// Whether Skipper starts work with the agent that the user did not ask for just then.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "camelCase")]
+pub enum AutomaticWork {
+    Allowed,
+    /// The plan is used up. The user's own messages still go through.
+    Paused(PausedWork),
+    /// The user chose to go on past the limit.
+    Continued(ContinuedWork),
+}
+
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PausedWork {
+    pub since: Timestamp,
+    /// When the limit resets and work goes on by itself, if the agent says so.
+    pub until: Option<Timestamp>,
+}
+
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContinuedWork {
+    /// When the limit resets. After that, the next limit pauses again.
+    pub until: Option<Timestamp>,
 }

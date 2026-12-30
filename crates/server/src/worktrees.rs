@@ -105,6 +105,7 @@ impl Tx<'_> {
             folder.set_file_name(format!("{}-{}", repository.name, &id[id.len() - 4..]));
         }
         let worktree = Worktree {
+            setup: None,
             id: WorktreeId(id),
             project_id: task.project_id.clone(),
             task_id: Some(task.id.clone()),

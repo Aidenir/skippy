@@ -112,7 +112,7 @@ private let connect: TransportFactory = {
             .permission(
                 Permission(
                     title: "Go on?",
-                    options: [PermissionOption(id: "yes", label: "Yes", kind: .allowOnce)])),
+                    options: [PermissionOption(id: "yes", label: "Yes", kind: .allowOnce, lasting: nil)])),
             in: turn)
         try await wait { session.overview.requests(in: chatId).count == 1 }
         let request = try #require(session.overview.requests(in: chatId).first)

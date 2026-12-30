@@ -111,7 +111,7 @@ A terminal has a holder of its own too, started as `skipper-server hold-terminal
 
 A worktree is not removed while a terminal is open in it.
 
-Tickets, plan limits and merging are still being built. Their commands fail with `unsupported`.
+Tickets, plan limits, merging, automatic fixes, switching agents, reading changes and search are still being built. Their commands fail with `unsupported`.
 
 ## Pull requests
 

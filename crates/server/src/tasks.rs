@@ -4,8 +4,8 @@ use anyhow::{Context, Result};
 use rusqlite::params;
 use skipper_protocol::{
     Change, Chat, ChatStatus, CloseTask, CommandOutcome, CreateTask, EditTask, FailureReason,
-    ProjectId, ProjectTask, PullRequest, PullRequestState, RepositoryTrust, StartTask, TaskClosure,
-    TaskCreated, TaskId, TaskStatus, TicketId, TicketStateKind,
+    ProjectId, ProjectTask, PullRequest, PullRequestState, RepositoryTrust, Sender, StartTask,
+    TaskClosure, TaskCreated, TaskId, TaskStatus, TicketId, TicketStateKind,
 };
 
 use crate::chats::{Affected, failed, short_title};
@@ -168,7 +168,7 @@ impl Tx<'_> {
         chat.project_id = Some(project.id.clone());
         chat.task_id = Some(task.id.clone());
         self.put_chat(&chat)?;
-        self.add_user_message(chat.clone(), &self.assignment(&task)?)?;
+        self.add_user_message(chat.clone(), &self.assignment(&task)?, Sender::Skipper)?;
         Ok((
             CommandOutcome::ChatCreated(skipper_protocol::ChatCreated {
                 chat_id: chat.id.clone(),

@@ -823,6 +823,7 @@ fn permission(title: String, can_persist: bool) -> Permission {
         id: id.into(),
         label: label.into(),
         kind,
+        lasting: None,
     };
     let mut options = vec![option("allow", "Allow", PermissionKind::AllowOnce)];
     if can_persist {

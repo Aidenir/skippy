@@ -5,8 +5,9 @@ import SwiftUI
 /// What the server connects to. Each server has its own sign-ins.
 struct ConnectionsView: View {
     let session: ServerSession
-    @Environment(AppModel.self) private var model
     @State private var key = ""
+    @State private var failure: String?
+    @State private var confirmation: Confirmation?
 
     var body: some View {
         ListPage(isEmpty: false, emptyText: "") {
@@ -15,18 +16,22 @@ struct ConnectionsView: View {
             linear
             gitHub
         }
+        .confirming($confirmation)
     }
 
     private var linear: some View {
         CardBox {
             heading("Linear", .linear)
+            if let failure {
+                Text(failure).font(.system(size: 13)).foregroundStyle(Theme.red)
+            }
             if service(.linear)?.state == .connected {
                 Button("Disconnect…") {
-                    model.confirmation = Confirmation(
+                    confirmation = Confirmation(
                         title: "Disconnect Linear?",
                         message: "The server forgets the key. Projects keep their tasks.",
                         button: "Disconnect"
-                    ) { [weak model] in model?.perform(.disconnectLinear) }
+                    ) { perform(.disconnectLinear) }
                 }
                 .buttonStyle(SecondaryButton())
             } else {
@@ -80,6 +85,15 @@ struct ConnectionsView: View {
         guard !text.isEmpty else { return }
         // The field is emptied at once, so that the key is not kept in the app.
         key = ""
-        model.perform(.connectLinear(ConnectLinear(apiKey: text)))
+        perform(.connectLinear(ConnectLinear(apiKey: text)))
+    }
+
+    private func perform(_ command: Command) {
+        Task {
+            failure = nil
+            if case .failed(let problem) = await session.perform(command) {
+                failure = problem.message
+            }
+        }
     }
 }
