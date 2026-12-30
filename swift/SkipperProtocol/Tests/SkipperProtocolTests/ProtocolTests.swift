@@ -25,6 +25,13 @@ private func withoutNulls(_ value: Any) -> Any {
     return value
 }
 
+/// Always the same text for the same values.
+private func sorted(_ value: Any) throws -> String {
+    let data = try JSONSerialization.data(
+        withJSONObject: withoutNulls(value), options: [.sortedKeys])
+    return String(decoding: data, as: UTF8.self)
+}
+
 private func checkRoundTrip<T: Codable>(_ type: T.Type, _ name: String) throws {
     let data = try fixture(name)
     let raw = try #require(try JSONSerialization.jsonObject(with: data) as? [Any])
@@ -33,8 +40,7 @@ private func checkRoundTrip<T: Codable>(_ type: T.Type, _ name: String) throws {
         let json = try JSONSerialization.data(withJSONObject: example)
         let decoded = try JSONDecoder().decode(T.self, from: json)
         let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(decoded))
-        #expect(
-            (withoutNulls(encoded) as? NSDictionary) == (withoutNulls(example) as? NSDictionary))
+        #expect(try sorted(encoded) == sorted(example))
     }
 }
 
