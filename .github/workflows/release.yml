@@ -44,6 +44,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Pull requests test the server only on Linux.
+      - run: cargo test --workspace --locked
+      - run: swift test --package-path apps/mac
+        env:
+          SKIPPER_SERVER: ${{ github.workspace }}/target/debug/skipper-server
       - run: apps/mac/scripts/build-app.sh
         env:
           ARCHS: arm64 x86_64

@@ -13,9 +13,9 @@ use common::{App, TestServer};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use skipper_protocol::*;
+use skipper_server::background::Service;
 use skipper_server::install::{Installer, Outcome};
 use skipper_server::paths::DataDir;
-use skipper_server::service::Service;
 
 const SERVER: &str = env!("CARGO_BIN_EXE_skipper-server");
 
@@ -269,4 +269,23 @@ async fn a_first_version_that_does_not_start_leaves_nothing_behind() {
     assert!(!machine.dir.database().exists());
     assert!(!machine.dir.current().exists());
     assert_eq!(machine.service.definition().unwrap(), None);
+}
+
+/// The first installs were made by hand, with the program somewhere else.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_takes_over_from_a_server_that_was_set_up_by_hand() {
+    let machine = Machine::new();
+    let by_hand = machine.service.describe(Path::new(SERVER)).unwrap();
+    machine.service.start(&by_hand).unwrap();
+    let device = machine.server.pair().await;
+
+    let broken = machine.version("1.0.0", &format!("exec {SERVER} \"$@\" --listen 0.0.0.0:1"));
+    let outcome = machine.install(&broken).unwrap();
+    assert!(matches!(outcome, Outcome::WentBack { .. }));
+    assert_eq!(machine.service.definition().unwrap(), Some(by_hand));
+    machine.server.connect(&device, App::default()).await;
+
+    let outcome = machine.install(&machine.good("1.0.1")).unwrap();
+    assert_eq!(outcome, installed("1.0.1"));
+    machine.server.connect(&device, App::default()).await;
 }

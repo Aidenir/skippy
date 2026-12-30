@@ -61,6 +61,21 @@ apps/mac/scripts/build-app.sh                        # makes apps/mac/build/Skip
 swift test --package-path apps/mac
 ```
 
+To use it, with the server on the same Mac:
+
+```sh
+apps/mac/scripts/install.sh
+```
+
+This builds both, puts `Skipper.app` in `/Applications`, starts the server at every login and opens the app. Run it again for a new build. Once there are releases, the app updates itself. To remove it, quit the app and run:
+
+```sh
+~/.skipper/current/skipper-server uninstall
+rm -r /Applications/Skipper.app
+```
+
+Your chats stay in `~/.skipper`.
+
 The app can also show example data without any server.
 
 Licensed under the [MIT License](LICENSE).

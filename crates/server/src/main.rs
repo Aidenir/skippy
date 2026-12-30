@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use semver::Version;
 use skipper_protocol::{DeviceId, PairingLink};
+use skipper_server::background::{self, Service};
 use skipper_server::claude_driver::{ClaudeDriver, TESTED_VERSION};
 use skipper_server::download::{self, RELEASES, Releases};
 use skipper_server::driver::Drivers;
@@ -19,7 +20,6 @@ use skipper_server::link::Holders;
 use skipper_server::listener::{check_address, listen};
 use skipper_server::paths::DataDir;
 use skipper_server::runner::{Runners, Server};
-use skipper_server::service::{self, Service};
 use skipper_server::store::Store;
 use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
@@ -160,7 +160,7 @@ fn main() -> Result<()> {
 
 /// The server in the background, started with these options for `run`.
 fn background_service(dir: &DataDir, options: Vec<String>) -> Result<Box<dyn Service>> {
-    service::for_this_machine(service::Options {
+    background::for_this_machine(background::Options {
         data_dir: dir.path().to_owned(),
         arguments: options,
     })

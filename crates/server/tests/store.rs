@@ -14,6 +14,8 @@ fn open() -> (tempfile::TempDir, Store) {
 fn chat(tx: &Tx) -> Chat {
     Chat {
         id: ChatId(new_id()),
+        project_id: None,
+        task_id: None,
         title: "Test".into(),
         agent_id: AgentId("fake".into()),
         folder: "/".into(),
@@ -176,4 +178,206 @@ fn a_recovery_that_never_starts_is_not_forgotten() {
             .unwrap();
         assert_eq!(status, ChatStatus::Failed);
     }
+}
+
+#[test]
+fn a_database_from_before_projects_keeps_its_chats() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("test.db");
+    // What the first version wrote, so this must not follow later changes.
+    let chat = r#"{"id":"chat-1","title":"Old","agentId":"claude","folder":"/","status":"idle",
+        "archived":false,"context":null,"createdAt":1,"updatedAt":2}"#;
+    let old = rusqlite::Connection::open(&path).unwrap();
+    old.execute_batch(include_str!("../src/schema/001_start.sql"))
+        .unwrap();
+    old.execute(
+        "INSERT INTO chats (id, value, resume_id) VALUES ('chat-1', ?1, 'conversation')",
+        [chat],
+    )
+    .unwrap();
+    old.execute(
+        "INSERT INTO events (at, change) VALUES (1, ?1)",
+        [format!(r#"{{"type":"chat","data":{chat}}}"#)],
+    )
+    .unwrap();
+    old.execute("INSERT INTO meta VALUES ('log_id', 'log-1')", [])
+        .unwrap();
+    old.pragma_update(None, "user_version", 1).unwrap();
+    drop(old);
+
+    let store = Store::open(&path).unwrap();
+    let snapshot = store.read(|tx| tx.snapshot()).unwrap();
+    let [chat] = &snapshot.chats[..] else {
+        panic!("expected one chat");
+    };
+    assert_eq!((chat.title.as_str(), &chat.project_id), ("Old", &None));
+    assert_eq!(snapshot.cursor.log_id, LogId("log-1".into()));
+    // An app that was already connected carries on where it was.
+    let events = store.read(|tx| tx.events_after(0, 10)).unwrap();
+    assert_eq!(events[0].change, Change::Chat(chat.clone()));
+    store
+        .write(|tx| {
+            tx.put_chat(&Chat {
+                title: "New".into(),
+                ..chat.clone()
+            })
+        })
+        .unwrap();
+    let new = store.read(|tx| tx.chat(&chat.id)).unwrap().unwrap();
+    assert_eq!(new.title, "New");
+}
+
+#[test]
+fn a_project_and_all_that_belongs_to_it_is_saved_and_announced() {
+    let (_folder, store) = open();
+    let project_id = ProjectId("project".into());
+    let task_id = TaskId("task".into());
+    let github = GitHubRepository {
+        host: "github.com".into(),
+        name: "example/website".into(),
+    };
+    let project = Project {
+        id: project_id.clone(),
+        title: "Test".into(),
+        chat_id: ChatId("chat".into()),
+        agent_id: AgentId("fake".into()),
+        repository_ids: vec![RepositoryId("repository".into())],
+        ticket_id: None,
+        pinned: false,
+        archived: false,
+        created_at: 1,
+        updated_at: 1,
+    };
+    let repository = Repository {
+        id: RepositoryId("repository".into()),
+        name: "website".into(),
+        folder: "/work/website".into(),
+        github: Some(github.clone()),
+        trust: RepositoryTrust::Undecided,
+    };
+    let task = ProjectTask {
+        id: task_id.clone(),
+        project_id: project_id.clone(),
+        parent_id: None,
+        title: "Test".into(),
+        description: String::new(),
+        ticket_id: Some(TicketId("ticket".into())),
+        status: TaskStatus::NotStarted,
+        progress: None,
+        closed: None,
+        created_at: 1,
+        updated_at: 1,
+    };
+    let ticket = Ticket {
+        id: TicketId("ticket".into()),
+        key: "ABC-1".into(),
+        title: "Test".into(),
+        url: "https://linear.app/example/issue/ABC-1".into(),
+        state: TicketState {
+            name: "Todo".into(),
+            kind: TicketStateKind::Unstarted,
+        },
+        parent_id: None,
+        assignee: None,
+        is_mine: true,
+        archived: false,
+        updated_at: 1,
+    };
+    let worktree = Worktree {
+        id: WorktreeId("worktree".into()),
+        project_id: project_id.clone(),
+        task_id: Some(task_id.clone()),
+        repository_id: repository.id.clone(),
+        folder: "/work/tree".into(),
+        branch: "fix".into(),
+        state: WorktreeState::Ready,
+        created_at: 1,
+    };
+    let pull = PullRequest {
+        id: PullRequestId("pull".into()),
+        project_id: project_id.clone(),
+        task_id: Some(task_id.clone()),
+        repository: github,
+        number: 1,
+        url: "https://github.com/example/website/pull/1".into(),
+        details: None,
+        problem: None,
+        merge: None,
+        updated_at: 1,
+    };
+    let terminal = Terminal {
+        id: TerminalId("terminal".into()),
+        project_id: Some(project_id.clone()),
+        task_id: Some(task_id.clone()),
+        title: "zsh".into(),
+        folder: "/work/tree".into(),
+        columns: 80,
+        rows: 24,
+        state: TerminalState::Running,
+        created_at: 1,
+    };
+    let limits = PlanLimits {
+        agent_id: AgentId("fake".into()),
+        limits: vec![],
+        uses_paid_extra: false,
+        read_at: 1,
+    };
+    let service = Service {
+        id: ServiceId::GitHub,
+        state: ServiceState::Connected,
+        account: None,
+    };
+    let start = store.read(|tx| tx.latest_seq()).unwrap();
+    store
+        .write(|tx| {
+            let task_chat = Chat {
+                project_id: Some(project_id.clone()),
+                task_id: Some(task_id.clone()),
+                ..chat(tx)
+            };
+            // Twice, because each is also changed later.
+            for _ in 0..2 {
+                tx.put_project(&project)?;
+                tx.put_repository(&repository)?;
+                tx.put_task(&task)?;
+                tx.put_ticket(&ticket, "What to do")?;
+                tx.put_worktree(&worktree)?;
+                tx.put_pull_request(&pull)?;
+                tx.put_terminal(&terminal)?;
+                tx.put_plan_limits(&limits)?;
+                tx.put_service(&service)?;
+                tx.put_chat(&task_chat)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+    let snapshot = store.read(|tx| tx.snapshot()).unwrap();
+    assert_eq!(snapshot.projects, [project]);
+    assert_eq!(snapshot.repositories, [repository]);
+    assert_eq!(snapshot.tasks, [task]);
+    assert_eq!(snapshot.tickets, [ticket]);
+    assert_eq!(snapshot.worktrees, std::slice::from_ref(&worktree));
+    assert_eq!(snapshot.pull_requests, [pull]);
+    assert_eq!(snapshot.terminals, std::slice::from_ref(&terminal));
+    assert_eq!(snapshot.plan_limits, [limits]);
+    // Linear was never checked, and is listed all the same.
+    assert_eq!(snapshot.services.len(), 2);
+    assert_eq!(snapshot.services[1], service);
+    let events = store.read(|tx| tx.events_after(start, 100)).unwrap();
+    assert_eq!(events.len(), 20);
+
+    store
+        .write(|tx| {
+            tx.put_worktree(&Worktree {
+                state: WorktreeState::Removed,
+                ..worktree
+            })?;
+            tx.put_terminal(&Terminal {
+                state: TerminalState::Closed,
+                ..terminal
+            })
+        })
+        .unwrap();
+    let snapshot = store.read(|tx| tx.snapshot()).unwrap();
+    assert!(snapshot.worktrees.is_empty() && snapshot.terminals.is_empty());
 }

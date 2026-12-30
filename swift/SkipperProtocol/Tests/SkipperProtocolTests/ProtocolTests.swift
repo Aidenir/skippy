@@ -73,3 +73,31 @@ private func checkRoundTrip<T: Codable>(_ type: T.Type, _ name: String) throws {
         protocolVersion: 1)
     #expect(text == "skipper-sign-in\nchallenge\nfingerprint\ndevice-1\n1")
 }
+
+@Test func terminalFramesAreFixed() {
+    // The Rust tests have the same examples.
+    let examples: [(TerminalFrame, [UInt8])] = [
+        (
+            .output(
+                TerminalOutput(
+                    channel: 258, position: 259, reset: false, bytes: Data("\u{1b}[0m".utf8))),
+            [1, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 1, 3, 0x1b, 0x5b, 0x30, 0x6d]
+        ),
+        (
+            .output(TerminalOutput(channel: 258, position: 0, reset: true, bytes: Data())),
+            [2, 0, 0, 1, 2, 0, 0, 0, 0, 0, 0, 0, 0]
+        ),
+        (
+            .input(channel: 258, bytes: Data("ls\n".utf8)),
+            [3, 0, 0, 1, 2, 0x6c, 0x73, 0x0a]
+        ),
+    ]
+    for (frame, bytes) in examples {
+        #expect(frame.encoded() == Data(bytes))
+        #expect(TerminalFrame(Data(bytes)) == frame)
+    }
+    let bad: [[UInt8]] = [[], [3, 0, 0, 1], [1, 0, 0, 1, 2, 0], [4, 0, 0, 1, 2, 0x6c]]
+    for bytes in bad {
+        #expect(TerminalFrame(Data(bytes)) == nil)
+    }
+}

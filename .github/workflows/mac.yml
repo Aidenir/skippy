@@ -1,12 +1,12 @@
 name: Mac app
 
+# Macs are few, so a pull request only gets one when it changes the app or the messages.
 on:
   pull_request:
     paths:
       - apps/mac/**
       - swift/**
-      - crates/**
-      - Cargo.lock
+      - crates/protocol/**
       - .github/workflows/mac.yml
   push:
     branches: [main]
@@ -36,6 +36,17 @@ jobs:
           SKIPPER_SERVER: ${{ github.workspace }}/target/debug/skipper-server
       - run: apps/mac/scripts/build-app.sh
       - run: apps/mac/scripts/screenshots.sh
+      # Installs twice, because the second time finds a server that is running.
+      - run: |
+          apps/mac/scripts/install.sh
+          sleep 5
+          pkill -x Skipper
+          sleep 2
+          apps/mac/scripts/install.sh
+          /Applications/Skipper.app/Contents/MacOS/skipper-server pair > /dev/null
+          pgrep -x Skipper
+          sleep 5
+          screencapture -x apps/mac/build/screenshots/installed.png
       - run: ditto -c -k --keepParent apps/mac/build/Skipper.app apps/mac/build/Skipper.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

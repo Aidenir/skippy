@@ -1,7 +1,7 @@
 import Foundation
 
 /// The newest protocol version these types describe.
-public let protocolVersion: UInt32 = 1
+public let protocolVersion: UInt32 = 2
 
 /// What the server shows when a device should be paired.
 ///

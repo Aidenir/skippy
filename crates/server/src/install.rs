@@ -14,15 +14,15 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
-use semver::Version;
+use semver::{BuildMetadata, Version};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tracing::warn;
 
+use crate::background::Service;
 use crate::identity::{hex, write_private};
 use crate::paths::{DataDir, create_private_dir, lock_file};
-use crate::service::Service;
 use crate::store;
 
 const PROGRAM: &str = "skipper-server";
@@ -434,7 +434,11 @@ pub fn version_of(program: &Path) -> Result<Version> {
 /// Tells builds with the same version number apart, such as `0.2.0+1f3a90c2`.
 fn version_name(version: &Version, program: &Path) -> Result<String> {
     let hash = hex(&Sha256::digest(std::fs::read(program)?));
-    Ok(format!("{version}+{}", &hash[..8]))
+    let version = Version {
+        build: BuildMetadata::new(&hash[..8])?,
+        ..version.clone()
+    };
+    Ok(version.to_string())
 }
 
 pub fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>> {

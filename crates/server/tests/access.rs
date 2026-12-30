@@ -73,6 +73,12 @@ async fn an_unpaired_device_gets_nothing_beyond_pairing() {
         text(&command(Command::RemoveDevice(RemoveDevice {
             device_id: device.id.clone(),
         }))),
+        text(&ClientMessage::AttachTerminal(AttachTerminal {
+            terminal_id: TerminalId("1".into()),
+            channel: 1,
+            after: None,
+        })),
+        Message::binary(terminal_input()),
         Message::text("not json"),
         Message::text("{}"),
         Message::binary(vec![1, 2, 3]),
@@ -283,4 +289,57 @@ async fn the_server_does_not_listen_everywhere() {
         let errors = String::from_utf8_lossy(&output.stderr).into_owned();
         assert!(errors.contains("every network"), "{errors}");
     }
+}
+
+fn terminal_input() -> Vec<u8> {
+    TerminalFrame::Input {
+        channel: 1,
+        bytes: b"ls\n".to_vec(),
+    }
+    .encode()
+}
+
+#[tokio::test]
+async fn what_is_not_built_yet_says_so() {
+    let server = TestServer::start(5);
+    let device = server.pair().await;
+    let mut client = server.connect(&device, App::default()).await;
+    let task_id = || TaskId("1".into());
+    for command in [
+        Command::CreateProject(CreateProject {
+            title: None,
+            agent_id: AgentId("fake".into()),
+            ticket_id: None,
+            repository_folders: vec![],
+        }),
+        Command::StartTask(StartTask {
+            task_id: task_id(),
+            agent_id: None,
+        }),
+        Command::ConnectLinear(ConnectLinear {
+            api_key: Secret("example".into()),
+        }),
+    ] {
+        let CommandOutcome::Failed(failure) = client.command(command).await else {
+            panic!("it worked");
+        };
+        assert_eq!(failure.reason, FailureReason::Unsupported);
+    }
+
+    // Bytes for a terminal that is gone are ignored, because they can cross its end.
+    client
+        .wire
+        .send_raw(Message::binary(terminal_input()))
+        .await;
+    client
+        .wire
+        .send(&ClientMessage::AttachTerminal(AttachTerminal {
+            terminal_id: TerminalId("1".into()),
+            channel: 7,
+            after: None,
+        }))
+        .await;
+    client.until(|app| !app.detached.is_empty()).await;
+    assert_eq!(client.app.detached[0].channel, 7);
+    assert_eq!(client.app.detached[0].reason, DetachReason::Unsupported);
 }

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
-use crate::{AgentId, ChatId, Timestamp, TurnId};
+use crate::{AgentId, ChatId, ProjectId, TaskId, Timestamp, TurnId};
 
 /// A chat with an agent. The chat belongs to Skipper, not to the agent.
 #[typeshare]
@@ -9,6 +9,10 @@ use crate::{AgentId, ChatId, Timestamp, TurnId};
 #[serde(rename_all = "camelCase")]
 pub struct Chat {
     pub id: ChatId,
+    /// Missing for a quick chat.
+    pub project_id: Option<ProjectId>,
+    /// Only set together with the project. The project's own chat has no task.
+    pub task_id: Option<TaskId>,
     pub title: String,
     /// The agent that gets the next message.
     pub agent_id: AgentId,
@@ -28,7 +32,7 @@ pub struct Chat {
 pub enum ChatStatus {
     Idle,
     Working,
-    /// At least one request is open.
+    /// A request is open, or the chat waits until a repository is trusted.
     NeedsYou,
     /// The agent could not go on by itself. A new message starts it again.
     Failed,

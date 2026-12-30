@@ -77,8 +77,8 @@ import Testing
     func chat(_ status: ChatStatus, daysAgo: Double) -> Chat {
         let time = Timestamp(now - daysAgo * 86400)
         return Chat(
-            id: "chat", title: "", agentId: "fake", folder: "/", status: status,
-            archived: false, context: nil, createdAt: time, updatedAt: time)
+            id: "chat", projectId: nil, taskId: nil, title: "", agentId: "fake", folder: "/",
+            status: status, archived: false, context: nil, createdAt: time, updatedAt: time)
     }
     #expect(chat(.idle, daysAgo: 6).isActive(now: now))
     #expect(!chat(.idle, daysAgo: 8).isActive(now: now))
