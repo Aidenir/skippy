@@ -82,7 +82,7 @@ private struct Pressed: ViewModifier {
 
 /// A state the user can tell apart by shape as well as by color.
 enum StatusMark {
-    case working, needsYou, ready, fixing, waiting, merged, failed
+    case working, needsYou, ready, paused, inReview, waiting, done, canceled, failed
 
     init?(_ status: ChatStatus) {
         switch status {
@@ -93,26 +93,30 @@ enum StatusMark {
         }
     }
 
-    init(_ state: TaskSummary.State) {
+    init(_ status: TaskStatus) {
         self =
-            switch state {
-            case .waiting: .waiting
+            switch status {
+            case .notStarted: .waiting
             case .working: .working
-            case .fixing: .fixing
             case .needsYou: .needsYou
+            case .paused: .paused
+            case .inReview: .inReview
             case .readyToMerge: .ready
-            case .merged: .merged
+            case .done: .done
+            case .canceled: .canceled
             }
     }
 
     var label: String {
         switch self {
         case .working: "Working"
-        case .needsYou: "Needs an answer"
+        case .needsYou: "Needs you"
         case .ready: "Ready to merge"
-        case .fixing: "Fixing itself"
-        case .waiting: "Waiting"
-        case .merged: "Merged"
+        case .paused: "Paused"
+        case .inReview: "In review"
+        case .waiting: "Not started"
+        case .done: "Done"
+        case .canceled: "Canceled"
         case .failed: "Failed"
         }
     }
@@ -135,9 +139,11 @@ struct StatusIcon: View {
         case .working: Spinner(color: Theme.yellow)
         case .needsYou: symbol("questionmark.circle.fill", Theme.blue)
         case .ready: symbol("checkmark.circle.fill", Theme.green)
-        case .fixing: symbol("arrow.triangle.2.circlepath", Theme.orange)
+        case .paused: symbol("pause.circle", Theme.muted)
+        case .inReview: symbol("arrow.triangle.pull", Theme.orange)
         case .waiting: symbol("circle.dashed", Theme.muted)
-        case .merged: symbol("arrow.triangle.merge", Theme.purple)
+        case .done: symbol("checkmark.circle", Theme.purple)
+        case .canceled: symbol("xmark.circle", Theme.muted)
         case .failed: symbol("exclamationmark.triangle.fill", Theme.red)
         }
     }

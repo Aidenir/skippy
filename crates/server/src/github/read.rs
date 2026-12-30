@@ -5,17 +5,19 @@ use std::collections::HashMap;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use skipper_protocol::{
-    Check, CheckStatus, MergeBlocker, MergeMethod, PullRequestDetails, PullRequestState,
-    ReviewComment,
+    Check, CheckStatus, MergeBlocker, MergeMethod, OutsideMerge, PullRequestDetails,
+    PullRequestState, ReviewComment,
 };
 
-use super::follow::Address;
+use super::follow::{Address, parse_time};
 use super::gh::{Gh, Problem};
 
 const QUERY: &str = include_str!("pull_request.graphql");
 
 pub(super) struct Reading {
     pub details: PullRequestDetails,
+    /// By whom and when, once it is.
+    pub merged: Option<OutsideMerge>,
     /// It can change without any sign of it in the requests that cost nothing.
     pub is_unsettled: bool,
 }
@@ -94,7 +96,10 @@ struct RepositoryNode {
 struct PullRequestNode {
     title: String,
     state: String,
+    merged_at: Option<String>,
+    merged_by: Option<Person>,
     is_draft: bool,
+    author: Option<Person>,
     is_cross_repository: bool,
     viewer_did_author: bool,
     /// Missing when it was deleted, or when the user may not see it.
@@ -109,6 +114,11 @@ struct PullRequestNode {
     latest_opinionated_reviews: Option<Nodes<Review>>,
     review_threads: Page<Thread>,
     status_check_rollup: Option<Rollup>,
+}
+
+#[derive(Deserialize)]
+struct Person {
+    login: String,
 }
 
 #[derive(Deserialize)]
@@ -165,6 +175,8 @@ struct Comment {
 
 #[derive(Deserialize)]
 struct Author {
+    #[serde(rename = "__typename")]
+    kind: String,
     login: String,
 }
 
@@ -271,7 +283,10 @@ impl RepositoryNode {
         };
         let merge_methods = self.merge_methods();
         let review = node.review_blocker();
-        let is_from_outside = node.is_from_outside();
+        // GitHub's own name for people who deleted their account.
+        let author = node.author.as_ref();
+        let author = author.map_or("ghost", |author| &author.login);
+        let outsider = node.is_from_outside().then(|| author.to_owned());
         let contexts = node
             .status_check_rollup
             .map(|rollup| rollup.contexts.nodes)
@@ -312,11 +327,13 @@ impl RepositoryNode {
             ];
             blockers.extend(reasons.iter().filter(|(is_so, _)| *is_so).map(|it| it.1));
             blockers.extend(review);
+            if node.merge_state_status == "BLOCKED" && blockers.is_empty() {
+                blockers.push(MergeBlocker::OtherRule);
+            }
             // The user might take it for the work of their own agents, so merging it is left
             // to GitHub's website.
-            let is_blocked = node.merge_state_status == "BLOCKED" && blockers.is_empty();
-            if is_blocked || is_from_outside {
-                blockers.push(MergeBlocker::OtherRule);
+            if outsider.is_some() {
+                blockers.push(MergeBlocker::FromOutside);
             }
         }
         let is_unsettled = state == PullRequestState::Open
@@ -324,12 +341,17 @@ impl RepositoryNode {
                 || more_to_come
                 || !open_comments.is_empty()
                 || blockers.contains(&MergeBlocker::ChecksNotStarted));
+        let merged_at = node.merged_at.as_deref().and_then(parse_time);
         Reading {
+            merged: merged_at.map(|at| OutsideMerge {
+                account: node.merged_by.map(|by| by.login),
+                at,
+            }),
             details: PullRequestDetails {
-                outsider: None,
                 title: node.title,
                 state,
                 draft: node.is_draft,
+                outsider,
                 branch: node.head_ref_name,
                 target_branch: node.base_ref_name,
                 commit: node.head_ref_oid,
@@ -366,8 +388,11 @@ impl RepositoryNode {
 impl Thread {
     fn into_comment(self) -> Option<ReviewComment> {
         let comment = self.comments.nodes.into_iter().next()?;
+        // Only people can be asked about, and an app can have the name of a person. The
+        // follower finds out whether this person really can.
+        let is_person = comment.author.as_ref().is_some_and(|it| it.kind == "User");
         Some(ReviewComment {
-            author_can_push: false,
+            author_can_push: is_person,
             // GitHub's own name for people who deleted their account.
             author: comment.author.map_or("ghost".into(), |author| author.login),
             text: comment.body,

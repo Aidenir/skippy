@@ -2,26 +2,44 @@ import SkipperCore
 import SkipperProtocol
 import SwiftUI
 
-/// Beside the chat: its tasks, the agent's own to-do list and what is running.
+/// Beside the chat: its tasks or pull requests, the agent's own to-do list and what is running.
 struct ChatSidebar: View {
     let session: ServerSession
     let chat: Chat
     let timeline: Timeline?
     @Environment(AppModel.self) private var model
 
-    private var tasks: [TaskSummary] { session.extras.tasks[chat.id] ?? [] }
+    /// Only in the project's own chat. A task's chat shows its subtasks.
+    private var tasks: [ProjectTask] {
+        if let taskId = chat.taskId { return session.overview.subtasks(of: taskId) }
+        return chat.projectId.map(session.overview.tasks(in:)) ?? []
+    }
+    private var task: ProjectTask? { chat.taskId.flatMap { session.overview.tasks[$0] } }
+    private var pullRequests: [PullRequest] {
+        task.map { session.overview.pullRequests(of: $0.id) } ?? []
+    }
     private var plan: [PlanEntry] { timeline?.plan?.entries ?? [] }
     private var running: [Item] { timeline?.running ?? [] }
 
-    var hasContent: Bool { !tasks.isEmpty || !plan.isEmpty || !running.isEmpty }
+    var hasContent: Bool {
+        task != nil || !tasks.isEmpty || !plan.isEmpty || !running.isEmpty
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
+                if let task { TaskHeading(task: task, session: session) }
+                if !pullRequests.isEmpty {
+                    section("Pull requests", "\(pullRequests.count)") {
+                        ForEach(pullRequests, id: \.id) { PullRequestCard(pullRequest: $0) }
+                    }
+                }
                 if !tasks.isEmpty {
-                    let merged = tasks.filter { $0.state == .merged }.count
-                    section("Tasks", "\(merged) of \(tasks.count) merged") {
-                        ForEach(tasks) { TaskRow(task: $0, agents: session.agents) }
+                    let done = tasks.filter { $0.status == .done }.count
+                    section(
+                        chat.taskId == nil ? "Tasks" : "Subtasks", "\(done) of \(tasks.count) done"
+                    ) {
+                        ForEach(tasks, id: \.id) { SidebarTask(task: $0, session: session) }
                     }
                 }
                 if !plan.isEmpty {
@@ -75,23 +93,65 @@ private struct SideRow<Icon: View, Detail: View>: View {
     }
 }
 
-private struct TaskRow: View {
-    let task: TaskSummary
-    let agents: [Agent]
+private struct SidebarTask: View {
+    let task: ProjectTask
+    let session: ServerSession
+    @Environment(AppModel.self) private var model
 
     var body: some View {
-        SideRow(title: task.title) {
-            StatusIcon(mark: StatusMark(task.state))
-        } detail: {
-            HStack(spacing: 6) {
-                if let id = task.agentId {
-                    Circle().fill(Theme.agent(id)).frame(width: 6, height: 6)
-                    Text(agents.first { $0.id == id }?.name ?? id)
-                        .foregroundStyle(Theme.agent(id))
+        Button { model.open(task) } label: {
+            SideRow(title: task.title, isMuted: task.status == .done || task.status == .canceled) {
+                StatusIcon(mark: StatusMark(task.status))
+            } detail: {
+                HStack(spacing: 6) {
+                    if let agentId = session.overview.chats(of: task.id).first?.agentId {
+                        AgentName(id: agentId, session: session)
+                    }
+                    Text(session.overview.detail(of: task))
+                        .foregroundStyle(Theme.muted).lineLimit(1)
                 }
-                Text(task.detail).foregroundStyle(Theme.muted)
+                .font(.system(size: 12))
             }
-            .font(.system(size: 12))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .modifier(TaskMenu(task: task, session: session))
+    }
+}
+
+/// An agent with its color.
+struct AgentName: View {
+    let id: AgentId
+    let session: ServerSession
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle().fill(Theme.agent(id)).frame(width: 6, height: 6)
+            Text(session.agents.first { $0.id == id }?.name ?? id)
+                .foregroundStyle(Theme.agent(id))
+        }
+    }
+}
+
+/// What a task's chat is about.
+private struct TaskHeading: View {
+    let task: ProjectTask
+    let session: ServerSession
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                StatusIcon(mark: StatusMark(task.status))
+                Text(StatusMark(task.status).label).font(.system(size: 13, weight: .semibold))
+                Spacer(minLength: 0)
+                if let ticket = task.ticketId.flatMap({ session.overview.tickets[$0] }) {
+                    TicketLink(ticket: ticket).font(.system(size: 12))
+                }
+            }
+            if let progress = task.progress, !progress.isEmpty {
+                Text(progress).font(.system(size: 12)).foregroundStyle(Theme.muted)
+            }
         }
     }
 }

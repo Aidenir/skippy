@@ -1,0 +1,121 @@
+import Foundation
+import SkipperProtocol
+import Testing
+
+@testable import SkipperCore
+
+private func task(
+    _ id: TaskId, under parentId: TaskId? = nil, _ status: TaskStatus = .notStarted,
+    progress: String? = nil, createdAt: Timestamp = 0
+) -> ProjectTask {
+    ProjectTask(
+        id: id, projectId: "project", parentId: parentId, title: id, description: "",
+        ticketId: nil, status: status, progress: progress, closed: nil, createdAt: createdAt,
+        updatedAt: 0)
+}
+
+private func project(archived: Bool = false, updatedAt: Timestamp = 0) -> Project {
+    Project(
+        id: "project", title: "", chatId: "chat", agentId: "claude",
+        repositoryIds: ["repository"], ticketId: nil, pinned: false, archived: archived,
+        automaticFixes: false, createdAt: 0, updatedAt: updatedAt)
+}
+
+private func pullRequest(
+    _ number: UInt32, _ blockers: [MergeBlocker] = [], state: PullRequestState = .open,
+    checks: [CheckStatus] = [], merge: MergeProgress? = nil
+) -> PullRequest {
+    PullRequest(
+        id: "\(number)", projectId: "project", taskId: "a",
+        repository: GitHubRepository(host: "github.com", name: "example/shop"), number: number,
+        url: "https://github.com/example/shop/pull/\(number)",
+        details: PullRequestDetails(
+            title: "Title", state: state, draft: false, outsider: nil, branch: "a",
+            targetBranch: "main",
+            commit: "abc",
+            checks: checks.map { Check(name: "Tests", status: $0, url: nil, required: true) },
+            openComments: [], blockers: blockers, mergeMethods: [.squash],
+            defaultMergeMethod: nil), problem: nil, merge: merge, fix: nil, outsideMerge: nil,
+        updatedAt: 0)
+}
+
+@Test func tasksAreListedWithTheirSubtasks() {
+    var overview = Overview()
+    for task in [
+        task("b", createdAt: 2), task("a", createdAt: 1), task("a2", under: "a", createdAt: 4),
+        task("a1", under: "a", createdAt: 3), task("lost", under: "gone", createdAt: 5),
+        // Neither of these is reachable, and the app should not hang on them.
+        task("x", under: "y"), task("y", under: "x"),
+    ] { overview.apply(.task(task)) }
+    let rows = overview.taskRows(in: "project")
+    #expect(rows.map(\.id) == ["a", "a1", "a2", "b", "lost"])
+    #expect(rows.map(\.depth) == [0, 1, 1, 0, 0])
+}
+
+@Test func aPullRequestSaysWhatHoldsItUp() {
+    #expect(pullRequest(1).summary == "ready to merge")
+    #expect(pullRequest(1).isReady)
+    let failing = pullRequest(
+        2, [.reviewNeeded, .checksFailed], checks: [.passed, .failed, .failed])
+    #expect(failing.summary == "2 checks failed")
+    #expect(failing.reasonsToWait == ["2 checks failed", "needs a review"])
+    #expect(failing.details?.checksSummary == "1 of 3 checks passed")
+    #expect(!failing.isReady)
+    #expect(pullRequest(3, state: .merged).summary == "merged")
+    #expect(pullRequest(4, merge: .requested).summary == "merging")
+    #expect(!pullRequest(4, merge: .requested).isReady)
+    #expect(pullRequest(5, merge: .failed(MergeFailure(message: "No"))).isReady)
+}
+
+@Test func aTaskSaysWhereItStands() {
+    var overview = Overview()
+    #expect(overview.detail(of: task("a")) == "not started")
+    #expect(overview.detail(of: task("a", .working, progress: "writing tests")) == "writing tests")
+    #expect(overview.detail(of: task("a", .paused)) == "paused")
+    overview.apply(.pullRequest(pullRequest(1, state: .merged)))
+    #expect(overview.detail(of: task("a", .done)) == "#1, merged")
+    overview.apply(.pullRequest(pullRequest(2, [.checksRunning])))
+    overview.apply(.pullRequest(pullRequest(3, state: .closed)))
+    #expect(overview.detail(of: task("a", .inReview)) == "#2, checks running")
+}
+
+@Test func needsYouCollectsEverythingThatWaits() {
+    var overview = Overview()
+    let repository = Repository(
+        id: "repository", name: "shop", folder: "/work/shop", github: nil, trust: .undecided,
+        setup: nil, suggestedSetup: nil, mainBranch: nil)
+    overview.apply(.repository(repository))
+    #expect(overview.needsYou.isEmpty)
+    overview.apply(.project(project()))
+    overview.apply(.pullRequest(pullRequest(1)))
+    overview.apply(.pullRequest(pullRequest(2, [.checksRunning])))
+    #expect(overview.needsYou.map(\.id) == ["trust-repository", "merge-1"])
+    overview.apply(.project(project(archived: true)))
+    #expect(overview.needsYou.isEmpty)
+}
+
+@Test func quietProjectsLeaveTheSidebar() {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    var overview = Overview()
+    let quiet = project(updatedAt: Timestamp(now - 8 * 86400))
+    overview.apply(.project(quiet))
+    #expect(!overview.isActive(quiet, now: now))
+    overview.apply(.task(task("a", .needsYou)))
+    #expect(overview.isActive(quiet, now: now))
+    #expect(overview.status(of: quiet) == .needsYou)
+    #expect(overview.isActive(project(updatedAt: Timestamp(now - 86400)), now: now))
+}
+
+@Test func removedWorktreesAreForgotten() {
+    var overview = Overview()
+    func worktree(_ state: WorktreeState) -> Worktree {
+        Worktree(
+            id: "worktree", projectId: "project", taskId: "a", repositoryId: "repository",
+            folder: "/work", branch: "a", state: state, setup: nil,
+            createdAt: 0)
+    }
+    overview.apply(.worktree(worktree(.ready)))
+    #expect(overview.worktrees.count == 1)
+    overview.apply(.worktree(worktree(.removed)))
+    #expect(overview.worktrees.isEmpty)
+}
