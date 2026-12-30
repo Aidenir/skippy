@@ -22,8 +22,9 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema/005_automatic_work.sql"),
     include_str!("schema/006_web_pages.sql"),
     include_str!("schema/007_outside_merges.sql"),
-    include_str!("schema/008_chat_choices.sql"),
-    include_str!("schema/009_standing_answers.sql"),
+    include_str!("schema/008_waiting_tasks.sql"),
+    include_str!("schema/009_chat_choices.sql"),
+    include_str!("schema/010_standing_answers.sql"),
 ];
 
 const LOCK_TIMEOUT: Duration = Duration::from_secs(10);

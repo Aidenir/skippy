@@ -10,9 +10,9 @@ use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use skipper_protocol::{
-    AnswerPlace, Chat, ChatId, CommandOutcome, LastingChoice, Project, ProjectTask, PullRequest,
-    PullRequestState, StartTask, TaskClosure, TaskId, TaskStatus, Worktree, WorktreeId,
-    WorktreeSetup, WorktreeState,
+    AnswerPlace, Chat, ChatId, CommandOutcome, LastingChoice, Project, ProjectId, ProjectTask,
+    PullRequest, PullRequestState, StartTask, TaskClosure, TaskId, TaskStatus, Worktree,
+    WorktreeId, WorktreeSetup, WorktreeState,
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
@@ -405,6 +405,15 @@ impl Tx<'_> {
         Ok(task.filter(|task| task.project_id == caller.project.id))
     }
 
+    /// Whether the project's agents work on as many tasks as they may start.
+    pub(crate) fn has_enough_work(&self, project: &ProjectId) -> Result<bool> {
+        let chats = self.project_chats(project)?;
+        let is_working = |chat: &&Chat| {
+            chat.task_id.is_some() && chat.status == skipper_protocol::ChatStatus::Working
+        };
+        Ok(chats.iter().filter(is_working).count() >= MAX_WORKING_TASKS)
+    }
+
     fn start_for_agent(
         &self,
         caller: &Caller,
@@ -413,11 +422,17 @@ impl Tx<'_> {
         dir: &DataDir,
         wake: &mut Vec<ChatId>,
     ) -> Result<Told<String>> {
-        let chats = self.project_chats(&caller.project.id)?;
-        let is_working = |chat: &&Chat| {
-            chat.task_id.is_some() && chat.status == skipper_protocol::ChatStatus::Working
-        };
-        if chats.iter().filter(is_working).count() >= MAX_WORKING_TASKS {
+        let agent = &caller.project.agent_id;
+        let can_start = task.closed.is_none() && self.task_chats(&task.id)?.is_empty();
+        if can_start && !self.may_start_automatic_work(agent)? {
+            self.let_task_wait(&task.id)?;
+            return Ok(Ok(
+                "The user's plan is used up, so it has to wait. Skipper starts it by itself \
+                 when the limit resets or the user chooses to go on."
+                    .into(),
+            ));
+        }
+        if self.has_enough_work(&caller.project.id)? {
             return Ok(Err(format!(
                 "{MAX_WORKING_TASKS} tasks are being worked on already. Start it when one of \
                  them is finished."
@@ -514,6 +529,9 @@ impl Tx<'_> {
             let mut line = format!("- {} [{}] {title}", task.id.0, in_words(task.status));
             if let Some(parent) = &task.parent_id {
                 line.push_str(&format!(" (part of {})", parent.0));
+            }
+            if self.is_task_waiting(&task.id)? {
+                line.push_str(" (waits for the user's plan, then starts by itself)");
             }
             if let Some(progress) = &task.progress {
                 line.push_str(&format!("\n  Progress: {progress}"));

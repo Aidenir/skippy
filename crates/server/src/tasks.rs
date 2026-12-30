@@ -175,6 +175,7 @@ impl Tx<'_> {
             Vec::new(),
             Sender::Skipper,
         )?;
+        self.stop_waiting(&task.id)?;
         Ok((
             CommandOutcome::ChatCreated(skipper_protocol::ChatCreated {
                 chat_id: chat.id.clone(),

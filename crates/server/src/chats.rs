@@ -160,13 +160,15 @@ impl Tx<'_> {
                 Ok((outcome, vec![interrupt.chat_id.clone()]))
             }
             Command::AnswerRequest(answer) => self.answer_request(answer, drivers),
-            Command::AnswerDecision(command) => Ok((self.answer_decision(command)?, Vec::new())),
+            Command::AnswerDecision(command) => self.answer_decision(command, drivers, dir),
             // Handled where the server can wait for the agent.
             Command::EditMessage(_)
             | Command::RemoveMessage(_)
             | Command::SaveFile(_)
-            | Command::SwitchAgent(_)
-            | Command::ContinueAutomaticWork(_) => Ok((not_yet(), Vec::new())),
+            | Command::SwitchAgent(_) => Ok((not_yet(), Vec::new())),
+            Command::ContinueAutomaticWork(command) => {
+                self.continue_automatic_work(&command.agent_id, drivers, dir)
+            }
             Command::RemoveDevice(remove) => {
                 let outcome = if self.remove_device(&remove.device_id)? {
                     CommandOutcome::Done

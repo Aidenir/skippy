@@ -3,10 +3,13 @@
 use anyhow::Result;
 use rusqlite::params;
 use skipper_protocol::{
-    AnswerDecision, Change, CommandOutcome, Decision, DecisionId, DecisionState,
+    AnswerDecision, Change, CommandOutcome, Decision, DecisionId, DecisionKind, DecisionState,
+    FailureReason,
 };
 
-use crate::chats::not_yet;
+use crate::chats::{Affected, failed, not_yet};
+use crate::driver::Drivers;
+use crate::paths::DataDir;
 use crate::store::{Tx, to_json};
 
 impl Tx<'_> {
@@ -37,7 +40,26 @@ impl Tx<'_> {
         self.append(&Change::Decision(decision.clone()), None)
     }
 
-    pub(crate) fn answer_decision(&self, _command: &AnswerDecision) -> Result<CommandOutcome> {
-        Ok(not_yet())
+    pub(crate) fn answer_decision(
+        &self,
+        command: &AnswerDecision,
+        drivers: &Drivers,
+        dir: &DataDir,
+    ) -> Result<(CommandOutcome, Affected)> {
+        let fail = |reason, message| Ok((failed(reason, message), Vec::new()));
+        let Some(decision) = self.decision(&command.decision_id)? else {
+            return fail(FailureReason::NotFound, "That question does not exist.");
+        };
+        if decision.state != DecisionState::Open {
+            return fail(FailureReason::WrongState, "That question is closed.");
+        }
+        let option = &command.option_id;
+        if !decision.options.iter().any(|it| it.id == *option) {
+            return fail(FailureReason::Invalid, "That is not one of the answers.");
+        }
+        match decision.kind {
+            DecisionKind::PlanLimit => self.answer_plan_limit(&decision, option, drivers, dir),
+            _ => Ok((not_yet(), Vec::new())),
+        }
     }
 }

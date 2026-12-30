@@ -9,6 +9,7 @@ use common::{App, Client, TestServer};
 use serde_json::{Value, json};
 use skipper_protocol::*;
 use skipper_server::agent_tools::{ToolCall, ToolResult};
+use skipper_server::plan_limits::LimitsAnswer;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 
@@ -836,4 +837,91 @@ async fn shows_the_web_pages_that_agents_run() {
 
     set.client.say(&chat, "Now crash").await;
     set.client.until(|app| app.web_pages.is_empty()).await;
+}
+
+/// Makes the server believe that the user's plan with the fake agent is used up.
+fn use_up_the_plan(set: &Setting, resets_at: u64) {
+    let store =
+        skipper_server::store::Store::open(&set.server.data_dir().join("skipper.db")).unwrap();
+    let agent = AgentId("fake".into());
+    let answer = LimitsAnswer {
+        limits: vec![PlanLimit {
+            kind: PlanLimitKind::Session,
+            scope: None,
+            used_percent: 100.0,
+            resets_at: Some(resets_at),
+            period_minutes: None,
+        }],
+        uses_paid_extra: false,
+    };
+    store
+        .write(|tx| tx.save_answer(&agent, "Fake", answer))
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_used_up_plan_makes_new_tasks_wait_for_the_user() {
+    let mut set = begin(&[]).await;
+    let chat = set.chat.clone();
+    set.client.say(&chat, "count 1").await;
+    set.client.until_idle(&chat).await;
+    use_up_the_plan(&set, skipper_server::store::now() + 3_600_000);
+
+    let key = set.key(&chat);
+    let new = json!({ "title": "Later", "description": "count 1" });
+    let told = set.tool(&key, "create_task", new).await;
+    assert!(!told.is_error);
+    assert!(told.text.contains("has to wait"), "{}", told.text);
+    let list = set.tool(&key, "list_tasks", json!({})).await;
+    assert!(list.text.contains("waits for the user's plan"));
+    set.client.until(|app| app.tasks.len() == 1).await;
+    let later = only(&set.client.app.tasks).id;
+
+    // What the user asks for goes on.
+    set.client.say(&chat, "count 1").await;
+    set.client.until_idle(&chat).await;
+    let (_, _) = set.worked_on("Now").await;
+    assert_eq!(set.client.app.tasks[&later].status, TaskStatus::NotStarted);
+
+    let question = only(&set.client.app.decisions);
+    assert_eq!(question.kind, DecisionKind::PlanLimit);
+    let answer = |option: &str| {
+        Command::AnswerDecision(AnswerDecision {
+            decision_id: question.id.clone(),
+            option_id: option.into(),
+        })
+    };
+    let outcome = set.client.command(answer("nonsense")).await;
+    assert!(matches!(outcome, CommandOutcome::Failed(_)));
+    assert_eq!(
+        set.client.command(answer("continue")).await,
+        CommandOutcome::Done
+    );
+    set.client
+        .until(|app| app.tasks[&later].status == TaskStatus::Paused)
+        .await;
+    let outcome = set.client.command(answer("wait")).await;
+    assert!(matches!(outcome, CommandOutcome::Failed(_)));
+}
+
+#[tokio::test]
+async fn waiting_tasks_start_when_the_limit_resets() {
+    let mut set = begin(&[]).await;
+    let chat = set.chat.clone();
+    set.client.say(&chat, "count 1").await;
+    set.client.until_idle(&chat).await;
+    use_up_the_plan(&set, skipper_server::store::now() + 3_000);
+    let key = set.key(&chat);
+    let new = json!({ "title": "Later", "description": "count 1" });
+    let told = set.tool(&key, "create_task", new).await;
+    assert!(told.text.contains("has to wait"), "{}", told.text);
+    set.client
+        .until(|app| {
+            app.tasks
+                .values()
+                .any(|task| task.status == TaskStatus::Paused)
+        })
+        .await;
+    let question = only(&set.client.app.decisions);
+    assert_eq!(question.state, DecisionState::Withdrawn);
 }
