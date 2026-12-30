@@ -20,7 +20,7 @@ pub enum FakeInput {
     Options,
     TakeBack { id: ItemId },
     Interrupt,
-    Continue,
+    Continue { text: String },
 }
 
 pub struct FakeDriver {
@@ -129,7 +129,8 @@ impl Driver for FakeDriver {
         line(&FakeInput::Interrupt)
     }
 
-    fn recover(&self, _state: &Value) -> Option<String> {
-        self.steers.then(|| line(&FakeInput::Continue))
+    fn recover(&self, _state: &Value, text: &str) -> Option<String> {
+        let text = text.to_owned();
+        self.steers.then(|| line(&FakeInput::Continue { text }))
     }
 }

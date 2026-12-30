@@ -126,7 +126,7 @@ fn main() {
     };
     say(&AgentEvent::Conversation { resume_id: id });
     if resumed && !agent.steers {
-        let _ = agent.recover();
+        let _ = agent.recover("");
     }
     while agent.next_turn().is_ok() {}
 }
@@ -184,7 +184,7 @@ impl Agent {
         }
         match self.input.recv().map_err(|_| Stop::Closed)? {
             FakeInput::Message { id, text } => self.queue.push_back((id, text)),
-            FakeInput::Continue => return self.recover(),
+            FakeInput::Continue { text } => return self.recover(&text),
             FakeInput::Options => offer(),
             FakeInput::TakeBack { id } => self.give_back(id),
             FakeInput::Answer { .. } | FakeInput::Interrupt => {}
@@ -192,11 +192,16 @@ impl Agent {
         Ok(())
     }
 
-    fn recover(&mut self) -> Result<(), Stop> {
+    fn recover(&mut self, told: &str) -> Result<(), Stop> {
         if let Some(text) = self.memory.unfinished.clone() {
             self.turn(TurnStart::Recovery, |agent| {
                 agent.speak(&["Continuing after I was cut off. "])?;
                 agent.work(&text)
+            });
+        } else if told.starts_with("(From Skipper:") {
+            // Another agent was cut off here.
+            self.turn(TurnStart::Recovery, |agent| {
+                agent.speak(&["Taking over. ", told])
             });
         }
         Ok(())
@@ -251,7 +256,7 @@ impl Agent {
             FakeInput::TakeBack { id } => self.give_back(id),
             FakeInput::Interrupt => return Err(Stop::Interrupted),
             FakeInput::Answer { key, answer } => return Ok(Some((key, answer))),
-            FakeInput::Continue => {}
+            FakeInput::Continue { .. } => {}
         }
         Ok(None)
     }
@@ -308,10 +313,13 @@ impl Agent {
     }
 
     fn work(&mut self, text: &str) -> Result<(), Stop> {
-        if let Some((news, _)) = text.split_once("\n\n")
-            && news.starts_with("(From Skipper:")
+        let mut text = text;
+        if text.starts_with("(From Skipper:")
+            && let Some((news, message)) = text.rsplit_once(")\n\n")
         {
-            self.speak(&[news])?;
+            self.speak(&[news, ")"])?;
+            // What it says about others is nothing to do.
+            text = message;
         }
         let has = |word: &str| text.split_whitespace().any(|part| part == word);
         if has("crash") && self.memory.crashes < if has("twice") { 2 } else { 1 } {

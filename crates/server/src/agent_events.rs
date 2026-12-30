@@ -11,7 +11,10 @@ use skipper_protocol::{
     TurnEndReason, TurnId, TurnStart, WorkStatus,
 };
 
-use crate::driver::{AgentEvent, Beginning, Driver, Message, Phase, SentFile, Start};
+use crate::driver::{
+    AgentEvent, Beginning, Driver, Drivers, GO_ON_TEXT, Message, Phase, RECOVERY_TEXT, SentFile,
+    Start,
+};
 use crate::paths::DataDir;
 use crate::store::{Tx, new_id, to_json};
 
@@ -161,7 +164,11 @@ impl Tx<'_> {
             self.add_input(&session.id, &input)?;
         }
         // The chat stays marked until a turn starts, so that a start that fails is noticed.
-        if recover && let Some(input) = driver.recover(&session.driver_state) {
+        // One that took over is told what to go on with as soon as it can listen.
+        if recover
+            && !self.has_pending_brief(&chat.id)?
+            && let Some(input) = driver.recover(&session.driver_state, RECOVERY_TEXT)
+        {
             self.add_input(&session.id, &input)?;
         }
         Ok((session, start))
@@ -184,7 +191,9 @@ impl Tx<'_> {
         driver: &dyn Driver,
         dir: &DataDir,
     ) -> Result<()> {
-        if driver.phase(&session.driver_state) != Phase::Ready {
+        if driver.phase(&session.driver_state) != Phase::Ready
+            || self.is_switching(&session.chat_id)?
+        {
             return Ok(());
         }
         let waiting: Vec<Item> = self.many(
@@ -193,6 +202,13 @@ impl Tx<'_> {
             [&session.chat_id.0, &session.id],
         )?;
         if waiting.is_empty() {
+            if let Some(brief) = self.brief_to_go_on(session)? {
+                let text = format!("{brief}\n\n{GO_ON_TEXT}");
+                if let Some(input) = driver.recover(&session.driver_state, &text) {
+                    self.add_input(&session.id, &input)?;
+                    self.briefed(session)?;
+                }
+            }
             return Ok(());
         }
         let chat = self
@@ -206,15 +222,17 @@ impl Tx<'_> {
                     path: dir.attachment(attachment),
                 });
                 // A command only works when it comes first.
-                let news = if message.text.starts_with('/') {
-                    None
-                } else {
-                    self.news_about_allowed(&session.id, &session.chat_id, &item.id)?
-                };
-                let text = match news {
-                    Some(news) => format!("{news}\n\n{}", message.text),
-                    None => message.text.clone(),
-                };
+                let mut parts = Vec::new();
+                if !message.text.starts_with('/') {
+                    parts.extend(self.brief_for(&session.id, &item)?);
+                    parts.extend(self.news_about_allowed(
+                        &session.id,
+                        &session.chat_id,
+                        &item.id,
+                    )?);
+                }
+                parts.push(message.text.clone());
+                let text = parts.join("\n\n");
                 let message = Message {
                     id: &self.given_as(&item.id)?,
                     text: &text,
@@ -337,7 +355,7 @@ impl Tx<'_> {
                     "UPDATE chats SET resume_id = NULL, losses = 0 WHERE id = ?1",
                     [&session.chat_id.0],
                 )?;
-                Ok(())
+                self.brief_again(&session.chat_id)
             }
             AgentEvent::TurnStarted { by } => self.start_turn(session, by),
             AgentEvent::TurnEnded { reason, message } => {
@@ -349,10 +367,13 @@ impl Tx<'_> {
             }
             AgentEvent::MessageTaken { id } => self.take_message(session, &id),
             AgentEvent::MessageReturned { id } => {
-                if !self.message_returned(&id)? {
-                    self.take_message(session, &id)?;
+                if self.message_returned(&id)? {
+                    Ok(())
+                } else if self.is_recalled(&id)? || self.is_switching(&session.chat_id)? {
+                    self.release_message(&id)
+                } else {
+                    self.take_message(session, &id)
                 }
-                Ok(())
             }
             AgentEvent::MessageKept { id } => self.message_kept(&id),
             AgentEvent::MessageLost { id } => {
@@ -436,6 +457,7 @@ impl Tx<'_> {
     fn start_turn(&self, session: &Session, by: TurnStart) -> Result<()> {
         // Only one turn can run, so an end that never came is implied here.
         self.end_turn(&session.chat_id, TurnEndReason::Finished, None)?;
+        self.turn_with_brief(session)?;
         self.run(
             "UPDATE chats SET recover = 0 WHERE id = ?1",
             [&session.chat_id.0],
@@ -516,6 +538,7 @@ impl Tx<'_> {
         self.put_item(&item)?;
         self.run("UPDATE items SET waiting = 0 WHERE id = ?1", [&id.0])?;
         self.message_kept(id)?;
+        self.brief_arrived(id)?;
         self.news_arrived(&item.chat_id, id)
     }
 
@@ -681,7 +704,7 @@ impl Tx<'_> {
 
     /// Settles everything after an agent's process ended. If it was cut off, it gets
     /// one new start. After a second time in a row, the user has to step in.
-    pub fn session_ended(&self, session: &Session, detail: &str) -> Result<()> {
+    pub fn session_ended(&self, session: &Session, detail: &str, drivers: &Drivers) -> Result<()> {
         let was_recovering = self.exists(
             "SELECT 1 FROM chats WHERE id = ?1 AND recover",
             [&session.chat_id.0],
@@ -703,6 +726,11 @@ impl Tx<'_> {
         self.run("UPDATE sessions SET live = 0 WHERE id = ?1", [&session.id])?;
         self.run("DELETE FROM inputs WHERE session_id = ?1", [&session.id])?;
 
+        if let Some(chat) = self.chat(&session.chat_id)?
+            && chat.next_agent_id.is_some()
+        {
+            return self.switch_now(chat, was_running, drivers);
+        }
         if was_cut_off {
             self.after_loss(session, was_running, detail)?;
         }

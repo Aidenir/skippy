@@ -15,6 +15,8 @@ use skipper_protocol::{
 use crate::asks_first::Act;
 use crate::plan_limits::{LimitsAnswer, LimitsQuestion};
 
+/// What an agent is told that takes over while another one was working.
+pub const GO_ON_TEXT: &str = "Check what was finished, and continue where it left off.";
 /// What an agent is told after it was cut off, if it has to be told to go on.
 pub const RECOVERY_TEXT: &str = "You were interrupted because your process ended. Commands that \
     were running have stopped. Check what was finished, and continue where you left off.";
@@ -82,7 +84,7 @@ pub trait Driver: Send + Sync {
     /// The input that makes a resumed agent pick up the turn it was cut off in, for
     /// agents that do not do so by themselves. Either way a turn has to start, because
     /// the chat counts as working until then.
-    fn recover(&self, state: &Value) -> Option<String>;
+    fn recover(&self, state: &Value, text: &str) -> Option<String>;
 
     /// How to ask for the limits of the user's plan, for agents that have them. `folder`
     /// is one where nothing of the user's is.

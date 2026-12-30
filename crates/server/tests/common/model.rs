@@ -136,6 +136,11 @@ async fn answer(
 }
 
 fn words(asked: &str) -> Vec<String> {
+    // An answer that repeats what happened before would be told to the next agent again.
+    let asked = match asked.rsplit_once(")\n\n") {
+        Some((news, message)) if news.contains("in this chat") => message,
+        _ => asked,
+    };
     let to = asked.strip_prefix("count ");
     match to.and_then(|to| to.parse::<u32>().ok()) {
         Some(to) => (1..=to).map(|number| format!("{number} ")).collect(),

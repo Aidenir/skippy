@@ -17,7 +17,7 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::claude_output::{State, read};
 use crate::driver::{
-    AgentEvent, AskOptions, Beginning, Driver, Launch, Message, ProjectStart, RECOVERY_TEXT, Start,
+    AgentEvent, AskOptions, Beginning, Driver, Launch, Message, ProjectStart, Start,
 };
 use crate::plan_limits::{LimitsAnswer, LimitsQuestion, is_used_up};
 use crate::programs::{find_program, version_output};
@@ -318,10 +318,10 @@ impl Driver for ClaudeDriver {
         }))
     }
 
-    fn recover(&self, _state: &Value) -> Option<String> {
+    fn recover(&self, _state: &Value, text: &str) -> Option<String> {
         let id = uuid::Uuid::new_v4().to_string();
         let id = format!("{RECOVERY_MARK}{}", &id[RECOVERY_MARK.len()..]);
-        Some(user_message(&id, RECOVERY_TEXT))
+        Some(user_message(&id, text))
     }
 
     fn limits_question(&self, folder: &Path) -> Option<LimitsQuestion> {

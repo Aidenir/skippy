@@ -97,6 +97,15 @@ When a limit that covers everything is reached, Skipper starts nothing with that
 
 Claude Code marks this question as experimental. If it stops working after an update, the last known limits stay, with the time they were read.
 
+### Switching agents
+
+The user can give a chat to another agent. If one is working, the switch waits for the end of its turn, unless the user also interrupts it. Messages that it has not read go to the next one. `switching.rs` does this, and `brief.rs` writes what the new agent is told.
+
+- **The brief comes with the next message.** It has the first message, what the user wrote since, the files that were changed, the open steps of the plan and the last reply. No model writes it, long texts are shortened, and outputs are left out, because the agent can look those up. It stays below about 13,000 characters.
+- **An agent that comes back continues its own conversation**, and hears only what it missed. If that conversation is lost, it gets a brief of the whole chat.
+- **Choices belong to the agent.** Each keeps its model and effort in a chat, and starts with the user's defaults. Whether to plan first stays with the chat, unless the new agent cannot do that.
+- If the old agent's process died while it worked, the new one goes on with that work right away.
+
 ### Fake agents
 
 `skipper-fake-agent` acts out what real agents do, without a model. `fake` behaves like Claude: it lets messages wait during a turn, and continues by itself after it was cut off. `fake-steering` behaves like Codex: messages join the turn, and it waits to be told to continue. Both are offered only with `--fake-agent`.
@@ -150,7 +159,7 @@ Merging, starting related tickets and a few other things wait for the user, unti
 
 The server cannot tell whether an agent has understood the user correctly, only that the user wrote the words. That is why every answer is shown.
 
-Tickets, terminals, automatic fixes, switching agents, reading changes and search are still being built. Their commands fail with `unsupported`.
+Tickets, terminals, automatic fixes, reading changes and search are still being built. Their commands fail with `unsupported`.
 
 ## Pull requests
 

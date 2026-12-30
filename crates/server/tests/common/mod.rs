@@ -73,18 +73,19 @@ impl TestServer {
     /// With the Claude Code from `SKIPPER_TEST_CLAUDE` or `PATH`, cut off from the
     /// user's own settings and login, and with a stand-in for the model.
     pub fn start_with_claude(model: &str) -> Self {
+        let mut environment = Self::claude_environment(model);
+        environment.push(("PATH".into(), std::env::var("PATH").unwrap()));
+        environment.push(("NO_PROXY".into(), "127.0.0.1".into()));
+        Self::start_in(0, Some(environment))
+    }
+
+    fn claude_environment(model: &str) -> Vec<(String, String)> {
         let variable = |name: &str, value: &str| (name.to_owned(), value.to_owned());
-        let path = std::env::var("PATH").unwrap();
-        Self::start_in(
-            0,
-            Some(vec![
-                variable("PATH", &path),
-                variable("ANTHROPIC_BASE_URL", model),
-                variable("CLAUDE_CODE_OAUTH_TOKEN", "not-a-real-token"),
-                variable("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
-                variable("NO_PROXY", "127.0.0.1"),
-            ]),
-        )
+        vec![
+            variable("ANTHROPIC_BASE_URL", model),
+            variable("CLAUDE_CODE_OAUTH_TOKEN", "not-a-real-token"),
+            variable("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+        ]
     }
 
     /// With the Codex from `SKIPPER_TEST_CODEX` or `PATH`, in the same way.
@@ -111,6 +112,15 @@ impl TestServer {
         );
         std::fs::create_dir_all(server.codex_home()).unwrap();
         std::fs::write(server.codex_home().join("config.toml"), settings).unwrap();
+        server.restart();
+        server
+    }
+
+    /// With both of them, and the same stand-in.
+    pub fn start_with_both(model: &str) -> Self {
+        let mut server = Self::start_with_codex(model, "");
+        let claude = Self::claude_environment(model);
+        server.environment.as_mut().unwrap().extend(claude);
         server.restart();
         server
     }

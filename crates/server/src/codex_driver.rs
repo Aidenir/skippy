@@ -14,9 +14,7 @@ use skipper_protocol::{
 
 use crate::codex_options::Heard;
 use crate::codex_output::{State, read};
-use crate::driver::{
-    AgentEvent, AskOptions, Beginning, Driver, Launch, Message, Phase, RECOVERY_TEXT, Start,
-};
+use crate::driver::{AgentEvent, AskOptions, Beginning, Driver, Launch, Message, Phase, Start};
 use crate::plan_limits::{LimitsAnswer, LimitsQuestion, is_used_up};
 use crate::programs::{find_program, path_with, version_output};
 
@@ -259,13 +257,13 @@ impl Driver for CodexDriver {
             .collect()
     }
 
-    fn recover(&self, state: &Value) -> Option<String> {
+    fn recover(&self, state: &Value, text: &str) -> Option<String> {
         let thread = State::load(state).thread;
         Some(say(
             RECOVER,
             &thread,
             RECOVER,
-            vec![words(RECOVERY_TEXT)],
+            vec![words(text)],
             Map::new(),
         ))
     }
