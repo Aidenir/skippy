@@ -65,6 +65,35 @@
     "data": {
       "id": "command-1",
       "command": {
+        "type": "createChat",
+        "data": {
+          "agentId": "fake",
+          "folder": null,
+          "title": null,
+          "projectId": null,
+          "taskId": null
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-2",
+      "command": {
+        "type": "editSettings",
+        "data": {
+          "startFolder": "~/code",
+          "defaultAgentId": null
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-3",
+      "command": {
         "type": "renameChat",
         "data": {
           "chatId": "chat-1",
@@ -76,7 +105,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-2",
+      "id": "command-4",
       "command": {
         "type": "archiveChat",
         "data": {
@@ -89,7 +118,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-3",
+      "id": "command-5",
       "command": {
         "type": "sendMessage",
         "data": {
@@ -102,7 +131,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-4",
+      "id": "command-6",
       "command": {
         "type": "interrupt",
         "data": {
@@ -114,7 +143,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-5",
+      "id": "command-7",
       "command": {
         "type": "answerRequest",
         "data": {
@@ -133,7 +162,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-6",
+      "id": "command-8",
       "command": {
         "type": "answerRequest",
         "data": {
@@ -159,7 +188,46 @@
   {
     "type": "command",
     "data": {
-      "id": "command-7",
+      "id": "command-9",
+      "command": {
+        "type": "switchAgent",
+        "data": {
+          "chatId": "chat-1",
+          "agentId": "other",
+          "interrupt": true
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-10",
+      "command": {
+        "type": "answerDecision",
+        "data": {
+          "decisionId": "decision-1",
+          "optionId": "again"
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-11",
+      "command": {
+        "type": "continueAutomaticWork",
+        "data": {
+          "agentId": "fake"
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-12",
       "command": {
         "type": "removeDevice",
         "data": {
@@ -171,7 +239,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-8",
+      "id": "command-13",
       "command": {
         "type": "createProject",
         "data": {
@@ -188,7 +256,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-9",
+      "id": "command-14",
       "command": {
         "type": "editProject",
         "data": {
@@ -196,7 +264,9 @@
           "title": null,
           "agentId": null,
           "pinned": true,
-          "archived": null
+          "archived": null,
+          "automaticFixes": false,
+          "automaticReplies": null
         }
       }
     }
@@ -204,7 +274,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-10",
+      "id": "command-15",
       "command": {
         "type": "addRepository",
         "data": {
@@ -217,7 +287,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-11",
+      "id": "command-16",
       "command": {
         "type": "removeRepository",
         "data": {
@@ -230,7 +300,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-12",
+      "id": "command-17",
       "command": {
         "type": "trustRepository",
         "data": {
@@ -243,7 +313,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-13",
+      "id": "command-18",
       "command": {
         "type": "createTask",
         "data": {
@@ -259,7 +329,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-14",
+      "id": "command-19",
       "command": {
         "type": "editTask",
         "data": {
@@ -273,7 +343,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-15",
+      "id": "command-20",
       "command": {
         "type": "startTask",
         "data": {
@@ -286,7 +356,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-16",
+      "id": "command-21",
       "command": {
         "type": "closeTask",
         "data": {
@@ -299,7 +369,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-17",
+      "id": "command-22",
       "command": {
         "type": "removeWorktree",
         "data": {
@@ -311,7 +381,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-18",
+      "id": "command-23",
       "command": {
         "type": "addPullRequest",
         "data": {
@@ -324,7 +394,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-19",
+      "id": "command-24",
       "command": {
         "type": "mergePullRequest",
         "data": {
@@ -338,7 +408,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-20",
+      "id": "command-25",
       "command": {
         "type": "openTerminal",
         "data": {
@@ -355,7 +425,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-21",
+      "id": "command-26",
       "command": {
         "type": "openTerminal",
         "data": {
@@ -372,7 +442,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-22",
+      "id": "command-27",
       "command": {
         "type": "openTerminal",
         "data": {
@@ -389,7 +459,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-23",
+      "id": "command-28",
       "command": {
         "type": "resizeTerminal",
         "data": {
@@ -403,7 +473,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-24",
+      "id": "command-29",
       "command": {
         "type": "closeTerminal",
         "data": {
@@ -415,7 +485,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-25",
+      "id": "command-30",
       "command": {
         "type": "connectLinear",
         "data": {
@@ -427,7 +497,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-26",
+      "id": "command-31",
       "command": {
         "type": "disconnectLinear"
       }
@@ -436,7 +506,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-27",
+      "id": "command-32",
       "command": {
         "type": "updateServer"
       }
@@ -487,6 +557,64 @@
         "type": "findTickets",
         "data": {
           "text": "login",
+          "limit": 20
+        }
+      }
+    }
+  },
+  {
+    "type": "query",
+    "data": {
+      "id": "query-4",
+      "query": {
+        "type": "findFolders",
+        "data": {
+          "text": "~/code/we",
+          "repositoriesOnly": true,
+          "limit": 20
+        }
+      }
+    }
+  },
+  {
+    "type": "query",
+    "data": {
+      "id": "query-5",
+      "query": {
+        "type": "changedFiles",
+        "data": {
+          "place": {
+            "type": "worktree",
+            "data": "worktree-1"
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "query",
+    "data": {
+      "id": "query-6",
+      "query": {
+        "type": "fileChange",
+        "data": {
+          "place": {
+            "type": "pullRequest",
+            "data": "pull-request-1"
+          },
+          "path": "src/form.html"
+        }
+      }
+    }
+  },
+  {
+    "type": "query",
+    "data": {
+      "id": "query-7",
+      "query": {
+        "type": "search",
+        "data": {
+          "text": "form",
           "limit": 20
         }
       }

@@ -98,10 +98,7 @@ impl TestServer {
         self.kill();
         let mut program = Program::new(env!("CARGO_BIN_EXE_skipper-server"));
         if let Some(environment) = &self.environment {
-            program
-                .env_clear()
-                .envs(environment.iter().cloned())
-                .env("HOME", self.folder.path().join("home"));
+            program.env_clear().envs(environment.iter().cloned());
         }
         if let Some(claude) = std::env::var_os("SKIPPER_TEST_CLAUDE") {
             program.args(["run", "--claude"]).arg(claude);
@@ -114,6 +111,7 @@ impl TestServer {
             .args(["--listen", "127.0.0.1:0", "--name", "Test server"])
             .args(["--fake-agent", env!("CARGO_BIN_EXE_skipper-fake-agent")])
             .env("SKIPPER_FAKE_DELAY_MS", self.delay_ms.to_string())
+            .env("HOME", self.folder.path().join("home"))
             .env("TMPDIR", self.folder.path())
             .env("RUST_LOG", "warn")
             .stderr(Stdio::inherit())
@@ -388,6 +386,7 @@ pub struct App {
     pub tasks: BTreeMap<TaskId, ProjectTask>,
     pub worktrees: BTreeMap<WorktreeId, Worktree>,
     pub pull_requests: BTreeMap<PullRequestId, PullRequest>,
+    pub settings: ServerSettings,
 }
 
 impl App {
@@ -405,6 +404,7 @@ impl App {
                 self.tasks = by_id(snapshot.tasks, |task| task.id.clone());
                 self.worktrees = by_id(snapshot.worktrees, |worktree| worktree.id.clone());
                 self.pull_requests = by_id(snapshot.pull_requests, |pull| pull.id.clone());
+                self.settings = snapshot.settings;
             }
             ServerMessage::Event(event) => {
                 let cursor = self.cursor.as_mut().unwrap();
@@ -465,6 +465,7 @@ impl App {
             Change::PullRequest(pull) => {
                 self.pull_requests.insert(pull.id.clone(), pull);
             }
+            Change::Settings(settings) => self.settings = settings,
             // No test looks at these yet.
             _ => {}
         }
@@ -563,7 +564,7 @@ impl Client {
     pub async fn create_chat(&mut self, server: &TestServer, agent: &str) -> ChatId {
         let create = Command::CreateChat(CreateChat {
             agent_id: AgentId(agent.into()),
-            folder: server.folder(),
+            folder: Some(server.folder()),
             title: None,
             project_id: None,
             task_id: None,

@@ -58,6 +58,7 @@ fn chat(status: ChatStatus) -> Chat {
         task_id: Some(task_id()),
         title: "Fix the login page".into(),
         agent_id: AgentId("fake".into()),
+        next_agent_id: Some(AgentId("other".into())),
         folder: "/work/example".into(),
         status,
         archived: false,
@@ -134,6 +135,8 @@ fn project() -> Project {
         ticket_id: Some(TicketId("ticket-1".into())),
         pinned: true,
         archived: false,
+        automatic_fixes: true,
+        automatic_replies: false,
         created_at: 1_800_000_000_000,
         updated_at: 1_800_000_001_000,
     }
@@ -194,6 +197,7 @@ fn pull_request(details: Option<PullRequestDetails>, merge: Option<MergeProgress
         details,
         problem: None,
         merge,
+        fix: None,
         updated_at: 1_800_000_000_000,
     }
 }
@@ -252,7 +256,7 @@ fn terminal(state: TerminalState) -> Terminal {
     }
 }
 
-fn plan_limits() -> PlanLimits {
+fn plan_limits(automatic_work: AutomaticWork) -> PlanLimits {
     PlanLimits {
         agent_id: AgentId("fake".into()),
         limits: vec![
@@ -272,7 +276,77 @@ fn plan_limits() -> PlanLimits {
             },
         ],
         uses_paid_extra: false,
+        automatic_work,
         read_at: 1_800_000_000_000,
+    }
+}
+
+fn decision(state: DecisionState) -> Decision {
+    Decision {
+        id: DecisionId("decision-1".into()),
+        kind: DecisionKind::FixesFailed,
+        text: "Try to fix Build again?".into(),
+        details: Some("Three attempts did not help.".into()),
+        quote: Some(Quote {
+            author: "example".into(),
+            text: "Why two?".into(),
+            url: Some("https://github.com/example/website/pull/12#discussion_r1".into()),
+        }),
+        options: vec![
+            QuestionOption {
+                id: "again".into(),
+                label: "Try again".into(),
+                description: Some("Three more attempts".into()),
+            },
+            QuestionOption {
+                id: "stop".into(),
+                label: "Leave it".into(),
+                description: None,
+            },
+        ],
+        project_id: Some(project_id()),
+        task_id: Some(task_id()),
+        pull_request_id: Some(PullRequestId("pull-request-1".into())),
+        created_at: 1_800_000_000_000,
+        state,
+    }
+}
+
+fn changed_file() -> ChangedFile {
+    ChangedFile {
+        path: "src/form.html".into(),
+        old_path: Some("form.html".into()),
+        kind: FileChangeKind::Renamed,
+        added_lines: Some(1),
+        removed_lines: Some(1),
+        uncommitted: true,
+    }
+}
+
+fn file_change(content: FileChangeContent) -> QueryOutcome {
+    QueryOutcome::FileChange(FileChange {
+        file: changed_file(),
+        content,
+    })
+}
+
+fn changed_line(kind: LineKind, text: &str) -> ChangedLine {
+    ChangedLine {
+        kind,
+        text: text.into(),
+    }
+}
+
+fn found(target: SearchTarget) -> SearchResult {
+    let piece = |text: &str, matches| SearchText {
+        text: text.into(),
+        matches,
+    };
+    SearchResult {
+        target,
+        title: vec![piece("Add a ", false), piece("form", true)],
+        excerpt: Some(vec![piece("With two fields", false)]),
+        updated_at: 1_800_000_000_000,
     }
 }
 
@@ -314,7 +388,41 @@ fn project_changes() -> Vec<Change> {
         }))),
         Change::Terminal(terminal(TerminalState::Lost)),
         Change::Terminal(terminal(TerminalState::Closed)),
-        Change::PlanLimits(plan_limits()),
+        Change::PlanLimits(plan_limits(AutomaticWork::Paused(PausedWork {
+            since: 1_800_000_000_000,
+            until: Some(1_800_000_003_000),
+        }))),
+        Change::PlanLimits(plan_limits(AutomaticWork::Continued(ContinuedWork {
+            until: None,
+        }))),
+        Change::PullRequest(PullRequest {
+            fix: Some(AutomaticFix {
+                state: FixState::Working,
+                problems: vec![
+                    FixProblem::Check(FailedCheck {
+                        name: "Build".into(),
+                        url: Some("https://github.com/example/website/actions/runs/1".into()),
+                    }),
+                    FixProblem::Comment(FixedComment {
+                        author: "example".into(),
+                        url: "https://github.com/example/website/pull/12#discussion_r1".into(),
+                    }),
+                    FixProblem::Conflicts,
+                ],
+                attempt: 2,
+                max_attempts: 3,
+                chat_id: Some(chat_id()),
+            }),
+            ..pull_request(None, None)
+        }),
+        Change::Decision(decision(DecisionState::Answered(DecisionAnswer {
+            option_id: "again".into(),
+        }))),
+        Change::Decision(decision(DecisionState::Withdrawn)),
+        Change::Settings(ServerSettings {
+            start_folder: Some("/work".into()),
+            default_agent_id: Some(AgentId("fake".into())),
+        }),
         Change::Service(service(ServiceId::Linear, ServiceState::SignInRejected)),
         Change::Service(service(
             ServiceId::GitHub,
@@ -367,6 +475,7 @@ fn items() -> Vec<Item> {
                 1,
                 ItemContent::UserMessage(UserMessage {
                     text: "Hej! 👋 \"quotes\" and\nnew lines".into(),
+                    sender: Sender::User,
                     delivery: Delivery::Waiting,
                 }),
             )
@@ -429,6 +538,22 @@ fn items() -> Vec<Item> {
             }),
         ),
         child,
+        item(
+            10,
+            ItemContent::AgentSwitch(AgentSwitch {
+                from: AgentId("fake".into()),
+                to: AgentId("other".into()),
+                brief: "The user wants a form.".into(),
+            }),
+        ),
+        item(
+            11,
+            ItemContent::UserMessage(UserMessage {
+                text: "The check Build failed.".into(),
+                sender: Sender::Skipper,
+                delivery: Delivery::Delivered,
+            }),
+        ),
         item(
             9,
             ItemContent::Other(OtherContent {
@@ -508,10 +633,21 @@ fn client_messages() {
     let commands = [
         Command::CreateChat(CreateChat {
             agent_id: AgentId("fake".into()),
-            folder: "/work/example".into(),
+            folder: Some("/work/example".into()),
             title: None,
             project_id: None,
             task_id: None,
+        }),
+        Command::CreateChat(CreateChat {
+            agent_id: AgentId("fake".into()),
+            folder: None,
+            title: None,
+            project_id: None,
+            task_id: None,
+        }),
+        Command::EditSettings(EditSettings {
+            start_folder: Some("~/code".into()),
+            default_agent_id: None,
         }),
         Command::RenameChat(RenameChat {
             chat_id: chat_id(),
@@ -534,6 +670,18 @@ fn client_messages() {
             request_id: RequestId("request-2".into()),
             answer: questions_answer(),
         }),
+        Command::SwitchAgent(SwitchAgent {
+            chat_id: chat_id(),
+            agent_id: AgentId("other".into()),
+            interrupt: true,
+        }),
+        Command::AnswerDecision(AnswerDecision {
+            decision_id: DecisionId("decision-1".into()),
+            option_id: "again".into(),
+        }),
+        Command::ContinueAutomaticWork(ContinueAutomaticWork {
+            agent_id: AgentId("fake".into()),
+        }),
         Command::RemoveDevice(RemoveDevice {
             device_id: DeviceId("device-2".into()),
         }),
@@ -549,6 +697,8 @@ fn client_messages() {
             agent_id: None,
             pinned: Some(true),
             archived: None,
+            automatic_fixes: Some(false),
+            automatic_replies: None,
         }),
         Command::AddRepository(AddRepository {
             project_id: project_id(),
@@ -637,6 +787,22 @@ fn client_messages() {
         Query::Devices,
         Query::FindTickets(FindTicketsQuery {
             text: "login".into(),
+            limit: 20,
+        }),
+        Query::FindFolders(FindFoldersQuery {
+            text: "~/code/we".into(),
+            repositories_only: true,
+            limit: 20,
+        }),
+        Query::ChangedFiles(ChangedFilesQuery {
+            place: ChangesPlace::Worktree(WorktreeId("worktree-1".into())),
+        }),
+        Query::FileChange(FileChangeQuery {
+            place: ChangesPlace::PullRequest(PullRequestId("pull-request-1".into())),
+            path: "src/form.html".into(),
+        }),
+        Query::Search(SearchQuery {
+            text: "form".into(),
             limit: 20,
         }),
     ];
@@ -730,6 +896,14 @@ fn server_messages() {
                 request(permission(), RequestState::Open),
                 request(questions(), RequestState::Open),
             ],
+            open_decisions: vec![decision(DecisionState::Open)],
+            running_work: vec![item(
+                5,
+                ItemContent::Subagent(Subagent {
+                    title: "Search the tests".into(),
+                    status: WorkStatus::Running,
+                }),
+            )],
             projects: vec![project()],
             repositories: vec![repository(RepositoryTrust::Trusted)],
             tasks: vec![task(TaskStatus::Working, None)],
@@ -737,8 +911,9 @@ fn server_messages() {
             pull_requests: vec![pull_request(None, None)],
             worktrees: vec![worktree(WorktreeState::Ready)],
             terminals: vec![terminal(TerminalState::Running)],
-            plan_limits: vec![plan_limits()],
+            plan_limits: vec![plan_limits(AutomaticWork::Allowed)],
             services: vec![service(ServiceId::Linear, ServiceState::Connected)],
+            settings: ServerSettings::default(),
         }),
         ServerMessage::CaughtUp,
         ServerMessage::TerminalDetached(TerminalDetached {
@@ -806,6 +981,46 @@ fn server_messages() {
             }),
             QueryOutcome::Tickets(Tickets {
                 tickets: vec![ticket()],
+            }),
+            QueryOutcome::Folders(Folders {
+                folders: vec![Folder {
+                    path: "/work/website".into(),
+                    is_repository: true,
+                }],
+            }),
+            QueryOutcome::ChangedFiles(ChangedFiles {
+                files: vec![changed_file()],
+                has_more: false,
+            }),
+            file_change(FileChangeContent::Text(TextChange {
+                hunks: vec![Hunk {
+                    old_start: 3,
+                    new_start: 3,
+                    heading: Some("<body>".into()),
+                    lines: vec![
+                        changed_line(LineKind::Unchanged, "<form>"),
+                        changed_line(LineKind::Removed, "<input>"),
+                        changed_line(LineKind::Added, "<input name=\"a\">"),
+                    ],
+                }],
+            })),
+            file_change(FileChangeContent::Binary),
+            file_change(FileChangeContent::TooLarge),
+            QueryOutcome::SearchResults(SearchResults {
+                results: vec![
+                    found(SearchTarget::Project(project_id())),
+                    found(SearchTarget::Task(task_id())),
+                    found(SearchTarget::Chat(chat_id())),
+                    found(SearchTarget::Message(MessageTarget {
+                        chat_id: chat_id(),
+                        item_id: ItemId("item-2".into()),
+                        position: 2,
+                    })),
+                    found(SearchTarget::Ticket(TicketId("ticket-1".into()))),
+                    found(SearchTarget::PullRequest(PullRequestId(
+                        "pull-request-1".into(),
+                    ))),
+                ],
             }),
             QueryOutcome::Failed(failure()),
         ]

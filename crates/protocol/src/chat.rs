@@ -16,6 +16,8 @@ pub struct Chat {
     pub title: String,
     /// The agent that gets the next message.
     pub agent_id: AgentId,
+    /// Takes over when the running turn has ended.
+    pub next_agent_id: Option<AgentId>,
     /// The folder on the server that the agent works in.
     pub folder: String,
     pub status: ChatStatus,

@@ -175,7 +175,7 @@ extension FakeServer {
 }
 
 private func said(_ text: String) -> ItemContent {
-    .userMessage(UserMessage(text: text, delivery: .delivered))
+    .userMessage(UserMessage(text: text, sender: .user, delivery: .delivered))
 }
 
 private func wrote(_ text: String) -> ItemContent {

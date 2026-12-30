@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
-use crate::{GitHubRepository, ProjectId, PullRequestId, TaskId, Timestamp};
+use crate::{ChatId, GitHubRepository, ProjectId, PullRequestId, TaskId, Timestamp};
 
 /// A pull request on GitHub, as Skipper last read it.
 #[typeshare]
@@ -20,6 +20,8 @@ pub struct PullRequest {
     pub problem: Option<String>,
     /// The user's command to merge, until it is merged.
     pub merge: Option<MergeProgress>,
+    /// What Skipper does about its problems. Missing when there is nothing to fix.
+    pub fix: Option<AutomaticFix>,
     pub updated_at: Timestamp,
 }
 
@@ -127,4 +129,61 @@ pub enum MergeProgress {
 #[serde(rename_all = "camelCase")]
 pub struct MergeFailure {
     pub message: String,
+}
+
+/// Skipper's work on what stands in the way of merging.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AutomaticFix {
+    pub state: FixState,
+    /// What is being fixed.
+    pub problems: Vec<FixProblem>,
+    /// Counts from 1.
+    pub attempt: u32,
+    /// Skipper asks after this many.
+    pub max_attempts: u32,
+    /// Where the agent works on it.
+    pub chat_id: Option<ChatId>,
+}
+
+#[typeshare]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FixState {
+    /// It waits until the agent has finished something else, or may start again.
+    Waiting,
+    Working,
+    /// The agent is done, and GitHub has not judged the result yet.
+    Checking,
+    /// A decision is open.
+    NeedsYou,
+    /// The user said to leave it.
+    Stopped,
+}
+
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "camelCase")]
+pub enum FixProblem {
+    Check(FailedCheck),
+    Comment(FixedComment),
+    /// Only when the user asked for it.
+    Conflicts,
+}
+
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FailedCheck {
+    pub name: String,
+    pub url: Option<String>,
+}
+
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FixedComment {
+    pub author: String,
+    pub url: String,
 }

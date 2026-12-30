@@ -18,6 +18,7 @@ fn chat(tx: &Tx) -> Chat {
         task_id: None,
         title: "Test".into(),
         agent_id: AgentId("fake".into()),
+        next_agent_id: None,
         folder: "/".into(),
         status: ChatStatus::Idle,
         archived: false,
@@ -211,10 +212,9 @@ fn a_database_from_before_projects_keeps_its_chats() {
         panic!("expected one chat");
     };
     assert_eq!((chat.title.as_str(), &chat.project_id), ("Old", &None));
-    assert_eq!(snapshot.cursor.log_id, LogId("log-1".into()));
-    // An app that was already connected carries on where it was.
-    let events = store.read(|tx| tx.events_after(0, 10)).unwrap();
-    assert_eq!(events[0].change, Change::Chat(chat.clone()));
+    // The saved events are too old to read, so an app that was connected starts over.
+    assert_ne!(snapshot.cursor.log_id, LogId("log-1".into()));
+    assert!(store.read(|tx| tx.events_after(0, 10)).unwrap().is_empty());
     store
         .write(|tx| {
             tx.put_chat(&Chat {
@@ -225,6 +225,78 @@ fn a_database_from_before_projects_keeps_its_chats() {
         .unwrap();
     let new = store.read(|tx| tx.chat(&chat.id)).unwrap().unwrap();
     assert_eq!(new.title, "New");
+}
+
+#[test]
+fn a_database_from_before_automatic_work_keeps_its_content() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("test.db");
+    // What the server wrote before, so this must not follow later changes.
+    let old = rusqlite::Connection::open(&path).unwrap();
+    for schema in [
+        include_str!("../src/schema/001_start.sql"),
+        include_str!("../src/schema/002_projects.sql"),
+        include_str!("../src/schema/003_agent_tools.sql"),
+    ] {
+        old.execute_batch(schema).unwrap();
+    }
+    old.execute_batch(
+        r#"
+        INSERT INTO meta VALUES ('log_id', 'log-1');
+        INSERT INTO projects VALUES ('project-1', '{"id":"project-1","title":"Old",
+            "chatId":"chat-1","agentId":"claude","repositoryIds":[],"ticketId":null,
+            "pinned":true,"archived":false,"createdAt":1,"updatedAt":2}');
+        INSERT INTO chats (id, project_id, value) VALUES ('chat-1', 'project-1',
+            '{"id":"chat-1","projectId":"project-1","taskId":null,"title":"Old",
+            "agentId":"claude","folder":"/","status":"working","archived":false,
+            "context":null,"createdAt":1,"updatedAt":2}');
+        INSERT INTO items (id, chat_id, position, value) VALUES ('item-1', 'chat-1', 1,
+            '{"id":"item-1","chatId":"chat-1","turnId":null,"parentId":null,"position":1,
+            "createdAt":1,"content":{"type":"userMessage","data":{"text":"Hej! 👋",
+            "delivery":"delivered"}}}');
+        INSERT INTO items (id, chat_id, position, value, unfinished) VALUES ('item-2',
+            'chat-1', 2, '{"id":"item-2","chatId":"chat-1","turnId":null,"parentId":null,
+            "position":2,"createdAt":1,"content":{"type":"shell","data":{"command":"npm test",
+            "status":"running","output":"","exitCode":null}}}', 1);
+        INSERT INTO pull_requests VALUES ('pull-1', 'project-1', NULL, 'github.com',
+            'example/website', 12, '{"id":"pull-1","projectId":"project-1","taskId":null,
+            "repository":{"host":"github.com","name":"example/website"},"number":12,
+            "url":"https://github.com/example/website/pull/12","details":null,
+            "problem":null,"merge":null,"updatedAt":1}');
+        INSERT INTO plan_limits VALUES ('claude', '{"agentId":"claude","limits":[],
+            "usesPaidExtra":false,"readAt":1}');
+        INSERT INTO events (at, change) VALUES (1, '{"type":"project","data":{}}');
+        "#,
+    )
+    .unwrap();
+    old.pragma_update(None, "user_version", 3).unwrap();
+    drop(old);
+
+    let store = Store::open(&path).unwrap();
+    let snapshot = store.read(|tx| tx.snapshot()).unwrap();
+    let [project] = &snapshot.projects[..] else {
+        panic!("expected one project");
+    };
+    assert_eq!((project.title.as_str(), project.pinned), ("Old", true));
+    assert!(project.automatic_fixes);
+    assert!(!project.automatic_replies);
+    assert_eq!(snapshot.chats.len(), 1);
+    assert_eq!(snapshot.pull_requests[0].number, 12);
+    let allowed = AutomaticWork::Allowed;
+    assert_eq!(snapshot.plan_limits[0].automatic_work, allowed);
+    let (items, _) = store
+        .read(|tx| tx.items(&ChatId("chat-1".into()), None, 10))
+        .unwrap();
+    let message = UserMessage {
+        text: "Hej! 👋".into(),
+        sender: Sender::User,
+        delivery: Delivery::Delivered,
+    };
+    assert_eq!(items[0].content, ItemContent::UserMessage(message));
+    assert_eq!(snapshot.running_work, items[1..]);
+    // Numbers go on from before, but apps start over.
+    assert_eq!(snapshot.cursor.seq, 1);
+    assert_ne!(snapshot.cursor.log_id, LogId("log-1".into()));
 }
 
 #[test]
@@ -245,6 +317,8 @@ fn a_project_and_all_that_belongs_to_it_is_saved_and_announced() {
         ticket_id: None,
         pinned: false,
         archived: false,
+        automatic_fixes: true,
+        automatic_replies: false,
         created_at: 1,
         updated_at: 1,
     };
@@ -303,6 +377,7 @@ fn a_project_and_all_that_belongs_to_it_is_saved_and_announced() {
         details: None,
         problem: None,
         merge: None,
+        fix: None,
         updated_at: 1,
     };
     let terminal = Terminal {
@@ -320,12 +395,26 @@ fn a_project_and_all_that_belongs_to_it_is_saved_and_announced() {
         agent_id: AgentId("fake".into()),
         limits: vec![],
         uses_paid_extra: false,
+        automatic_work: AutomaticWork::Allowed,
         read_at: 1,
     };
     let service = Service {
         id: ServiceId::GitHub,
         state: ServiceState::Connected,
         account: None,
+    };
+    let decision = Decision {
+        id: DecisionId("decision".into()),
+        kind: DecisionKind::FixesFailed,
+        text: "Try again?".into(),
+        details: None,
+        quote: None,
+        options: vec![],
+        project_id: Some(project_id.clone()),
+        task_id: Some(task_id.clone()),
+        pull_request_id: Some(pull.id.clone()),
+        created_at: 1,
+        state: DecisionState::Open,
     };
     let start = store.read(|tx| tx.latest_seq()).unwrap();
     store
@@ -343,6 +432,7 @@ fn a_project_and_all_that_belongs_to_it_is_saved_and_announced() {
                 tx.put_ticket(&ticket, "What to do")?;
                 tx.put_worktree(&worktree)?;
                 tx.put_pull_request(&pull)?;
+                tx.put_decision(&decision)?;
                 tx.put_terminal(&terminal)?;
                 tx.put_plan_limits(&limits)?;
                 tx.put_service(&service)?;
@@ -359,6 +449,7 @@ fn a_project_and_all_that_belongs_to_it_is_saved_and_announced() {
     assert_eq!(snapshot.tickets, [ticket]);
     assert_eq!(snapshot.worktrees, std::slice::from_ref(&worktree));
     assert_eq!(snapshot.pull_requests, [pull]);
+    assert_eq!(snapshot.open_decisions, std::slice::from_ref(&decision));
     assert_eq!(snapshot.terminals, std::slice::from_ref(&terminal));
     assert_eq!(snapshot.plan_limits, [limits]);
     // Linear was never checked, and is listed all the same.
@@ -369,13 +460,17 @@ fn a_project_and_all_that_belongs_to_it_is_saved_and_announced() {
         .iter()
         .map(|event| serde_json::to_value(&event.change).unwrap()["type"].to_string())
         .collect();
-    assert_eq!(kinds.len(), 10);
+    assert_eq!(kinds.len(), 11);
 
     store
         .write(|tx| {
             tx.put_worktree(&Worktree {
                 state: WorktreeState::Removed,
                 ..worktree
+            })?;
+            tx.put_decision(&Decision {
+                state: DecisionState::Withdrawn,
+                ..decision
             })?;
             tx.put_terminal(&Terminal {
                 state: TerminalState::Closed,
@@ -385,4 +480,5 @@ fn a_project_and_all_that_belongs_to_it_is_saved_and_announced() {
         .unwrap();
     let snapshot = store.read(|tx| tx.snapshot()).unwrap();
     assert!(snapshot.worktrees.is_empty() && snapshot.terminals.is_empty());
+    assert!(snapshot.open_decisions.is_empty());
 }

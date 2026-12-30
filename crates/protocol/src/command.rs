@@ -2,9 +2,10 @@ use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
 use crate::{
-    AgentId, Answer, ChatId, DeviceId, Item, ItemId, MergeMethod, ProjectId, PullRequestId,
-    RepositoryId, Request, RequestId, Secret, TaskClosure, TaskId, TerminalId, TerminalPlace,
-    Ticket, TicketId, Timestamp, Turn, WorktreeId,
+    AgentId, Answer, ChangedFiles, ChangesPlace, ChatId, DecisionId, DeviceId, FileChange, Item,
+    ItemId, MergeMethod, ProjectId, PullRequestId, RepositoryId, Request, RequestId, SearchResults,
+    Secret, TaskClosure, TaskId, TerminalId, TerminalPlace, Ticket, TicketId, Timestamp, Turn,
+    WorktreeId,
 };
 
 /// Something the client wants done.
@@ -18,7 +19,11 @@ pub enum Command {
     SendMessage(SendMessage),
     Interrupt(Interrupt),
     AnswerRequest(AnswerRequest),
+    SwitchAgent(SwitchAgent),
+    AnswerDecision(AnswerDecision),
+    ContinueAutomaticWork(ContinueAutomaticWork),
     RemoveDevice(RemoveDevice),
+    EditSettings(EditSettings),
     CreateProject(CreateProject),
     EditProject(EditProject),
     AddRepository(AddRepository),
@@ -47,8 +52,9 @@ pub enum Command {
 #[serde(rename_all = "camelCase")]
 pub struct CreateChat {
     pub agent_id: AgentId,
-    /// An absolute path on the server. A chat in a task gets the task's folder instead.
-    pub folder: String,
+    /// A path on the server. The start folder when missing. A chat in a task gets the
+    /// task's folder instead.
+    pub folder: Option<String>,
     /// Taken from the first message when missing.
     pub title: Option<String>,
     /// Missing for a quick chat.
@@ -98,12 +104,51 @@ pub struct AnswerRequest {
     pub answer: Answer,
 }
 
+/// Gives the chat to another agent, which gets a short account of it so far.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SwitchAgent {
+    pub chat_id: ChatId,
+    /// The current agent takes back a switch that has not happened yet.
+    pub agent_id: AgentId,
+    /// Interrupts the running turn. Otherwise the switch waits for its end.
+    pub interrupt: bool,
+}
+
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnswerDecision {
+    pub decision_id: DecisionId,
+    pub option_id: String,
+}
+
+/// Goes on until the limit resets, although the plan with this agent is used up. That
+/// can cost extra.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContinueAutomaticWork {
+    pub agent_id: AgentId,
+}
+
 /// Removes a paired device and cuts its connections.
 #[typeshare]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoveDevice {
     pub device_id: DeviceId,
+}
+
+/// Changes only what is given.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditSettings {
+    /// A path on the server.
+    pub start_folder: Option<String>,
+    pub default_agent_id: Option<AgentId>,
 }
 
 /// Also creates the project's own chat.
@@ -130,6 +175,8 @@ pub struct EditProject {
     pub agent_id: Option<AgentId>,
     pub pinned: Option<bool>,
     pub archived: Option<bool>,
+    pub automatic_fixes: Option<bool>,
+    pub automatic_replies: Option<bool>,
 }
 
 #[typeshare]
@@ -360,6 +407,10 @@ pub enum Query {
     ChatItems(ChatItemsQuery),
     Devices,
     FindTickets(FindTicketsQuery),
+    FindFolders(FindFoldersQuery),
+    ChangedFiles(ChangedFilesQuery),
+    FileChange(FileChangeQuery),
+    Search(SearchQuery),
 }
 
 /// Asks for the newest items of a chat, or for those before a position.
@@ -386,6 +437,48 @@ pub struct FindTicketsQuery {
     pub limit: u32,
 }
 
+/// Suggests folders while the user types. Other results can arrive before this one.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FindFoldersQuery {
+    /// Completes a path that starts with `/` or `~`. Anything else is searched for by name
+    /// below the start folder. Empty lists what is in the start folder.
+    pub text: String,
+    /// Leaves out other folders. While a path is typed, repositories come first instead.
+    pub repositories_only: bool,
+    /// The server may return fewer.
+    pub limit: u32,
+}
+
+/// Lists what changed. Other results can arrive before this one.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangedFilesQuery {
+    pub place: ChangesPlace,
+}
+
+/// Reads what changed in one file. Other results can arrive before this one.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileChangeQuery {
+    pub place: ChangesPlace,
+    /// The file's path now, or the one it had when it is deleted.
+    pub path: String,
+}
+
+/// Searches everything on this server, also archived chats.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchQuery {
+    pub text: String,
+    /// The server may return fewer.
+    pub limit: u32,
+}
+
 #[typeshare]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "camelCase")]
@@ -393,6 +486,10 @@ pub enum QueryOutcome {
     ChatItems(ChatItems),
     Devices(Devices),
     Tickets(Tickets),
+    Folders(Folders),
+    ChangedFiles(ChangedFiles),
+    FileChange(FileChange),
+    SearchResults(SearchResults),
     Failed(Failure),
 }
 
@@ -429,6 +526,24 @@ pub struct Device {
     pub last_used_at: Option<Timestamp>,
     /// This is the device that asked.
     pub is_this_device: bool,
+}
+
+/// Best match first.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Folders {
+    pub folders: Vec<Folder>,
+}
+
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Folder {
+    /// The whole path, without `~`.
+    pub path: String,
+    /// A git repository starts here.
+    pub is_repository: bool,
 }
 
 /// Best match first.

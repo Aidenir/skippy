@@ -2,10 +2,10 @@ use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
 use crate::{
-    AttachTerminal, Chat, ChatId, Command, CommandId, CommandOutcome, DetachTerminal, Hello, Item,
-    ItemId, LogId, Pair, Paired, PlanLimits, Project, ProjectTask, PullRequest, Query, QueryId,
-    QueryOutcome, Refused, Repository, Request, Service, SignIn, Terminal, TerminalDetached,
-    Ticket, Timestamp, Turn, Welcome, Worktree,
+    AttachTerminal, Chat, ChatId, Command, CommandId, CommandOutcome, Decision, DetachTerminal,
+    Hello, Item, ItemId, LogId, Pair, Paired, PlanLimits, Project, ProjectTask, PullRequest, Query,
+    QueryId, QueryOutcome, Refused, Repository, Request, ServerSettings, Service, SignIn, Terminal,
+    TerminalDetached, Ticket, Timestamp, Turn, Welcome, Worktree,
 };
 
 /// Everything a client can send.
@@ -70,6 +70,9 @@ pub struct Snapshot {
     pub chats: Vec<Chat>,
     pub running_turns: Vec<Turn>,
     pub open_requests: Vec<Request>,
+    pub open_decisions: Vec<Decision>,
+    /// The subagents and shells that are running, in all chats.
+    pub running_work: Vec<Item>,
     pub projects: Vec<Project>,
     pub repositories: Vec<Repository>,
     pub tasks: Vec<ProjectTask>,
@@ -83,6 +86,7 @@ pub struct Snapshot {
     /// One for each agent that reports limits.
     pub plan_limits: Vec<PlanLimits>,
     pub services: Vec<Service>,
+    pub settings: ServerSettings,
 }
 
 /// One numbered change. Numbers only go up, but can skip.
@@ -106,6 +110,7 @@ pub enum Change {
     Item(Item),
     TextAppended(TextAppended),
     Request(Request),
+    Decision(Decision),
     Project(Project),
     Repository(Repository),
     Task(ProjectTask),
@@ -115,6 +120,7 @@ pub enum Change {
     Terminal(Terminal),
     PlanLimits(PlanLimits),
     Service(Service),
+    Settings(ServerSettings),
 }
 
 /// Adds to the text of a message or thought, or to the output of a shell.

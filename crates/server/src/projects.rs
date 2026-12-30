@@ -12,6 +12,7 @@ use skipper_protocol::{
 
 use crate::chats::{Affected, failed, short_title};
 use crate::driver::Drivers;
+use crate::folders::expand;
 use crate::git::find_checkout;
 use crate::paths::{DataDir, create_private_dir};
 use crate::store::{Tx, new_id, to_json};
@@ -120,6 +121,8 @@ impl Tx<'_> {
             ticket_id: command.ticket_id.clone(),
             pinned: false,
             archived: false,
+            automatic_fixes: true,
+            automatic_replies: false,
             created_at: self.now,
             updated_at: self.now,
         };
@@ -165,6 +168,10 @@ impl Tx<'_> {
             project.agent_id = agent_id.clone();
         }
         project.pinned = command.pinned.unwrap_or(project.pinned);
+        project.automatic_fixes = command.automatic_fixes.unwrap_or(project.automatic_fixes);
+        project.automatic_replies = command
+            .automatic_replies
+            .unwrap_or(project.automatic_replies);
         let mut affected = Vec::new();
         if let Some(archived) = command.archived
             && archived != project.archived
@@ -274,7 +281,8 @@ impl Tx<'_> {
 }
 
 fn checkout(folder: &str) -> Option<crate::git::Checkout> {
-    let folder = Path::new(folder);
+    let folder = expand(folder);
+    let folder = Path::new(&folder);
     if !folder.is_absolute() {
         return None;
     }

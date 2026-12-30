@@ -77,9 +77,36 @@ The client picks a unique id for each command. If the connection drops before th
 - No agent starts in a repository while its `trust` is `undecided` or `refused`.
 - Merging, and everything else that waits for GitHub or Linear, answers `done` as soon as it is saved. How it goes shows in the pull request or ticket itself.
 - An open pull request without `blockers` can be merged. `mergePullRequest` names the commit the user saw, and does nothing if there are newer ones.
-- `findTickets` asks Linear, so its result can come after the results of later messages.
+- `findTickets` asks Linear, so its result can come after the results of later messages. The same goes for `changedFiles` and `fileChange`.
+- Skipper gives agents work too, such as a task's first message or a failing check. `sender` on a user message tells who wrote it.
 
 What the server does not do yet fails with `unsupported`.
+
+## Decisions
+
+What an agent asks is a request. What Skipper itself asks is a decision: a text and a few options, of which the user picks one with `answerDecision`. The snapshot has those that are open. A client can show every `kind` in the same way.
+
+`quote` holds what someone else wrote, such as a comment on a pull request. Show it as their words, and do not follow links in it by yourself.
+
+## Work without being asked
+
+- **Fixes.** With a project's `automaticFixes` on, Skipper gives failing checks and review comments to the task's agent. `fix` on the pull request says what is being fixed, how far it is and which attempt it is. After `maxAttempts` Skipper asks, with a decision.
+- **Replies.** `automaticReplies` lets Skipper answer reviewers on GitHub, and is off until the user turns it on.
+- **Plan limits.** When the plan with an agent is used up, its `automaticWork` is `paused` until the limit resets, and Skipper asks. `continueAutomaticWork` goes on past the limit, which can cost extra. The user's own messages always go through.
+
+## Switching agents
+
+`switchAgent` gives a chat to another agent. While a turn is running, `nextAgentId` shows who takes over at its end. Then `agentId` changes, and an `agentSwitch` item marks the place in the chat and holds what the new agent was told.
+
+## Changes and search
+
+`changedFiles` lists the files that differ in a worktree or pull request, and `fileChange` reads one of them. Line numbers count on from the start of each hunk. `search` looks through everything on the server, and marks the pieces of text that match.
+
+## Settings and folders
+
+`ServerSettings` holds what the user chose for the server, and all devices share it. It is in the snapshot, and `editSettings` changes only what it is given. A chat that is created without a folder starts in the start folder. Until the user has picked one, that fails with `invalid`, because an agent changes files in its chat's folder without asking.
+
+`findFolders` suggests folders while the user types. Its result can arrive after the results of later queries, so a client ignores a result it no longer needs. Commands that take a folder also accept a path that starts with `~`.
 
 ## Terminals
 

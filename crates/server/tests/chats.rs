@@ -201,7 +201,7 @@ async fn chats_are_checked_named_paged_and_archived() {
     ] {
         let create = Command::CreateChat(CreateChat {
             agent_id: AgentId(agent.into()),
-            folder,
+            folder: Some(folder),
             title: None,
             project_id: None,
             task_id: None,

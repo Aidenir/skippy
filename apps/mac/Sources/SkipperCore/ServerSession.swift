@@ -195,7 +195,7 @@ public final class ServerSession {
         case .textAppended(let change): timelines[change.chatId]?.timeline?.append(change)
         // The app does not show these yet.
         case .project, .repository, .task, .ticket, .pullRequest, .worktree, .terminal,
-            .planLimits, .service:
+            .planLimits, .service, .decision, .settings:
             break
         }
     }

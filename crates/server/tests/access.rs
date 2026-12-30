@@ -230,6 +230,36 @@ async fn removing_a_device_cuts_it_off_at_once() {
     assert_eq!(wire.receive().await, Some(refused));
 }
 
+#[tokio::test]
+async fn a_removed_device_gets_no_answer_without_subscribing_either() {
+    let server = TestServer::start(10);
+    let device = server.pair().await;
+    let link = server.link().await;
+    let mut wire = Wire::open(&link).await;
+    let hello = wire.hello().await;
+    wire.send(&device.sign_in(&hello.challenge, &link.fingerprint))
+        .await;
+    let welcome = wire.receive().await;
+    assert!(matches!(welcome, Some(ServerMessage::Welcome(_))));
+
+    let removed = server.command_line(&["remove-device", &device.id.0]);
+    assert!(removed.is_some());
+    // This one is answered without a look in the database.
+    let query = ClientMessage::Query(QueryCall {
+        id: QueryId("folders".into()),
+        query: Query::FindFolders(FindFoldersQuery {
+            text: "/".into(),
+            repositories_only: false,
+            limit: 10,
+        }),
+    });
+    wire.send(&query).await;
+    let refused = ServerMessage::Refused(Refused {
+        reason: RefusedReason::DeviceRemoved,
+    });
+    assert_eq!(wire.receive().await, Some(refused));
+}
+
 /// Sends raw HTTP and returns everything that comes back.
 async fn http(address: &str, request: &str) -> String {
     let (mut stream, _) = open_tls(address).await;

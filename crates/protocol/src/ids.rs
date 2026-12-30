@@ -97,6 +97,12 @@ pub struct WorktreeId(pub String);
 #[serde(transparent)]
 pub struct TerminalId(pub String);
 
+/// Identifies something Skipper asked the user.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct DecisionId(pub String);
+
 /// A key or password on its way to the server. It is never logged, and the server never
 /// sends one.
 #[typeshare]

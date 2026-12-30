@@ -185,6 +185,9 @@ extension Timeline {
             case .userMessage(let message): row = .userMessage(item, message)
             case .shell(let shell): row = .shell(item, shell)
             case .notice(let notice): row = .notice(item, notice)
+            case .agentSwitch(let change):
+                let text = "\(change.to) took over from \(change.from)."
+                row = .notice(item, Notice(level: .info, text: text))
             case .subagent(let subagent):
                 row = .subagent(
                     item, subagent, Self.rows(under: item.id, in: children, followedBy: [:], depth: depth + 1))
