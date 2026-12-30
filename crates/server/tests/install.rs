@@ -14,7 +14,7 @@ use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use skipper_protocol::*;
 use skipper_server::background::Service;
-use skipper_server::install::{Installer, Outcome};
+use skipper_server::install::{Installer, Outcome, version_of};
 use skipper_server::paths::DataDir;
 
 const SERVER: &str = env!("CARGO_BIN_EXE_skipper-server");
@@ -224,6 +224,24 @@ async fn only_newer_versions_are_installed() {
     assert!(machine.install(&other).is_err());
     assert_eq!(machine.current(), "1.0.0");
     assert!(machine.dir.is_locked().unwrap());
+}
+
+#[test]
+fn a_program_that_is_still_open_for_writing_gets_a_moment() {
+    let folder = tempfile::tempdir().unwrap();
+    let program = folder.path().join("server");
+    std::fs::write(&program, "#!/bin/sh\necho skipper-server 1.0.0\n").unwrap();
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let writer = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&program)
+        .unwrap();
+    let closing = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        drop(writer);
+    });
+    assert_eq!(version_of(&program).unwrap().to_string(), "1.0.0");
+    closing.join().unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread")]

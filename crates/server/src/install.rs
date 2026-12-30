@@ -29,6 +29,8 @@ const PROGRAM: &str = "skipper-server";
 const POLL: Duration = Duration::from_millis(50);
 /// How long an old server gets to stop, or to come back.
 const STOP_PATIENCE: Duration = Duration::from_secs(30);
+/// How long a new program may still be open for writing.
+const WRITER_PATIENCE: Duration = Duration::from_secs(5);
 /// How long a server on trial waits for an installer that may be gone. Longer than an
 /// installer takes to decide.
 const TRIAL_LIMIT: Duration = Duration::from_secs(60);
@@ -420,10 +422,21 @@ impl Trial {
 
 /// Runs the program to ask for its version.
 pub fn version_of(program: &Path) -> Result<Version> {
-    let output = Command::new(program)
-        .arg("--version")
-        .output()
-        .with_context(|| format!("could not run {}", program.display()))?;
+    let deadline = Instant::now() + WRITER_PATIENCE;
+    let output = loop {
+        match Command::new(program).arg("--version").output() {
+            // Something still has the program open for writing. That can be a process which
+            // only just started, and holds the files of the one that wrote the program.
+            Err(error)
+                if error.kind() == ErrorKind::ExecutableFileBusy && Instant::now() < deadline =>
+            {
+                std::thread::sleep(POLL);
+            }
+            output => {
+                break output.with_context(|| format!("could not run {}", program.display()))?;
+            }
+        }
+    };
     let text = String::from_utf8_lossy(&output.stdout);
     text.trim()
         .strip_prefix(PROGRAM)
