@@ -136,7 +136,8 @@ impl Tx<'_> {
         let busy = self
             .task_chats(task_id)?
             .into_iter()
-            .any(|chat| matches!(chat.status, ChatStatus::Working | ChatStatus::NeedsYou));
+            .any(|chat| matches!(chat.status, ChatStatus::Working | ChatStatus::NeedsYou))
+            || self.has_running_terminal_in(&worktree.folder)?;
         let unwanted = self.exists(
             "SELECT 1 FROM worktrees WHERE id = ?1 AND unwanted",
             [&worktree.id.0],

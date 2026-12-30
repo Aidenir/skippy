@@ -9,17 +9,20 @@ publish.workspace = true
 default-run = "skipper-server"
 
 [dependencies]
+alacritty_terminal = { version = "0.26", default-features = false }
 anyhow = "1"
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 getrandom = "0.4"
-nix = { version = "0.31", features = ["process", "signal"] }
+nix = { version = "0.31", features = ["process", "signal", "user"] }
 p256 = { version = "0.14", features = ["ecdsa"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "system-proxy"] }
 rpassword = "8"
 rusqlite = { version = "0.44", features = ["bundled"] }
+rustix = { version = "1", features = ["process", "termios"] }
+rustix-openpty = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"

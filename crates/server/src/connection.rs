@@ -6,10 +6,10 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use skipper_protocol::{
-    ClientMessage, CommandCall, CommandOutcome, CommandResult, Cursor, DetachReason, DeviceId,
-    Failure, FailureReason, Hello, OLDEST_PROTOCOL_VERSION, PROTOCOL_VERSION, Paired, QueryCall,
-    QueryOutcome, QueryResult, Refused, RefusedReason, ServerMessage, SignIn, TerminalDetached,
-    TerminalFrame, Welcome,
+    ClientMessage, CommandCall, CommandOutcome, CommandResult, Cursor, DeviceId, Failure,
+    FailureReason, Hello, OLDEST_PROTOCOL_VERSION, PROTOCOL_VERSION, Paired, QueryCall,
+    QueryOutcome, QueryResult, Refused, RefusedReason, ServerMessage, SignIn, TerminalFrame,
+    Welcome,
 };
 use tokio::sync::OwnedSemaphorePermit;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
@@ -19,6 +19,7 @@ use crate::access::random_text;
 use crate::listener::Socket;
 use crate::runner::Server;
 use crate::store::Tx;
+use crate::terminals::attachments::{Attachments, TerminalNews};
 
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(30);
 const SEND_TIMEOUT: Duration = Duration::from_secs(30);
@@ -56,6 +57,7 @@ impl Connection {
             device: device.clone(),
             seen: None,
             subscribed: false,
+            terminals: Attachments::new(),
         }
         .run()
         .await;
@@ -153,6 +155,7 @@ struct SignedIn {
     /// The last event sent. Missing until the client has subscribed.
     seen: Option<u64>,
     subscribed: bool,
+    terminals: Attachments,
 }
 
 impl SignedIn {
@@ -172,8 +175,13 @@ impl SignedIn {
                         Some(Ok(Message::Text(text))) => serde_json::from_str(&text).ok(),
                         Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
                         Some(Ok(Message::Binary(frame))) => match TerminalFrame::decode(&frame) {
-                            // The terminal may have ended while this was on its way.
-                            Some(TerminalFrame::Input { .. }) => continue,
+                            Some(TerminalFrame::Input { channel, bytes }) => {
+                                if !server.store.read(|tx| tx.is_paired(&self.device))? {
+                                    break Some(RefusedReason::DeviceRemoved);
+                                }
+                                self.terminals.input(channel, bytes);
+                                continue;
+                            }
                             _ => None,
                         },
                         Some(Ok(Message::Frame(_))) => None,
@@ -192,6 +200,18 @@ impl SignedIn {
                         break Some(RefusedReason::DeviceRemoved);
                     }
                 }
+                news = self.terminals.next() => match news {
+                    TerminalNews::Output(frame) => {
+                        self.connection
+                            .send_raw(Message::binary(TerminalFrame::Output(frame).encode()))
+                            .await?;
+                    }
+                    TerminalNews::Detached(detached) => {
+                        self.connection
+                            .send(&ServerMessage::TerminalDetached(detached))
+                            .await?;
+                    }
+                },
                 _ = checks.tick() => {
                     // Devices can also be removed by the command line program.
                     if !server.store.read(|tx| tx.is_paired(&self.device))? {
@@ -237,28 +257,21 @@ impl SignedIn {
             ClientMessage::Command(call) => self.command(call).await,
             ClientMessage::Query(call) => self.query(call).await,
             ClientMessage::AttachTerminal(attach) => {
-                self.detached(attach.channel, DetachReason::Unsupported)
-                    .await
+                let server = &self.connection.server;
+                if !server.store.read(|tx| tx.is_paired(&self.device))? {
+                    return Ok(Err(RefusedReason::DeviceRemoved));
+                }
+                self.terminals.attach(server, attach)?;
+                Ok(Ok(()))
             }
             ClientMessage::DetachTerminal(detach) => {
-                self.detached(detach.channel, DetachReason::Requested).await
+                self.terminals.detach(detach.channel);
+                Ok(Ok(()))
             }
             ClientMessage::Subscribe(_) | ClientMessage::Pair(_) | ClientMessage::SignIn(_) => {
                 Ok(Err(RefusedReason::BadMessage))
             }
         }
-    }
-
-    async fn detached(
-        &mut self,
-        channel: u32,
-        reason: DetachReason,
-    ) -> Result<Result<(), RefusedReason>> {
-        let detached = TerminalDetached { channel, reason };
-        self.connection
-            .send(&ServerMessage::TerminalDetached(detached))
-            .await?;
-        Ok(Ok(()))
     }
 
     async fn subscribe(&mut self, after: Option<Cursor>) -> Result<Result<(), RefusedReason>> {
@@ -313,6 +326,9 @@ impl SignedIn {
                 CommandOutcome::Failed(internal_failure())
             }
         };
+        if !matches!(outcome, CommandOutcome::Failed(_)) {
+            server.after_terminal_command(&call.command, &outcome).await;
+        }
         // The client sees what a command changed before it sees the result.
         if self.seen.is_some() && !self.send_new_events().await? {
             return Ok(Err(RefusedReason::DeviceRemoved));

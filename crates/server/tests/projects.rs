@@ -3,6 +3,7 @@
 mod common;
 
 use std::path::Path;
+use std::time::Duration;
 
 use common::repository::{git, repository};
 use common::{App, Client, TestServer};
@@ -216,7 +217,27 @@ async fn a_task_is_worked_on_in_its_own_worktree() {
     git(folder, &["add", "."]);
     git(folder, &["commit", "-q", "-m", "Add a form"]);
     git(folder, &["push", "-q", "origin", "HEAD"]);
+    let open = Command::OpenTerminal(OpenTerminal {
+        place: TerminalPlace::Worktree(worktree.id.clone()),
+        columns: 80,
+        rows: 24,
+    });
+    let CommandOutcome::TerminalOpened(opened) = set.client.command(open).await else {
+        panic!("the terminal did not open");
+    };
+    let terminal = &set.client.app.terminals[&opened.terminal_id];
+    assert_eq!(terminal.folder, worktree.folder);
+    assert_eq!(terminal.task_id.as_ref(), Some(&task));
     set.close(&task, Some(TaskClosure::Done)).await;
+    // Not while the user is in there.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    set.client.query(Query::Devices).await;
+    let state = &set.client.app.worktrees[&worktree.id].state;
+    assert_eq!(*state, WorktreeState::Ready);
+    let close = Command::CloseTerminal(CloseTerminal {
+        terminal_id: opened.terminal_id,
+    });
+    assert_eq!(set.client.command(close).await, CommandOutcome::Done);
     set.client.worktree_in(&task, WorktreeState::Removed).await;
     assert!(!folder.exists());
 }

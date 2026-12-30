@@ -6,6 +6,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
+use serde::Serialize;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncSeekExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
@@ -15,6 +16,7 @@ use crate::driver::Launch;
 use crate::holder::{Exit, FromHolder, HolderFiles, ToHolder};
 use crate::identity::write_private;
 use crate::paths::{create_private_dir, lock_file};
+use crate::terminals::holder::TerminalLaunch;
 
 const START_TIMEOUT: Duration = Duration::from_secs(15);
 const MAX_BATCH: u64 = 1024 * 1024;
@@ -27,10 +29,28 @@ pub struct Holders {
 
 impl Holders {
     pub fn start(&self, files: &HolderFiles, launch: &Launch) -> Result<Child> {
+        self.start_as("hold", files, launch)
+    }
+
+    /// Starts the holder of a terminal.
+    pub(crate) fn start_terminal(
+        &self,
+        files: &HolderFiles,
+        launch: &TerminalLaunch,
+    ) -> Result<Child> {
+        self.start_as("hold-terminal", files, launch)
+    }
+
+    fn start_as(
+        &self,
+        action: &str,
+        files: &HolderFiles,
+        launch: &impl Serialize,
+    ) -> Result<Child> {
         create_private_dir(&files.0)?;
         write_private(&files.launch(), &serde_json::to_string(launch)?)?;
         Command::new(&self.program)
-            .arg("hold")
+            .arg(action)
             .arg(&files.0)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -49,32 +69,13 @@ pub struct Link {
 impl Link {
     /// Connects to a holder. Returns nothing when it is gone, or never came up.
     /// From then on it can no longer start either.
-    pub async fn connect(files: &HolderFiles, mut started: Option<Child>) -> Result<Option<Self>> {
-        let deadline = Instant::now() + START_TIMEOUT;
-        loop {
-            if let Ok(stream) = UnixStream::connect(files.socket()).await {
-                let (reader, writer) = stream.into_split();
-                let lines = BufReader::new(reader).lines();
-                return Ok(Some(Self { lines, writer }));
-            }
-            let still_starting = match &mut started {
-                Some(child) => child.try_wait()?.is_none() && Instant::now() < deadline,
-                None => false,
-            };
-            if !still_starting
-                && (!files.0.exists() || {
-                    // Holding the lock while removing the file rules out a late start.
-                    let lock = lock_file(&files.lock())?;
-                    if lock.is_some() {
-                        let _ = std::fs::remove_file(files.launch());
-                    }
-                    lock.is_some()
-                })
-            {
-                return Ok(None);
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+    pub async fn connect(files: &HolderFiles, started: Option<Child>) -> Result<Option<Self>> {
+        let Some(stream) = open_socket(files, started).await? else {
+            return Ok(None);
+        };
+        let (reader, writer) = stream.into_split();
+        let lines = BufReader::new(reader).lines();
+        Ok(Some(Self { lines, writer }))
     }
 
     pub async fn send(&mut self, message: &ToHolder) -> Result<()> {
@@ -86,6 +87,36 @@ impl Link {
     pub async fn next(&mut self) -> Option<FromHolder> {
         let line = self.lines.next_line().await.ok()??;
         serde_json::from_str(&line).ok()
+    }
+}
+
+/// `started` is the holder that was just started, if this follows on that.
+pub(crate) async fn open_socket(
+    files: &HolderFiles,
+    mut started: Option<Child>,
+) -> Result<Option<UnixStream>> {
+    let deadline = Instant::now() + START_TIMEOUT;
+    loop {
+        if let Ok(stream) = UnixStream::connect(files.socket()).await {
+            return Ok(Some(stream));
+        }
+        let still_starting = match &mut started {
+            Some(child) => child.try_wait()?.is_none() && Instant::now() < deadline,
+            None => false,
+        };
+        if !still_starting
+            && (!files.0.exists() || {
+                // Holding the lock while removing the file rules out a late start.
+                let lock = lock_file(&files.lock())?;
+                if lock.is_some() {
+                    let _ = std::fs::remove_file(files.launch());
+                }
+                lock.is_some()
+            })
+        {
+            return Ok(None);
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 

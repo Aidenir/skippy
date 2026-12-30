@@ -95,6 +95,10 @@ Each binary frame holds:
 | The rest | The terminal's own bytes |
 
 - To attach again, the client gives the position after the last byte it has as `after`, and gets the rest. The server can also start over with a reset: the client empties its screen, and the bytes that follow draw it again. The position can then skip ahead.
+- A redraw counts like any other output: the position after it is its position plus its length.
+- The server answers the questions that programs ask the terminal, such as where the cursor is. A client must not answer them too.
+- A terminal has one size, which the last `resizeTerminal` decides. A client that shows a terminal sends its own size first and attaches after that, because a redraw is made for the size at that moment.
+- When the shell ends, a client that attaches gets the last screen, and then `terminalDetached`.
 - Input is not repeated after a lost connection, because nobody can tell whether it arrived. Input for a channel that is not attached is ignored.
 - `terminalDetached` says that nothing more comes on a channel. The client can then use its number again.
 - `TerminalFrame` in Rust and in Swift reads and writes these frames.

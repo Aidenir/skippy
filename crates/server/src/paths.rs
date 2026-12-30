@@ -17,6 +17,7 @@ impl DataDir {
         let path = path.canonicalize()?;
         create_private_dir(&path.join("agents"))?;
         create_private_dir(&path.join("backups"))?;
+        create_private_dir(&path.join("terminals"))?;
         create_private_dir(&path.join("work"))?;
         Ok(Self(path))
     }
@@ -61,6 +62,10 @@ impl DataDir {
 
     pub fn agent(&self, session_id: &str) -> PathBuf {
         self.0.join("agents").join(session_id)
+    }
+
+    pub fn terminals(&self) -> PathBuf {
+        self.0.join("terminals")
     }
 
     /// Where the project's own chat works.

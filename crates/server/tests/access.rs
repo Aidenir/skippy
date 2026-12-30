@@ -304,36 +304,11 @@ async fn what_is_not_built_yet_says_so() {
     let server = TestServer::start(5);
     let device = server.pair().await;
     let mut client = server.connect(&device, App::default()).await;
-    for command in [
-        Command::OpenTerminal(OpenTerminal {
-            place: TerminalPlace::Folder("/".into()),
-            columns: 80,
-            rows: 24,
-        }),
-        Command::ConnectLinear(ConnectLinear {
-            api_key: Secret("example".into()),
-        }),
-    ] {
-        let CommandOutcome::Failed(failure) = client.command(command).await else {
-            panic!("it worked");
-        };
-        assert_eq!(failure.reason, FailureReason::Unsupported);
-    }
-
-    // Bytes for a terminal that is gone are ignored, because they can cross its end.
-    client
-        .wire
-        .send_raw(Message::binary(terminal_input()))
-        .await;
-    client
-        .wire
-        .send(&ClientMessage::AttachTerminal(AttachTerminal {
-            terminal_id: TerminalId("1".into()),
-            channel: 7,
-            after: None,
-        }))
-        .await;
-    client.until(|app| !app.detached.is_empty()).await;
-    assert_eq!(client.app.detached[0].channel, 7);
-    assert_eq!(client.app.detached[0].reason, DetachReason::Unsupported);
+    let command = Command::ConnectLinear(ConnectLinear {
+        api_key: Secret("example".into()),
+    });
+    let CommandOutcome::Failed(failure) = client.command(command).await else {
+        panic!("it worked");
+    };
+    assert_eq!(failure.reason, FailureReason::Unsupported);
 }

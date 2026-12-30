@@ -70,6 +70,12 @@ enum Action {
     /// Own one agent. The server starts this by itself.
     #[command(hide = true)]
     Hold { folder: PathBuf },
+    /// Own one terminal. The server starts this by itself.
+    #[command(hide = true)]
+    HoldTerminal { folder: PathBuf },
+    /// Run a shell in the terminal that is the input. The holder starts this by itself.
+    #[command(hide = true)]
+    BecomeShell { shell: PathBuf },
     /// Give an agent Skipper's tools. The agent starts this by itself.
     #[command(hide = true)]
     Tools { socket: PathBuf },
@@ -96,6 +102,15 @@ fn main() -> Result<()> {
             .enable_all()
             .build()?
             .block_on(skipper_server::holder::run(folder));
+    }
+    if let Action::HoldTerminal { folder } = &arguments.action {
+        return tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?
+            .block_on(skipper_server::terminals::holder::run(folder));
+    }
+    if let Action::BecomeShell { shell } = &arguments.action {
+        return skipper_server::terminals::shell::become_shell(shell);
     }
     if let Action::Tools { socket } = &arguments.action {
         return skipper_server::tools_program::run(socket);
@@ -127,7 +142,10 @@ fn main() -> Result<()> {
             Ok(())
         }
         Action::Linear { action } => linear(&dir, action),
-        Action::Hold { .. } | Action::Tools { .. } => Ok(()),
+        Action::Hold { .. }
+        | Action::HoldTerminal { .. }
+        | Action::BecomeShell { .. }
+        | Action::Tools { .. } => Ok(()),
     }
 }
 
@@ -201,6 +219,7 @@ async fn run(
         UnixListener::bind(&tools).context("could not listen for agents")?,
     ));
     server.resume_all()?;
+    server.resume_terminals()?;
     tokio::spawn(back_up_daily(server.clone()));
     tokio::spawn(look_after_worktrees(server.clone()));
 
