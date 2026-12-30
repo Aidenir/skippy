@@ -13,6 +13,7 @@ use crate::driver::Drivers;
 use crate::paths::{DataDir, create_private_dir};
 use crate::projects::{no_agent, no_project};
 use crate::store::{Tx, new_id, to_json};
+use crate::tickets::marked;
 
 fn no_task() -> CommandOutcome {
     failed(FailureReason::NotFound, "That task does not exist.")
@@ -179,16 +180,19 @@ impl Tx<'_> {
 
     /// The first message to a task's agent.
     fn assignment(&self, task: &ProjectTask) -> Result<String> {
-        let mut text = task.title.clone();
+        // A title from Linear is not the user's own words, so it goes with the ticket's text.
+        let mut text = match &task.ticket_id {
+            Some(ticket) => format!("Work on {}.", self.ticket_name(ticket)?),
+            None => task.title.clone(),
+        };
         if !task.description.trim().is_empty() {
             text.push_str("\n\n");
             text.push_str(task.description.trim());
         }
-        let Some(ticket_id) = &task.ticket_id else {
-            return Ok(text);
-        };
-        if let Some(ticket) = self.ticket_for_agent(ticket_id)? {
-            text.push_str(&format!("\n\nThis is ticket {ticket}"));
+        if let Some(ticket) = &task.ticket_id {
+            let ticket = self.ticket_for_agent(ticket, &task.title)?;
+            text.push_str("\n\n");
+            text.push_str(&ticket.unwrap_or_else(|| marked(&task.title)));
         }
         Ok(text)
     }

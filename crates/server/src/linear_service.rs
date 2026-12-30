@@ -196,17 +196,6 @@ impl LinearService {
     }
 
     pub async fn find(&self, query: &FindTicketsQuery) -> Result<QueryOutcome> {
-        let services = self.store.read(|tx| tx.services())?;
-        let is_limited = services.iter().any(|service| {
-            service.id == ServiceId::Linear
-                && matches!(&service.state, ServiceState::LimitReached(limit)
-                    if limit.until.is_some_and(|until| until > now()))
-        });
-        if is_limited {
-            return Ok(not_found(
-                "Linear asked Skipper to wait. Try again in a few minutes.",
-            ));
-        }
         let Some(link) = self.syncer.link().await? else {
             return Ok(not_found("Skipper is not connected to Linear."));
         };

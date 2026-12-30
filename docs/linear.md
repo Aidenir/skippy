@@ -29,7 +29,7 @@ An app can send a key too, with `ConnectLinear`. It is checked and kept in the s
 - About once a minute the server asks for known tickets, and those directly below them, that changed since the last time. That is one request for up to 200 tickets, unless many changed.
 - Once an hour it reads all of them, because Linear does not report deleted tickets as changed.
 - Each time it asks for the last five minutes again. A change can otherwise be missed if Linear saved it while the last answer was on its way.
-- A ticket's text is written by other people. An agent has to get it marked as such.
+- A ticket's title, address and text are written by other people. Agents only get them inside `<ticket>`, with a warning. Elsewhere they see the ticket's key, also in the names of branches.
 
 ## Writing
 

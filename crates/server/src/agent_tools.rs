@@ -24,6 +24,7 @@ use crate::pull_requests::parse_url;
 use crate::runner::Server;
 use crate::store::Tx;
 use crate::tasks::NewTask;
+use crate::tickets::without_end;
 
 pub const KEY_VARIABLE: &str = "SKIPPER_TOOLS_KEY";
 
@@ -402,7 +403,15 @@ impl Tx<'_> {
         }
         let mut lines = Vec::new();
         for task in tasks {
-            let mut line = format!("- {} [{}] {}", task.id.0, in_words(task.status), task.title);
+            let title = match &task.ticket_id {
+                Some(ticket) => format!(
+                    "{}, in Linear: <ticket>{}</ticket>",
+                    self.ticket_name(ticket)?,
+                    without_end(&task.title)
+                ),
+                None => task.title.clone(),
+            };
+            let mut line = format!("- {} [{}] {title}", task.id.0, in_words(task.status));
             if let Some(parent) = &task.parent_id {
                 line.push_str(&format!(" (part of {})", parent.0));
             }
@@ -435,7 +444,11 @@ impl Tx<'_> {
         } else {
             PROJECT_INSTRUCTIONS.to_owned()
         };
-        instructions.push_str(&format!("\n\nThe project is called: {}\n", project.title));
+        instructions.push_str(&match &project.ticket_id {
+            // Its title is from Linear, so it only comes with the ticket's text.
+            Some(ticket) => format!("\n\nThe project is about {}.\n", self.ticket_name(ticket)?),
+            None => format!("\n\nThe project is called: {}\n", project.title),
+        });
         if repositories.is_empty() {
             instructions.push_str("It has no repositories.\n");
         } else {
@@ -450,15 +463,13 @@ impl Tx<'_> {
         if chat.task_id.is_none()
             && let Some(ticket) = &project.ticket_id
         {
-            instructions.push_str(&match self.ticket_for_agent(ticket)? {
-                Some(ticket) => format!(
-                    "\nThe project is about a ticket, and each of its subtickets is a task \
-                     already. If it has none, the ticket itself is the task. The ticket is {ticket}\n"
-                ),
-                None => "\nThe project is about a ticket in Linear that Skipper has not read \
-                         yet. Its subtickets become tasks by themselves.\n"
-                    .to_owned(),
-            });
+            instructions.push_str(
+                "\nEach subticket becomes a task by itself. A ticket without subtickets is one \
+                 task.\n",
+            );
+            if let Some(ticket) = self.ticket_for_agent(ticket, &project.title)? {
+                instructions.push_str(&format!("\n{ticket}\n"));
+            }
         }
         let key = self.create_tools_key(session)?;
         Ok(Some(ProjectStart {

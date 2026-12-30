@@ -192,6 +192,8 @@ async fn every_kind_of_failure_is_told_apart() {
             LinearError::Refused("INPUT_ERROR".into()),
         ),
     ] {
+        // A new one each time, because a limit holds for the ones that come after it.
+        let linear = Linear::new(&StandIn::key(), &stand_in.url).unwrap();
         stand_in.trouble(&[trouble]);
         assert_eq!(linear.account().await.unwrap_err(), expected);
     }
@@ -209,4 +211,17 @@ async fn every_kind_of_failure_is_told_apart() {
 
     let other = Linear::new(&Key::new("another").unwrap(), &stand_in.url).unwrap();
     assert_eq!(other.account().await.unwrap_err(), LinearError::BadKey);
+}
+
+#[tokio::test]
+async fn nothing_is_sent_before_linear_allows_it_again() {
+    let (stand_in, linear) = start().await;
+    let is_limited = |result| matches!(result, Err(LinearError::RateLimited(_)));
+    stand_in.trouble(&[Trouble::Answer(429, "RATELIMITED", Some(1))]);
+    assert!(is_limited(linear.find("one").await));
+    // The next request would work, but it is not sent, whoever asks.
+    assert!(is_limited(linear.clone().find("one").await));
+    assert_eq!(stand_in.count("Tickets"), 0);
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    linear.find("one").await.unwrap();
 }
