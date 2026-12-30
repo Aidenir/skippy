@@ -163,6 +163,27 @@ async fn finds_what_an_agent_opened_from_its_worktree() {
         created_at: 0,
     };
     let store = Store::open(&set.server.data_dir().join("skipper.db")).unwrap();
+    // Another task wanted the same branch before, and did not get it.
+    let create = Command::CreateTask(CreateTask {
+        project_id: set.project.clone(),
+        parent_id: None,
+        title: "Unlucky".into(),
+        description: String::new(),
+        ticket_id: None,
+    });
+    let CommandOutcome::TaskCreated(other) = set.client.command(create).await else {
+        panic!("the task was not created");
+    };
+    let failed = Worktree {
+        id: WorktreeId("before-one".into()),
+        task_id: Some(other.task_id),
+        folder: format!("{}/failed", worktree.folder),
+        state: WorktreeState::Failed(WorktreeFailure {
+            message: "It did not work.".into(),
+        }),
+        ..worktree.clone()
+    };
+    store.write(|tx| tx.put_worktree(&failed)).unwrap();
     store.write(|tx| tx.put_worktree(&worktree)).unwrap();
 
     set.github.change(2, |_| {});

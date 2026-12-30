@@ -45,7 +45,12 @@ impl Tx<'_> {
         for worktree in self.worktrees()? {
             let here = self.repository(&worktree.repository_id)?;
             let github = here.and_then(|here| here.github);
-            if worktree.branch == branch && github.as_ref() == Some(repository) {
+            // One that could not be made may have wanted the same branch.
+            let is_there = matches!(
+                worktree.state,
+                WorktreeState::Ready | WorktreeState::Kept(_)
+            );
+            if is_there && worktree.branch == branch && github.as_ref() == Some(repository) {
                 return worktree.task_id.map_or(Ok(None), |id| self.task(&id));
             }
         }

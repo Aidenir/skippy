@@ -233,7 +233,6 @@ impl PullRequestNode {
         }
     }
 
-    /// Who reviewed what decides, also where the repository has no rule about reviews.
     /// Whether someone else decides what is in it. Anyone can open a pull request in a
     /// public repository, also from a copy that the user cannot change.
     fn is_from_outside(&self) -> bool {
@@ -244,6 +243,7 @@ impl PullRequestNode {
         self.is_cross_repository && !is_own
     }
 
+    /// Who reviewed what decides, also where the repository has no rule about reviews.
     fn review_blocker(&self) -> Option<MergeBlocker> {
         let reviews = self.latest_opinionated_reviews.as_ref();
         let has = |state: &str| {
