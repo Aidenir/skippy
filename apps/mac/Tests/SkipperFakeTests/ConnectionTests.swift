@@ -103,6 +103,10 @@ private func wait(until condition: () -> Bool) async throws {
         let command = Command.answerRequest(AnswerRequest(requestId: request.id, answer: answer))
         #expect(await session.perform(command) == .done)
         try await wait { session.overview.openRequests.isEmpty }
+        try await wait {
+            session.timeline(for: chatId).timeline?.requests[request.id]?.state
+                == .answered(answer)
+        }
         guard case .failed(let failure) = await session.perform(command) else {
             Issue.record("A second answer was accepted")
             return

@@ -182,8 +182,12 @@ public final class ServerSession {
         self.cursor = Cursor(logId: cursor.logId, seq: event.seq)
         switch event.change {
         case .chat(let chat): overview.update(chat)
-        case .turn(let turn): overview.update(turn)
-        case .request(let request): overview.update(request)
+        case .turn(let turn):
+            overview.update(turn)
+            timelines[turn.chatId]?.timeline?.update(turn)
+        case .request(let request):
+            overview.update(request)
+            timelines[request.chatId]?.timeline?.update(request)
         case .item(let item):
             timelines[item.chatId]?.timeline?.update(item)
             outgoing.removeAll { $0.itemId == item.id }

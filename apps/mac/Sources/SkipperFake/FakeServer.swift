@@ -174,9 +174,16 @@ public actor FakeServer {
             let older = all.filter { $0.position < query.before ?? .max }
                 .sorted { $0.position < $1.position }
             let page = Array(older.suffix(Int(query.limit)))
+            let turnIds = Set(page.compactMap(\.turnId))
             return .chatItems(
                 ChatItems(
-                    chatId: query.chatId, items: page, hasMore: page.count < older.count))
+                    chatId: query.chatId, items: page,
+                    turns: turns.values.filter { turnIds.contains($0.id) },
+                    requests: requests.values.filter { request in
+                        request.chatId == query.chatId
+                            && (request.turnId.map(turnIds.contains) ?? false
+                                || query.before == nil && request.state == .open)
+                    }, hasMore: page.count < older.count))
         case .devices:
             return .devices(
                 Devices(

@@ -5,8 +5,6 @@ import SkipperProtocol
 public struct Overview: Sendable, Equatable {
     public private(set) var chats: [ChatId: Chat] = [:]
     public private(set) var runningTurns: [TurnId: Turn] = [:]
-    /// The newest turn in each chat that ended while the app was connected.
-    public private(set) var lastEnded: [ChatId: Turn] = [:]
     public private(set) var openRequests: [RequestId: Request] = [:]
 
     public init() {}
@@ -15,7 +13,6 @@ public struct Overview: Sendable, Equatable {
         chats = Dictionary(snapshot.chats.map { ($0.id, $0) }) { $1 }
         runningTurns = Dictionary(snapshot.runningTurns.map { ($0.id, $0) }) { $1 }
         openRequests = Dictionary(snapshot.openRequests.map { ($0.id, $0) }) { $1 }
-        lastEnded = [:]
     }
 
     public mutating func update(_ chat: Chat) {
@@ -23,13 +20,7 @@ public struct Overview: Sendable, Equatable {
     }
 
     public mutating func update(_ turn: Turn) {
-        if turn.end == nil {
-            runningTurns[turn.id] = turn
-            lastEnded[turn.chatId] = nil
-        } else {
-            runningTurns[turn.id] = nil
-            lastEnded[turn.chatId] = turn
-        }
+        runningTurns[turn.id] = turn.end == nil ? turn : nil
     }
 
     public mutating func update(_ request: Request) {

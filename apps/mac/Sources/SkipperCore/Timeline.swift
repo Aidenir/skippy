@@ -4,6 +4,8 @@ import SkipperProtocol
 /// The loaded part of a chat: its newest items, in order.
 public struct Timeline: Sendable, Equatable {
     public private(set) var items: [Item]
+    public private(set) var turns: [TurnId: Turn]
+    public private(set) var requests: [RequestId: Request]
     /// There are older items on the server.
     public private(set) var hasMore: Bool
     /// The server started over, so these items may have changed. A new page replaces them.
@@ -11,6 +13,8 @@ public struct Timeline: Sendable, Equatable {
 
     public init(_ page: ChatItems) {
         items = page.items.sorted { $0.position < $1.position }
+        turns = Dictionary(page.turns.map { ($0.id, $0) }) { $1 }
+        requests = Dictionary(page.requests.map { ($0.id, $0) }) { $1 }
         hasMore = page.hasMore
     }
 
@@ -18,7 +22,17 @@ public struct Timeline: Sendable, Equatable {
         let known = Set(items.map(\.id))
         items = (page.items.filter { !known.contains($0.id) } + items)
             .sorted { $0.position < $1.position }
+        for turn in page.turns { turns[turn.id] = turn }
+        for request in page.requests { requests[request.id] = request }
         hasMore = page.hasMore
+    }
+
+    public mutating func update(_ turn: Turn) {
+        turns[turn.id] = turn
+    }
+
+    public mutating func update(_ request: Request) {
+        requests[request.id] = request
     }
 
     public mutating func update(_ item: Item) {
@@ -83,13 +97,18 @@ public enum TimelineRow: Equatable, Identifiable, Sendable {
     case subagent(Item, Subagent, [TimelineRow])
     case shell(Item, BackgroundShell)
     case notice(Item, Notice)
+    case answered(Request, Answer)
+    /// A turn that stopped before it was done.
+    case stopped(Turn, TurnEnd)
 
-    public var id: ItemId {
+    public var id: String {
         switch self {
         case .userMessage(let item, _), .agentMessage(let item, _), .subagent(let item, _, _),
             .shell(let item, _), .notice(let item, _):
             item.id
         case .activity(let items): items[0].id
+        case .answered(let request, _): request.id
+        case .stopped(let turn, _): turn.id
         }
     }
 }
@@ -97,11 +116,35 @@ public enum TimelineRow: Equatable, Identifiable, Sendable {
 extension Timeline {
     /// The items as rows. Plans are left out, because they show beside the chat.
     public var rows: [TimelineRow] {
-        Self.rows(under: nil, in: Dictionary(grouping: items, by: \.parentId), depth: 0)
+        Self.rows(
+            under: nil, in: Dictionary(grouping: items, by: \.parentId), followedBy: extraRows,
+            depth: 0)
+    }
+
+    /// Answers and early ends have no position of their own, so each follows an item.
+    private var extraRows: [ItemId: [TimelineRow]] {
+        let main = items.filter { $0.parentId == nil }
+        var extra: [ItemId: [TimelineRow]] = [:]
+        for request in requests.values.sorted(by: { $0.createdAt < $1.createdAt }) {
+            guard case .answered(let answer) = request.state else { continue }
+            let before = main.last {
+                (request.turnId == nil || $0.turnId == request.turnId)
+                    && $0.createdAt <= request.createdAt
+            }
+            if let before { extra[before.id, default: []].append(.answered(request, answer)) }
+        }
+        for turn in turns.values {
+            guard let end = turn.end, end.reason != .finished || end.message != nil,
+                let last = main.last(where: { $0.turnId == turn.id })
+            else { continue }
+            extra[last.id, default: []].append(.stopped(turn, end))
+        }
+        return extra
     }
 
     private static func rows(
-        under parent: ItemId?, in children: [ItemId?: [Item]], depth: Int
+        under parent: ItemId?, in children: [ItemId?: [Item]],
+        followedBy extra: [ItemId: [TimelineRow]], depth: Int
     ) -> [TimelineRow] {
         // Agents do not nest this deep. The limit only stops items that point at each other.
         guard depth < 16 else { return [] }
@@ -112,6 +155,12 @@ extension Timeline {
             activity = []
         }
         for item in children[parent] ?? [] {
+            defer {
+                if let following = extra[item.id] {
+                    closeActivity()
+                    rows += following
+                }
+            }
             let row: TimelineRow
             switch item.content {
             case .toolCall, .thought, .other:
@@ -127,7 +176,7 @@ extension Timeline {
             case .notice(let notice): row = .notice(item, notice)
             case .subagent(let subagent):
                 row = .subagent(
-                    item, subagent, Self.rows(under: item.id, in: children, depth: depth + 1))
+                    item, subagent, Self.rows(under: item.id, in: children, followedBy: [:], depth: depth + 1))
             }
             closeActivity()
             rows.append(row)

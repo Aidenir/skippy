@@ -34,6 +34,69 @@ struct TimelineRowView: View, Equatable {
                 CodeView(text: shell.output.isEmpty ? "No output yet" : shell.output)
             }
         case .notice(_, let notice): NoticeView(notice: notice)
+        case .answered(let request, let answer): AnsweredView(request: request, answer: answer)
+        case .stopped(_, let end): StoppedView(end: end)
+        }
+    }
+}
+
+/// What the agent asked and what the user said.
+private struct AnsweredView: View {
+    let request: Request
+    let answer: Answer
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(lines.indices, id: \.self) { index in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold))
+                    Text(lines[index].question)
+                    Text(lines[index].answer).foregroundStyle(Theme.text)
+                }
+            }
+        }
+        .font(.system(size: 13))
+        .foregroundStyle(Theme.muted)
+        .textSelection(.enabled)
+    }
+
+    private var lines: [(question: String, answer: String)] {
+        switch (request.content, answer) {
+        case (.permission(let permission), .permission(let answer)):
+            let option = permission.options.first { $0.id == answer.optionId }
+            return [(permission.title, option?.label ?? "Answered")]
+        case (.questions(let questions), .questions(let answer)):
+            return questions.questions.map { question in
+                let given = answer.answers.first { $0.questionId == question.id }
+                let labels = question.options
+                    .filter { given?.optionIds.contains($0.id) ?? false }.map(\.label)
+                let parts = labels + [given?.text].compactMap(\.self)
+                return (question.text, parts.joined(separator: ", "))
+            }
+        default: return []
+        }
+    }
+}
+
+private struct StoppedView: View {
+    let end: TurnEnd
+
+    var body: some View {
+        Text([reason, end.message].compactMap(\.self).joined(separator: " "))
+            .font(.system(size: 13))
+            .foregroundStyle(Theme.muted)
+            .textSelection(.enabled)
+    }
+
+    private var reason: String? {
+        switch end.reason {
+        case .finished: nil
+        case .interrupted: "You stopped the agent."
+        case .maxTokens: "The agent stopped because its answer became too long."
+        case .maxRequests: "The agent stopped because it took too many steps."
+        case .refused: "The agent declined to go on."
+        case .failed: "The agent ran into an error."
+        case .agentLost: "The agent quit unexpectedly."
         }
     }
 }

@@ -27,7 +27,8 @@ private func tool(_ kind: ToolKind, _ status: ToolStatus = .succeeded) -> ItemCo
 }
 
 private func timeline(_ items: [Item], hasMore: Bool = false) -> Timeline {
-    Timeline(ChatItems(chatId: "chat", items: items, hasMore: hasMore))
+    Timeline(
+        ChatItems(chatId: "chat", items: items, turns: [], requests: [], hasMore: hasMore))
 }
 
 @Test func deliveredMessageMovesDown() {
@@ -47,7 +48,7 @@ private func timeline(_ items: [Item], hasMore: Bool = false) -> Timeline {
     chat.addOlder(
         ChatItems(
             chatId: "chat", items: [item("a", at: 2, wrote("a")), item("b", at: 5, wrote("old"))],
-            hasMore: false))
+            turns: [], requests: [], hasMore: false))
     #expect(chat.items.map(\.id) == ["a", "b"])
     #expect(chat.items.last?.content == wrote("b"))
     #expect(!chat.hasMore)
@@ -95,4 +96,33 @@ private func timeline(_ items: [Item], hasMore: Bool = false) -> Timeline {
     ]
     #expect(summary(of: done) == "Read 2 files, ran 1 command")
     #expect(summary(of: done + [item("4", at: 4, tool(.edit, .running))]) == "Title")
+}
+
+@Test func answersAndEarlyEndsStayInTheChat() {
+    func worked(_ id: ItemId, at position: UInt64, _ content: ItemContent) -> Item {
+        Item(
+            id: id, chatId: "chat", turnId: "turn", parentId: nil, position: position,
+            createdAt: position * 10, content: content)
+    }
+    var chat = timeline([
+        worked("1", at: 1, said("Go")), worked("2", at: 2, tool(.read)),
+        worked("3", at: 3, tool(.read)),
+    ])
+    let answer = Answer.permission(PermissionAnswer(optionId: "yes", note: nil))
+    let request = { (state: RequestState) in
+        Request(
+            id: "request", chatId: "chat", turnId: "turn", subagentId: nil, toolCallId: nil,
+            createdAt: 25, content: .permission(Permission(title: "Sure?", options: [])),
+            state: state)
+    }
+    chat.update(request(.open))
+    #expect(chat.rows.map(\.id) == ["1", "2"])
+    chat.update(request(.answered(answer)))
+    #expect(chat.rows.map(\.id) == ["1", "2", "request", "3"])
+
+    let end = TurnEnd(reason: .failed, at: 40, message: nil)
+    let turn = Turn(
+        id: "turn", chatId: "chat", agentId: "fake", startedBy: .message, startedAt: 0, end: end)
+    chat.update(turn)
+    #expect(chat.rows.last == .stopped(turn, end))
 }

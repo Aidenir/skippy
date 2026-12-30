@@ -41,7 +41,6 @@ private struct MessagesView: View {
                 ForEach(holder.timeline?.rows ?? []) { row in
                     TimelineRowView(row: row).equatable()
                 }
-                if let turn = session.overview.lastEnded[chat.id] { EndNotice(turn: turn) }
                 ForEach(session.overview.requests(in: chat.id), id: \.id) { request in
                     RequestCard(request: request)
                 }
@@ -84,36 +83,6 @@ private struct WorkingLine: View {
         }
         .accessibilityElement(children: .combine)
     }
-}
-
-/// Says why a turn stopped early. A turn that finished needs no words.
-private struct EndNotice: View {
-    let turn: Turn
-
-    var body: some View {
-        if let text {
-            Text(text).font(.system(size: 13)).foregroundStyle(Theme.muted)
-        }
-    }
-
-    private var text: String? {
-        guard let end = turn.end else { return nil }
-        let reason: String? =
-            switch end.reason {
-            case .finished: nil
-            case .interrupted: "You stopped the agent."
-            case .maxTokens: "The agent stopped because its answer became too long."
-            case .maxRequests: "The agent stopped because it took too many steps."
-            case .refused: "The agent declined to go on."
-            case .failed: "The agent ran into an error."
-            case .agentLost: "The agent quit unexpectedly."
-            }
-        return [reason, end.message].compactMap(\.self).joined(separator: " ").nonEmpty
-    }
-}
-
-extension String {
-    fileprivate var nonEmpty: String? { isEmpty ? nil : self }
 }
 
 private struct OutgoingView: View {
