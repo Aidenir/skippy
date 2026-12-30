@@ -27,6 +27,7 @@ use crate::store;
 
 const PROGRAM: &str = "skipper-server";
 const POLL: Duration = Duration::from_millis(50);
+const BUSY_PATIENCE: Duration = Duration::from_secs(5);
 /// How long an old server gets to stop, or to come back.
 const STOP_PATIENCE: Duration = Duration::from_secs(30);
 /// How long a server on trial waits for an installer that may be gone. Longer than an
@@ -422,10 +423,20 @@ impl Trial {
 
 /// Runs the program to ask for its version.
 pub fn version_of(program: &Path) -> Result<Version> {
-    let output = Command::new(program)
-        .arg("--version")
-        .output()
-        .with_context(|| format!("could not run {}", program.display()))?;
+    let deadline = Instant::now() + BUSY_PATIENCE;
+    let output = loop {
+        match Command::new(program).arg("--version").output() {
+            // A process that another thread started while the file was being written can
+            // keep it open for a moment.
+            Err(error)
+                if error.kind() == ErrorKind::ExecutableFileBusy && Instant::now() < deadline =>
+            {
+                std::thread::sleep(POLL);
+            }
+            result => break result,
+        }
+    };
+    let output = output.with_context(|| format!("could not run {}", program.display()))?;
     let text = String::from_utf8_lossy(&output.stdout);
     text.trim()
         .strip_prefix(PROGRAM)
@@ -477,4 +488,26 @@ fn remove_dir(path: &Path) -> Result<()> {
 
 fn sync_dir(path: &Path) -> Result<()> {
     Ok(File::open(path)?.sync_all()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use super::*;
+
+    #[test]
+    fn it_waits_until_nobody_writes_to_the_program() {
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("server");
+        let mut file = File::create(&program).unwrap();
+        file.write_all(b"#!/bin/sh\necho skipper-server 1.2.3\n")
+            .unwrap();
+        file.set_permissions(Permissions::from_mode(0o700)).unwrap();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(file);
+        });
+        assert_eq!(version_of(&program).unwrap(), Version::new(1, 2, 3));
+    }
 }
