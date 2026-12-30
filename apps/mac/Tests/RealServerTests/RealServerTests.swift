@@ -51,7 +51,7 @@ private final class RealServer {
         self.process = nil
     }
 
-    func pairingLink() async throws -> PairingLink {
+    func pairingLink(isolation: isolated (any Actor)? = #isolation) async throws -> PairingLink {
         for _ in 0..<50 {
             let process = command(["pair"])
             let output = Pipe()
