@@ -301,8 +301,9 @@ impl Watch {
         let is_due = self.reads_due > 0
             || (is_open && (self.is_unsettled || now >= self.read_at + FULL_READ_MS));
         if is_due {
-            let is_new_commit = now < self.commit_since + CHECKS_START_MS;
-            let reading = read(gh, id, is_new_commit).await?;
+            let had_time = now >= self.commit_since + CHECKS_START_MS;
+            let had_time = had_time.then_some(self.commit.as_str());
+            let reading = read(gh, id, had_time).await?;
             self.pull_request = Some(reading.pull_request);
             self.is_unsettled = reading.is_unsettled;
             self.read_at = now;

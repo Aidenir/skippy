@@ -18,11 +18,11 @@ pub(super) struct Reading {
     pub is_unsettled: bool,
 }
 
-/// `is_new_commit` is whether checks may not have had the time to start.
+/// `had_time` is the commit whose checks had the time to start, if they did.
 pub(super) async fn read(
     gh: &Gh,
     id: &PullRequestId,
-    is_new_commit: bool,
+    had_time: Option<&str>,
 ) -> Result<Reading, Problem> {
     let repository = &id.repository;
     let mut variables = json!({
@@ -64,6 +64,8 @@ pub(super) async fn read(
             }
         }
         if !has_more {
+            // It can be a newer commit than the caller knows of.
+            let is_new_commit = had_time != Some(&page.head_ref_oid);
             return Ok(node.into_reading(page, id, is_new_commit));
         }
         found = Some((node, page));

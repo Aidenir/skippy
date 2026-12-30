@@ -291,6 +291,19 @@ async fn knows_a_new_push_after_a_restart() {
 }
 
 #[tokio::test]
+async fn notices_a_push_while_it_reads() {
+    let github = StandIn::start();
+    github.change(1, |_| {});
+    github.state().late_push = Some("commit-2");
+    let mut follower = Follower::new(github.gh.clone());
+    for minute in 0..2 {
+        let pushed = look(&mut follower, LATER + minute * MINUTE).await;
+        assert_eq!(pushed.commit, "commit-2");
+        assert_eq!(pushed.blockers, [Blocker::ChecksNotStarted]);
+    }
+}
+
+#[tokio::test]
 async fn reads_long_lists_to_the_end() {
     let github = StandIn::start();
     github.change(1, |it| {

@@ -35,10 +35,11 @@ pub async fn merge(
     }
     let id = &known.id;
     // Only the follower knows how long ago the commit was pushed.
-    let is_new_commit = known.blockers.contains(&Blocker::ChecksNotStarted);
+    let had_time = !known.blockers.contains(&Blocker::ChecksNotStarted);
+    let had_time = had_time.then_some(commit);
     let mut attempt = 1;
     loop {
-        let now = read(gh, id, is_new_commit).await?.pull_request;
+        let now = read(gh, id, had_time).await?.pull_request;
         match now.state {
             State::Merged => return Ok(Merge::Merged),
             State::Closed => return Ok(Merge::Closed),

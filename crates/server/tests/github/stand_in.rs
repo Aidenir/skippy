@@ -32,6 +32,8 @@ pub struct State {
     pub counted: usize,
     /// Answers with this instead when the request contains the text.
     pub failures: Vec<(&'static str, Failure)>,
+    /// Pushed to the first pull request just before it is read in full.
+    pub late_push: Option<&'static str>,
     /// What merges were asked for.
     pub merges: Vec<Value>,
     /// The connection is lost right after a merge.
@@ -277,7 +279,14 @@ impl State {
         let (path, parameters) = target.split_once('?').unwrap_or((target, ""));
         let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
         let found = match (method, &parts[..]) {
-            ("POST", ["graphql"]) => Some(self.graphql(&body["variables"])),
+            ("POST", ["graphql"]) => {
+                if let Some(commit) = self.late_push.take() {
+                    let pull = self.pulls.get_mut(&1).unwrap();
+                    pull.commit = commit.into();
+                    pull.checks.clear();
+                }
+                Some(self.graphql(&body["variables"]))
+            }
             ("GET", ["repos", "acme", "app", "pulls"]) => Some(self.list(parameters)),
             ("GET", ["repos", "acme", "app", "pulls", number]) => {
                 let number = number.parse().unwrap();
