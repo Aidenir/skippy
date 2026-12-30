@@ -10,6 +10,7 @@ It is at an early stage and not ready to use.
 | --- | --- |
 | `crates/protocol` | The messages the server and clients exchange, in Rust |
 | `swift/SkipperProtocol` | The same messages as a Swift package, mostly generated |
+| `apps/mac` | The Mac app |
 | `docs/protocol.md` | How the messages fit together |
 
 ## Working on it
@@ -28,5 +29,17 @@ cargo install typeshare-cli --version 1.13.4 --locked   # once
 scripts/generate-swift.sh
 UPDATE_FIXTURES=1 cargo test -p skipper-protocol
 ```
+
+### Mac app
+
+It needs macOS 15 or later and Xcode's command line tools.
+
+```sh
+apps/mac/scripts/build-app.sh                        # makes apps/mac/build/Skipper.app
+swift test --package-path apps/mac
+swift run --package-path apps/mac skipper-fake-server   # a server to pair with, whose agent only pretends
+```
+
+The app can also show example data without any server.
 
 Licensed under the [MIT License](LICENSE).

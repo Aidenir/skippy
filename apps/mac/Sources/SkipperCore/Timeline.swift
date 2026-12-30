@@ -1,0 +1,197 @@
+import Foundation
+import SkipperProtocol
+
+/// The loaded part of a chat: its newest items, in order.
+public struct Timeline: Sendable, Equatable {
+    public private(set) var items: [Item]
+    /// There are older items on the server.
+    public private(set) var hasMore: Bool
+    /// The server started over, so these items may have changed. A new page replaces them.
+    public var isStale = false
+
+    public init(_ page: ChatItems) {
+        items = page.items.sorted { $0.position < $1.position }
+        hasMore = page.hasMore
+    }
+
+    public mutating func addOlder(_ page: ChatItems) {
+        let known = Set(items.map(\.id))
+        items = (page.items.filter { !known.contains($0.id) } + items)
+            .sorted { $0.position < $1.position }
+        hasMore = page.hasMore
+    }
+
+    public mutating func update(_ item: Item) {
+        if let index = items.lastIndex(where: { $0.id == item.id }) {
+            if items[index].position == item.position {
+                items[index] = item
+                return
+            }
+            items.remove(at: index)
+        } else if hasMore, let oldest = items.first, item.position < oldest.position {
+            // It belongs to a part that is not loaded, and comes along when that part is.
+            return
+        }
+        let index = items.lastIndex { $0.position <= item.position }.map { $0 + 1 } ?? 0
+        items.insert(item, at: index)
+    }
+
+    public mutating func append(_ change: TextAppended) {
+        guard let index = items.lastIndex(where: { $0.id == change.itemId }) else { return }
+        items[index] = items[index].appending(change.text)
+    }
+}
+
+extension Item {
+    func appending(_ text: String) -> Item {
+        let newContent: ItemContent
+        switch content {
+        case .agentMessage(let message):
+            newContent = .agentMessage(message.appending(text))
+        case .thought(let thought):
+            newContent = .thought(thought.appending(text))
+        case .shell(let shell):
+            newContent = .shell(
+                BackgroundShell(
+                    command: shell.command, status: shell.status, output: shell.output + text,
+                    exitCode: shell.exitCode))
+        default:
+            return self
+        }
+        return with(content: newContent)
+    }
+
+    public func with(content: ItemContent) -> Item {
+        Item(
+            id: id, chatId: chatId, turnId: turnId, parentId: parentId, position: position,
+            createdAt: createdAt, content: content)
+    }
+}
+
+extension AgentText {
+    fileprivate func appending(_ more: String) -> AgentText {
+        AgentText(text: text + more, attachments: attachments, complete: complete)
+    }
+}
+
+/// One line or block in the chat as the user sees it.
+public enum TimelineRow: Equatable, Identifiable, Sendable {
+    case userMessage(Item, UserMessage)
+    case agentMessage(Item, AgentText)
+    /// Tool calls and thoughts in a row, folded into one line.
+    case activity([Item])
+    case subagent(Item, Subagent, [TimelineRow])
+    case shell(Item, BackgroundShell)
+    case notice(Item, Notice)
+
+    public var id: ItemId {
+        switch self {
+        case .userMessage(let item, _), .agentMessage(let item, _), .subagent(let item, _, _),
+            .shell(let item, _), .notice(let item, _):
+            item.id
+        case .activity(let items): items[0].id
+        }
+    }
+}
+
+extension Timeline {
+    /// The items as rows. Plans are left out, because they show beside the chat.
+    public var rows: [TimelineRow] {
+        Self.rows(under: nil, in: Dictionary(grouping: items, by: \.parentId), depth: 0)
+    }
+
+    private static func rows(
+        under parent: ItemId?, in children: [ItemId?: [Item]], depth: Int
+    ) -> [TimelineRow] {
+        // Agents do not nest this deep. The limit only stops items that point at each other.
+        guard depth < 16 else { return [] }
+        var rows: [TimelineRow] = []
+        var activity: [Item] = []
+        func closeActivity() {
+            if !activity.isEmpty { rows.append(.activity(activity)) }
+            activity = []
+        }
+        for item in children[parent] ?? [] {
+            let row: TimelineRow
+            switch item.content {
+            case .toolCall, .thought, .other:
+                activity.append(item)
+                continue
+            case .plan:
+                continue
+            case .agentMessage(let message):
+                if message.text.isEmpty && message.attachments.isEmpty { continue }
+                row = .agentMessage(item, message)
+            case .userMessage(let message): row = .userMessage(item, message)
+            case .shell(let shell): row = .shell(item, shell)
+            case .notice(let notice): row = .notice(item, notice)
+            case .subagent(let subagent):
+                row = .subagent(
+                    item, subagent, Self.rows(under: item.id, in: children, depth: depth + 1))
+            }
+            closeActivity()
+            rows.append(row)
+        }
+        closeActivity()
+        return rows
+    }
+
+    /// The main agent's current to-do list.
+    public var plan: Plan? {
+        for item in items.reversed() where item.parentId == nil {
+            if case .plan(let plan) = item.content { return plan }
+        }
+        return nil
+    }
+
+    /// Subagents and shells that are running now.
+    public var running: [Item] {
+        items.filter { item in
+            switch item.content {
+            case .subagent(let subagent): subagent.status == .running
+            case .shell(let shell): shell.status == .running
+            default: false
+            }
+        }
+    }
+}
+
+/// Sums up what an agent did, such as "Read 3 files, ran 1 command".
+public func summary(of activity: [Item]) -> String {
+    var counts: [ToolKind: Int] = [:]
+    var order: [ToolKind] = []
+    var others = 0
+    for item in activity {
+        switch item.content {
+        case .toolCall(let call):
+            // A running call is what the user wants to know about.
+            if call.status == .running { return call.title }
+            if counts[call.kind] == nil { order.append(call.kind) }
+            counts[call.kind, default: 0] += 1
+        case .other: others += 1
+        default: break
+        }
+    }
+    if order.isEmpty { return others > 0 ? "Other output" : "Thought about it" }
+    let parts = order.map { phrase(for: $0, count: counts[$0] ?? 0) }
+    let text = parts.joined(separator: ", ")
+    return text.prefix(1).uppercased() + text.dropFirst()
+}
+
+private func phrase(for kind: ToolKind, count: Int) -> String {
+    func counted(_ verb: String, _ noun: String) -> String {
+        "\(verb) \(count) \(noun)\(count == 1 ? "" : "s")"
+    }
+    return switch kind {
+    case .read: counted("read", "file")
+    case .edit: counted("edited", "file")
+    case .delete: counted("deleted", "file")
+    case .move: counted("moved", "file")
+    case .search: counted("searched", "time")
+    case .execute: counted("ran", "command")
+    case .think: "thought"
+    case .fetch: counted("opened", "page")
+    case .switchMode: "changed mode"
+    case .other: counted("used", "tool")
+    }
+}

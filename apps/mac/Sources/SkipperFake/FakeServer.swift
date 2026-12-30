@@ -1,0 +1,466 @@
+import CryptoKit
+import Foundation
+import SkipperCore
+import SkipperProtocol
+
+/// A server that follows docs/protocol.md, with an agent that types prepared answers.
+///
+/// It keeps everything in memory, and never runs a command or touches a file.
+public actor FakeServer {
+    public typealias ConnectionId = Int
+
+    private struct Connection {
+        /// Nil ends the connection.
+        let send: @Sendable (ServerMessage?) -> Void
+        let challenge: String
+        var deviceId: DeviceId?
+        var isSubscribed = false
+    }
+
+    private struct PairedDevice {
+        let device: Device
+        let key: P256.Signing.PublicKey
+    }
+
+    public nonisolated let name: String
+    public nonisolated let fingerprint: String
+    /// How long the agent waits between the pieces of its answer.
+    private let pace: Duration
+
+    private var codes: Set<String> = []
+    private var devices: [DeviceId: PairedDevice] = [:]
+    private var connections: [ConnectionId: Connection] = [:]
+    private var nextConnection = 1
+    private var results: [CommandId: CommandOutcome] = [:]
+
+    private let logId = "fake-\(UUID().uuidString)"
+    private var log: [Event] = []
+    private var seq: UInt64 = 0
+    private var position: UInt64 = 0
+
+    private var chats: [ChatId: Chat] = [:]
+    private var items: [ChatId: [Item]] = [:]
+    private var turns: [TurnId: Turn] = [:]
+    private var requests: [RequestId: Request] = [:]
+    private var work: [ChatId: Task<Void, Never>] = [:]
+
+    public static let agents = [
+        Agent(
+            id: "claude", name: "Claude",
+            abilities: AgentAbilities(interrupt: true, steer: false, resume: true)),
+        Agent(
+            id: "codex", name: "Codex",
+            abilities: AgentAbilities(interrupt: true, steer: false, resume: true)),
+    ]
+
+    public init(name: String, fingerprint: String, pace: Duration = .milliseconds(60)) {
+        self.name = name
+        self.fingerprint = fingerprint
+        self.pace = pace
+    }
+
+    // MARK: Connections
+
+    /// A code that pairs one device.
+    public func makePairingCode() -> String {
+        let code = UUID().uuidString.lowercased()
+        codes.insert(code)
+        return code
+    }
+
+    public func connect(_ send: @escaping @Sendable (ServerMessage?) -> Void) -> ConnectionId {
+        let id = nextConnection
+        nextConnection += 1
+        let challenge = UUID().uuidString
+        connections[id] = Connection(send: send, challenge: challenge)
+        send(
+            .hello(
+                Hello(
+                    oldestProtocol: protocolVersion, newestProtocol: protocolVersion,
+                    challenge: challenge)))
+        return id
+    }
+
+    public func disconnect(_ id: ConnectionId) {
+        connections[id] = nil
+    }
+
+    /// Cuts every connection, the way a restart does. The agents keep working.
+    public func dropConnections() {
+        for connection in connections.values { connection.send(nil) }
+        connections = [:]
+    }
+
+    public func receive(_ message: ClientMessage, from id: ConnectionId) {
+        guard let connection = connections[id] else { return }
+        switch (message, connection.deviceId) {
+        case (.pair(let pair), nil): register(pair, on: id)
+        case (.signIn(let signIn), nil): check(signIn, on: id)
+        case (.subscribe(let subscribe), .some) where !connection.isSubscribed:
+            start(subscribe, on: id)
+        case (.command(let call), .some):
+            let outcome = results[call.id] ?? run(call.command)
+            results[call.id] = outcome
+            connection.send(.commandResult(CommandResult(id: call.id, outcome: outcome)))
+        case (.query(let call), .some(let deviceId)):
+            let outcome = answer(call.query, for: deviceId)
+            connection.send(.queryResult(QueryResult(id: call.id, outcome: outcome)))
+        default: refuse(id, .badMessage)
+        }
+    }
+
+    private func refuse(_ id: ConnectionId, _ reason: RefusedReason) {
+        guard let connection = connections.removeValue(forKey: id) else { return }
+        connection.send(.refused(Refused(reason: reason)))
+        connection.send(nil)
+    }
+
+    private func register(_ pair: Pair, on id: ConnectionId) {
+        guard codes.remove(pair.code) != nil,
+            let deviceId = try? addDevice(publicKey: pair.publicKey, name: pair.deviceName)
+        else { return refuse(id, .pairingFailed) }
+        connections[id]?.send(.paired(Paired(deviceId: deviceId)))
+    }
+
+    func addDevice(publicKey: String, name: String) throws -> DeviceId {
+        let key = try P256.Signing.PublicKey(
+            x963Representation: Data(base64Encoded: publicKey) ?? Data())
+        let device = Device(
+            id: UUID().uuidString, name: name, pairedAt: now, lastUsedAt: nil,
+            isThisDevice: false)
+        devices[device.id] = PairedDevice(device: device, key: key)
+        return device.id
+    }
+
+    private func check(_ signIn: SignIn, on id: ConnectionId) {
+        guard signIn.protocol == protocolVersion else { return refuse(id, .unsupportedProtocol) }
+        guard let connection = connections[id], let paired = devices[signIn.deviceId],
+            let data = Data(base64Encoded: signIn.signature),
+            let signature = try? P256.Signing.ECDSASignature(derRepresentation: data)
+        else { return refuse(id, .signInFailed) }
+        let text = signInText(
+            challenge: connection.challenge, fingerprint: fingerprint,
+            deviceId: signIn.deviceId, protocolVersion: signIn.protocol)
+        guard paired.key.isValidSignature(signature, for: Data(text.utf8)) else {
+            return refuse(id, .signInFailed)
+        }
+        connections[id]?.deviceId = signIn.deviceId
+        connection.send(
+            .welcome(
+                Welcome(
+                    serverName: name, serverVersion: "fake", logId: logId, agents: Self.agents)))
+    }
+
+    private func start(_ subscribe: Subscribe, on id: ConnectionId) {
+        connections[id]?.isSubscribed = true
+        guard let send = connections[id]?.send else { return }
+        if let after = subscribe.after, after.logId == logId, after.seq <= seq {
+            for event in log where event.seq > after.seq { send(.event(event)) }
+        } else {
+            send(
+                .snapshot(
+                    Snapshot(
+                        cursor: Cursor(logId: logId, seq: seq), chats: Array(chats.values),
+                        runningTurns: turns.values.filter { $0.end == nil },
+                        openRequests: requests.values.filter { $0.state == .open })))
+        }
+        send(.caughtUp)
+    }
+
+    private func answer(_ query: Query, for deviceId: DeviceId) -> QueryOutcome {
+        switch query {
+        case .chatItems(let query):
+            guard let all = items[query.chatId] else { return .failed(Self.noChat) }
+            let older = all.filter { $0.position < query.before ?? .max }
+                .sorted { $0.position < $1.position }
+            let page = Array(older.suffix(Int(query.limit)))
+            return .chatItems(
+                ChatItems(
+                    chatId: query.chatId, items: page, hasMore: page.count < older.count))
+        case .devices:
+            return .devices(
+                Devices(
+                    devices: devices.values.map { paired in
+                        Device(
+                            id: paired.device.id, name: paired.device.name,
+                            pairedAt: paired.device.pairedAt, lastUsedAt: nil,
+                            isThisDevice: paired.device.id == deviceId)
+                    }))
+        }
+    }
+
+    // MARK: Commands
+
+    private static let noChat = Failure(reason: .notFound, message: "That chat does not exist.")
+
+    private func run(_ command: Command) -> CommandOutcome {
+        switch command {
+        case .createChat(let create):
+            guard create.folder.hasPrefix("/") else {
+                return .failed(
+                    Failure(reason: .invalid, message: "The folder has to start with a slash."))
+            }
+            let id = addChat(
+                title: create.title ?? "New chat", agentId: create.agentId,
+                folder: create.folder)
+            return .chatCreated(ChatCreated(chatId: id))
+        case .renameChat(let rename):
+            return change(rename.chatId) { $0.with(title: rename.title) }
+        case .archiveChat(let archive):
+            return change(archive.chatId) { $0.with(archived: archive.archived) }
+        case .sendMessage(let message):
+            guard chats[message.chatId] != nil else { return .failed(Self.noChat) }
+            let item = addItem(
+                to: message.chatId, turnId: nil,
+                .userMessage(UserMessage(text: message.text, delivery: .waiting)))
+            startWorking(in: message.chatId)
+            return .messageSaved(MessageSaved(itemId: item.id))
+        case .interrupt(let interrupt):
+            let running = turns.values.first { $0.chatId == interrupt.chatId && $0.end == nil }
+            guard let turn = running else {
+                return .failed(Failure(reason: .wrongState, message: "Nothing is running."))
+            }
+            work.removeValue(forKey: interrupt.chatId)?.cancel()
+            for request in requests.values
+            where request.chatId == interrupt.chatId && request.state == .open {
+                set(request.with(state: .withdrawn))
+            }
+            end(turn, .interrupted)
+            setStatus(.idle, of: interrupt.chatId)
+            startWorking(in: interrupt.chatId)
+            return .done
+        case .answerRequest(let answer):
+            guard let request = requests[answer.requestId] else {
+                return .failed(Failure(reason: .notFound, message: "That request does not exist."))
+            }
+            guard request.state == .open else {
+                return .failed(Failure(reason: .wrongState, message: "That was already answered."))
+            }
+            set(request.with(state: .answered(answer.answer)))
+            let stillOpen = requests.values.contains {
+                $0.chatId == request.chatId && $0.state == .open
+            }
+            if !stillOpen { resume(in: request.chatId, after: answer.answer) }
+            return .done
+        case .removeDevice(let remove):
+            guard devices.removeValue(forKey: remove.deviceId) != nil else {
+                return .failed(Failure(reason: .notFound, message: "That device does not exist."))
+            }
+            for (id, connection) in connections where connection.deviceId == remove.deviceId {
+                refuse(id, .deviceRemoved)
+            }
+            return .done
+        }
+    }
+
+    private func change(_ id: ChatId, _ edit: (Chat) -> Chat) -> CommandOutcome {
+        guard let chat = chats[id] else { return .failed(Self.noChat) }
+        set(edit(chat))
+        return .done
+    }
+
+    // MARK: The agent
+
+    /// Takes the oldest waiting message, unless a turn is running already.
+    private func startWorking(in chatId: ChatId) {
+        guard !turns.values.contains(where: { $0.chatId == chatId && $0.end == nil }),
+            let next = items[chatId]?.first(where: { item in
+                if case .userMessage(let message) = item.content {
+                    return message.delivery == .waiting
+                }
+                return false
+            }), case .userMessage(let message) = next.content
+        else { return }
+        let turn = startTurn(in: chatId, by: .message)
+        position += 1
+        set(
+            Item(
+                id: next.id, chatId: chatId, turnId: turn.id, parentId: nil, position: position,
+                createdAt: next.createdAt,
+                content: .userMessage(UserMessage(text: message.text, delivery: .delivered))))
+        work[chatId] = Task { await reply(to: message.text, in: turn) }
+    }
+
+    private func reply(to text: String, in turn: Turn) async {
+        let call = { (status: ToolStatus) in
+            ItemContent.toolCall(
+                ToolCall(
+                    name: "Read", title: "Read README.md", kind: .read, status: status,
+                    content: [], locations: [FileLocation(path: "README.md", line: nil)],
+                    inputJson: nil, outputJson: nil))
+        }
+        let item = addItem(to: turn.chatId, turnId: turn.id, call(.running))
+        try? await Task.sleep(for: pace * 10)
+        if Task.isCancelled { return }
+        set(item.with(content: call(.succeeded)))
+        await type(
+            """
+            You wrote: “\(text)”
+
+            This is the example server, so no agent runs and nothing on your Mac changes. \
+            Pair a real server to put an agent to work.
+            """, in: turn)
+        finish(turn)
+    }
+
+    private func resume(in chatId: ChatId, after answer: Answer) {
+        guard let turn = turns.values.first(where: { $0.chatId == chatId && $0.end == nil })
+        else { return setStatus(.idle, of: chatId) }
+        setStatus(.working, of: chatId)
+        work[chatId] = Task {
+            await type("Thanks, I’ll go on with that.", in: turn)
+            finish(turn)
+        }
+    }
+
+    private func type(_ text: String, in turn: Turn) async {
+        let item = addItem(
+            to: turn.chatId, turnId: turn.id,
+            .agentMessage(AgentText(text: "", attachments: [], complete: false)))
+        let words = text.split(separator: " ", omittingEmptySubsequences: false)
+        for (index, word) in words.enumerated() {
+            try? await Task.sleep(for: pace)
+            if Task.isCancelled { break }
+            append((index == 0 ? "" : " ") + word, to: item)
+        }
+        guard let index = items[turn.chatId]?.firstIndex(where: { $0.id == item.id }),
+            case .agentMessage(let typed)? = items[turn.chatId]?[index].content
+        else { return }
+        let complete = AgentText(text: typed.text, attachments: [], complete: true)
+        set(item.with(content: .agentMessage(complete)))
+    }
+
+    private func finish(_ turn: Turn) {
+        if Task.isCancelled { return }
+        work[turn.chatId] = nil
+        end(turn, .finished)
+        setStatus(.idle, of: turn.chatId)
+        startWorking(in: turn.chatId)
+    }
+
+    // MARK: State. Every change goes through the log.
+
+    var now: Timestamp { Timestamp(Date()) }
+
+    private func publish(_ change: Change) {
+        seq += 1
+        let event = Event(seq: seq, at: now, change: change)
+        log.append(event)
+        for connection in connections.values where connection.isSubscribed {
+            connection.send(.event(event))
+        }
+    }
+
+    private func set(_ chat: Chat) {
+        chats[chat.id] = chat
+        publish(.chat(chat))
+    }
+
+    private func set(_ item: Item) {
+        items[item.chatId, default: []].removeAll { $0.id == item.id }
+        items[item.chatId, default: []].append(item)
+        publish(.item(item))
+    }
+
+    private func set(_ request: Request) {
+        requests[request.id] = request
+        publish(.request(request))
+    }
+
+    private func append(_ text: String, to item: Item) {
+        guard let index = items[item.chatId]?.firstIndex(where: { $0.id == item.id }),
+            case .agentMessage(let message)? = items[item.chatId]?[index].content
+        else { return }
+        items[item.chatId]?[index] = item.with(
+            content: .agentMessage(
+                AgentText(text: message.text + text, attachments: [], complete: false)))
+        publish(.textAppended(TextAppended(chatId: item.chatId, itemId: item.id, text: text)))
+    }
+
+    private func setStatus(_ status: ChatStatus, of chatId: ChatId) {
+        if let chat = chats[chatId] { set(chat.with(status: status)) }
+    }
+
+    private func end(_ turn: Turn, _ reason: TurnEndReason) {
+        let ended = turn.ended(TurnEnd(reason: reason, at: now, message: nil))
+        turns[turn.id] = ended
+        publish(.turn(ended))
+    }
+
+    // MARK: Filling in examples
+
+    @discardableResult
+    func addChat(
+        title: String, agentId: AgentId, folder: String, updatedAt: Timestamp? = nil,
+        context: ContextUsage? = nil
+    ) -> ChatId {
+        let id = UUID().uuidString
+        items[id] = []
+        set(
+            Chat(
+                id: id, title: title, agentId: agentId, folder: folder, status: .idle,
+                archived: false, context: context, createdAt: updatedAt ?? now,
+                updatedAt: updatedAt ?? now))
+        return id
+    }
+
+    @discardableResult
+    func addItem(
+        to chatId: ChatId, turnId: TurnId?, parentId: ItemId? = nil, _ content: ItemContent
+    ) -> Item {
+        position += 1
+        let item = Item(
+            id: UUID().uuidString, chatId: chatId, turnId: turnId, parentId: parentId,
+            position: position, createdAt: now, content: content)
+        set(item)
+        return item
+    }
+
+    @discardableResult
+    func startTurn(in chatId: ChatId, by start: TurnStart) -> Turn {
+        let turn = Turn(
+            id: UUID().uuidString, chatId: chatId,
+            agentId: chats[chatId]?.agentId ?? Self.agents[0].id, startedBy: start,
+            startedAt: now, end: nil)
+        turns[turn.id] = turn
+        publish(.turn(turn))
+        setStatus(.working, of: chatId)
+        return turn
+    }
+
+    func ask(_ content: RequestContent, in turn: Turn, subagentId: ItemId? = nil) {
+        set(
+            Request(
+                id: UUID().uuidString, chatId: turn.chatId, turnId: turn.id,
+                subagentId: subagentId, toolCallId: nil, createdAt: now, content: content,
+                state: .open))
+        setStatus(.needsYou, of: turn.chatId)
+    }
+}
+
+extension Chat {
+    fileprivate func with(
+        title: String? = nil, status: ChatStatus? = nil, archived: Bool? = nil
+    ) -> Chat {
+        Chat(
+            id: id, title: title ?? self.title, agentId: agentId, folder: folder,
+            status: status ?? self.status, archived: archived ?? self.archived,
+            context: context, createdAt: createdAt, updatedAt: updatedAt)
+    }
+}
+
+extension Request {
+    fileprivate func with(state: RequestState) -> Request {
+        Request(
+            id: id, chatId: chatId, turnId: turnId, subagentId: subagentId,
+            toolCallId: toolCallId, createdAt: createdAt, content: content, state: state)
+    }
+}
+
+extension Turn {
+    fileprivate func ended(_ end: TurnEnd) -> Turn {
+        Turn(
+            id: id, chatId: chatId, agentId: agentId, startedBy: startedBy,
+            startedAt: startedAt, end: end)
+    }
+}

@@ -1,0 +1,98 @@
+import SkipperProtocol
+import Testing
+
+@testable import SkipperCore
+
+private func item(
+    _ id: ItemId, at position: UInt64, under parent: ItemId? = nil, _ content: ItemContent
+) -> Item {
+    Item(
+        id: id, chatId: "chat", turnId: nil, parentId: parent, position: position, createdAt: 0,
+        content: content)
+}
+
+private func said(_ text: String, _ delivery: Delivery = .delivered) -> ItemContent {
+    .userMessage(UserMessage(text: text, delivery: delivery))
+}
+
+private func wrote(_ text: String, complete: Bool = true) -> ItemContent {
+    .agentMessage(AgentText(text: text, attachments: [], complete: complete))
+}
+
+private func tool(_ kind: ToolKind, _ status: ToolStatus = .succeeded) -> ItemContent {
+    .toolCall(
+        ToolCall(
+            name: nil, title: "Title", kind: kind, status: status, content: [], locations: [],
+            inputJson: nil, outputJson: nil))
+}
+
+private func timeline(_ items: [Item], hasMore: Bool = false) -> Timeline {
+    Timeline(ChatItems(chatId: "chat", items: items, hasMore: hasMore))
+}
+
+@Test func deliveredMessageMovesDown() {
+    var chat = timeline([
+        item("question", at: 1, said("Later", .waiting)), item("answer", at: 2, wrote("Hi")),
+    ])
+    chat.update(item("question", at: 3, said("Later")))
+    #expect(chat.items.map(\.id) == ["answer", "question"])
+    #expect(chat.items.last?.content == said("Later"))
+}
+
+@Test func changesToUnloadedItemsWait() {
+    var chat = timeline([item("b", at: 5, wrote("b"))], hasMore: true)
+    chat.update(item("a", at: 2, wrote("a")))
+    #expect(chat.items.map(\.id) == ["b"])
+
+    chat.addOlder(
+        ChatItems(
+            chatId: "chat", items: [item("a", at: 2, wrote("a")), item("b", at: 5, wrote("old"))],
+            hasMore: false))
+    #expect(chat.items.map(\.id) == ["a", "b"])
+    #expect(chat.items.last?.content == wrote("b"))
+    #expect(!chat.hasMore)
+}
+
+@Test func textIsAppendedToKnownItemsOnly() {
+    let shell = BackgroundShell(command: "run", status: .running, output: "1\n", exitCode: nil)
+    var chat = timeline([
+        item("text", at: 1, wrote("Hel", complete: false)), item("shell", at: 2, .shell(shell)),
+    ])
+    chat.append(TextAppended(chatId: "chat", itemId: "text", text: "lo"))
+    chat.append(TextAppended(chatId: "chat", itemId: "shell", text: "2\n"))
+    chat.append(TextAppended(chatId: "chat", itemId: "unknown", text: "?"))
+    #expect(chat.items.count == 2)
+    #expect(chat.items[0].content == wrote("Hello", complete: false))
+    guard case .shell(let updated) = chat.items[1].content else {
+        Issue.record("The shell is gone")
+        return
+    }
+    #expect(updated.output == "1\n2\n")
+}
+
+@Test func workIsFoldedAndSubagentsNest() {
+    let subagent = Subagent(title: "Search", status: .succeeded)
+    let chat = timeline([
+        item("1", at: 1, said("Go")),
+        item("2", at: 2, tool(.read)),
+        item("3", at: 3, tool(.read)),
+        item("4", at: 4, wrote("Found it")),
+        item("5", at: 5, .subagent(subagent)),
+        item("6", at: 6, under: "5", tool(.search)),
+        item("7", at: 7, .plan(Plan(entries: []))),
+        item("8", at: 8, tool(.execute)),
+    ])
+    #expect(chat.rows.map(\.id) == ["1", "2", "4", "5", "8"])
+    #expect(chat.rows[1] == .activity([chat.items[1], chat.items[2]]))
+    #expect(chat.rows[3] == .subagent(chat.items[4], subagent, [.activity([chat.items[5]])]))
+    #expect(chat.plan == Plan(entries: []))
+}
+
+@Test func activityIsSummedUp() {
+    let done = [
+        item("1", at: 1, tool(.read)), item("2", at: 2, tool(.execute)),
+        item("3", at: 3, tool(.read)),
+    ]
+    #expect(summary(of: done) == "Read 2 files, ran 1 command")
+    #expect(summary(of: done + [item("4", at: 4, tool(.edit, .running))]) == "Title")
+}

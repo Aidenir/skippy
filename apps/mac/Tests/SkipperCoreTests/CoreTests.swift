@@ -1,0 +1,108 @@
+import CryptoKit
+import Foundation
+import SkipperProtocol
+import Testing
+
+@testable import SkipperCore
+
+@Test func markdownIsSplitIntoBlocks() {
+    let text = """
+        # Title
+        One
+        two
+
+        - a
+          - b
+        2. c
+        > said
+        ---
+        ```swift
+        let a = 1
+
+        # not a title
+        ```
+        **bold** text
+        """
+    #expect(
+        markdownBlocks(text) == [
+            .heading(level: 1, "Title"),
+            .paragraph("One\ntwo"),
+            .listItem(marker: "•", depth: 0, "a"),
+            .listItem(marker: "•", depth: 1, "b"),
+            .listItem(marker: "2.", depth: 0, "c"),
+            .quote("said"),
+            .rule,
+            .code(language: "swift", "let a = 1\n\n# not a title"),
+            .paragraph("**bold** text"),
+        ])
+}
+
+@Test func unfinishedMarkdownStillShows() {
+    #expect(markdownBlocks("```\nhalf") == [.code(language: "", "half")])
+    #expect(markdownBlocks("") == [])
+    #expect(markdownBlocks("#hashtag 2.5 -x") == [.paragraph("#hashtag 2.5 -x")])
+}
+
+@Test func keysSignTheWayTheServerChecks() throws {
+    for key in [DeviceKey.makeSoftware(), DeviceKey.make()] {
+        let publicData = try #require(Data(base64Encoded: key.publicKey()))
+        #expect(publicData.count == 65)
+        let publicKey = try P256.Signing.PublicKey(x963Representation: publicData)
+        let signature = try P256.Signing.ECDSASignature(
+            derRepresentation: #require(Data(base64Encoded: key.sign("text"))))
+        #expect(publicKey.isValidSignature(signature, for: Data("text".utf8)))
+    }
+}
+
+@Test func savedServersArePrivate() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let url = folder.appending(path: "servers.json")
+    let file = ServerFile(url: url)
+    #expect(try file.load() == [])
+
+    let server = SavedServer(
+        name: "Example", address: "127.0.0.1:7420", fingerprint: "ab", deviceId: "device-1",
+        key: .makeSoftware())
+    try file.save([server])
+    try file.save([server])
+    #expect(try file.load() == [server])
+    let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+    #expect(attributes[.posixPermissions] as? Int == 0o600)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["servers.json"])
+}
+
+@Test func quietChatsReturnWhenTheyNeedAttention() {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    func chat(_ status: ChatStatus, daysAgo: Double) -> Chat {
+        let time = Timestamp(now - daysAgo * 86400)
+        return Chat(
+            id: "chat", title: "", agentId: "fake", folder: "/", status: status,
+            archived: false, context: nil, createdAt: time, updatedAt: time)
+    }
+    #expect(chat(.idle, daysAgo: 6).isActive(now: now))
+    #expect(!chat(.idle, daysAgo: 8).isActive(now: now))
+    #expect(chat(.needsYou, daysAgo: 8).isActive(now: now))
+}
+
+@Test func limitsShowHowMuchTimeHasPassed() {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let limit = AgentUsage.Limit(used: 1.2, resetsAt: now + 3600, period: 4 * 3600)
+    #expect(limit.used == 1)
+    #expect(limit.elapsed(at: now) == 0.75)
+    #expect(limit.elapsed(at: now + 7200) == 1)
+    #expect(shortDuration(2 * 86400 + 3700) == "2d 1h")
+    #expect(shortDuration(84 * 60) == "1h 24m")
+    #expect(shortDuration(-5) == "0m")
+}
+
+@Test func panelsShareTheSpace() throws {
+    let children = [PanelNode.Child(.standard, weight: 3), PanelNode.Child(.standard)]
+    #expect(PanelNode.sizes(of: children, in: 408, gap: 8) == [300, 100])
+    let broken = [PanelNode.Child(.standard, weight: 0), PanelNode.Child(.standard, weight: .nan)]
+    #expect(PanelNode.sizes(of: broken, in: 108, gap: 8) == [50, 50])
+
+    let layout = PanelNode.split(.horizontal, children)
+    let copy = try JSONDecoder().decode(PanelNode.self, from: JSONEncoder().encode(layout))
+    #expect(copy == layout)
+}

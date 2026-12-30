@@ -1,0 +1,20 @@
+import SwiftUI
+
+@main
+struct SkipperApp: App {
+    @State private var model = AppModel()
+
+    var body: some Scene {
+        Window("Skipper", id: "main") {
+            MainView()
+                .environment(model)
+                .frame(minWidth: 760, minHeight: 480)
+                .preferredColorScheme(.dark)
+                .task { await model.start(arguments: CommandLine.arguments) }
+                .onOpenURL { model.openPairingLink($0.absoluteString) }
+        }
+        .defaultSize(width: 1440, height: 900)
+        .windowToolbarStyle(.unified)
+        .commands { ActionMenus(model: model) }
+    }
+}
