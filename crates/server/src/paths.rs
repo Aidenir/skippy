@@ -113,7 +113,12 @@ impl DataDir {
     }
 
     fn project(&self, project: &ProjectId) -> PathBuf {
-        self.0.join("work").join(short(&project.0))
+        self.work().join(short(&project.0))
+    }
+
+    /// Holds the folders of all projects.
+    pub fn work(&self) -> PathBuf {
+        self.0.join("work")
     }
 
     /// Makes sure only one server uses this folder. The lock lasts as long as the file.

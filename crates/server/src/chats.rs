@@ -130,7 +130,7 @@ impl Tx<'_> {
             | Command::RemoveStandingAnswer(_)
             | Command::SwitchAgent(_)
             | Command::ContinueAutomaticWork(_) => Ok((not_yet(), Vec::new())),
-            Command::SaveFile(file) => Ok((self.save_file(file)?, Vec::new())),
+            Command::SaveFile(file) => Ok((self.save_file(file, dir)?, Vec::new())),
             Command::RemoveDevice(remove) => {
                 let outcome = if self.remove_device(&remove.device_id)? {
                     CommandOutcome::Done

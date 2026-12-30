@@ -414,9 +414,12 @@ impl SignedIn {
         call: QueryCall,
         place: &FilesPlace,
     ) -> Result<Result<(), RefusedReason>> {
-        let found = self.connection.server.store.read(|tx| {
+        let server = &self.connection.server;
+        let found = server.store.read(|tx| {
             let is_paired = tx.is_paired(&self.device)?;
-            is_paired.then(|| tx.files_folder(place)).transpose()
+            is_paired
+                .then(|| tx.files_folder(place, &server.dir))
+                .transpose()
         })?;
         let Some(folder) = found else {
             return Ok(Err(RefusedReason::DeviceRemoved));

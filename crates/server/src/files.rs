@@ -9,46 +9,67 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, DirEntry, File, OpenOptions, OpenOptionsExt};
-use rustix::fs::OFlags;
+use rustix::fs::{Mode, OFlags, openat};
 use sha2::{Digest, Sha256};
 use skipper_protocol::{
     CommandOutcome, Failure, FailureReason, FileChanged, FileContent, FileSaved, FilesPlace,
-    FolderContents, FolderEntry, QueryOutcome, SaveFile, TextFile,
+    FolderContents, FolderEntry, QueryOutcome, SaveFile, TextFile, WorktreeState,
 };
 
 use crate::identity::hex;
+use crate::paths::DataDir;
 use crate::store::Tx;
 
 const MAX_ENTRIES: usize = 2000;
 /// Together with its quotes, this has to fit in one message.
 const MAX_BYTES: usize = 1024 * 1024;
 
+/// The folder that a chat or worktree works in.
+pub enum FilesFolder {
+    /// The user picked it, and it can be a link.
+    Picked(PathBuf),
+    /// Skipper made it, at this path in the folder of all projects. Agents can write around
+    /// it, so a link on the way there is not Skipper's, and is not followed.
+    Made { work: PathBuf, path: PathBuf },
+}
+
 impl Tx<'_> {
-    /// The folder that the files are in.
-    pub fn files_folder(&self, place: &FilesPlace) -> Result<Option<PathBuf>> {
+    pub fn files_folder(&self, place: &FilesPlace, dir: &DataDir) -> Result<Option<FilesFolder>> {
         let folder = match place {
-            FilesPlace::Chat(id) => self.chat(id)?.map(|chat| chat.folder),
-            FilesPlace::Worktree(id) => self.worktree(id)?.map(|worktree| worktree.folder),
+            FilesPlace::Chat(id) => match self.chat(id)? {
+                Some(chat) if chat.project_id.is_none() => {
+                    return Ok(Some(FilesFolder::Picked(chat.folder.into())));
+                }
+                chat => chat.map(|chat| chat.folder),
+            },
+            FilesPlace::Worktree(id) => self
+                .worktree(id)?
+                .filter(|it| matches!(it.state, WorktreeState::Ready | WorktreeState::Kept(_)))
+                .map(|worktree| worktree.folder),
         };
-        Ok(folder.map(PathBuf::from))
+        let work = dir.work();
+        Ok(folder.and_then(|folder| {
+            let path = Path::new(&folder).strip_prefix(&work).ok()?.to_owned();
+            Some(FilesFolder::Made { work, path })
+        }))
     }
 
-    pub(crate) fn save_file(&self, file: &SaveFile) -> Result<CommandOutcome> {
-        let Some(folder) = self.files_folder(&file.place)? else {
+    pub(crate) fn save_file(&self, file: &SaveFile, dir: &DataDir) -> Result<CommandOutcome> {
+        let Some(folder) = self.files_folder(&file.place, dir)? else {
             return Ok(CommandOutcome::Failed(no_place()));
         };
         Ok(save(&folder, file).unwrap_or_else(|error| CommandOutcome::Failed(explain(&error))))
     }
 }
 
-pub fn list(folder: &Path, path: &str) -> QueryOutcome {
+pub fn list(folder: &FilesFolder, path: &str) -> QueryOutcome {
     match entries(folder, path) {
         Ok(contents) => QueryOutcome::Folder(contents),
         Err(error) => QueryOutcome::Failed(explain(&error)),
     }
 }
 
-pub fn read(folder: &Path, path: &str) -> QueryOutcome {
+pub fn read(folder: &FilesFolder, path: &str) -> QueryOutcome {
     let content = open_root(folder)
         .and_then(|root| read_bytes(&root, Path::new(path)))
         .map(content);
@@ -65,11 +86,20 @@ pub fn no_place() -> Failure {
     }
 }
 
-fn open_root(folder: &Path) -> io::Result<Dir> {
-    Dir::open_ambient_dir(folder, ambient_authority())
+fn open_root(folder: &FilesFolder) -> io::Result<Dir> {
+    let (work, path) = match folder {
+        FilesFolder::Picked(path) => return Dir::open_ambient_dir(path, ambient_authority()),
+        FilesFolder::Made { work, path } => (work, path),
+    };
+    let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let mut dir = std::fs::File::open(work)?;
+    for part in path {
+        dir = openat(&dir, part, flags, Mode::empty())?.into();
+    }
+    Ok(Dir::from_std_file(dir))
 }
 
-fn entries(folder: &Path, path: &str) -> io::Result<FolderContents> {
+fn entries(folder: &FilesFolder, path: &str) -> io::Result<FolderContents> {
     let root = open_root(folder)?;
     let dir = if path.is_empty() {
         root
@@ -139,7 +169,7 @@ fn version(bytes: &[u8]) -> String {
     hex(&Sha256::digest(bytes))
 }
 
-fn save(folder: &Path, file: &SaveFile) -> io::Result<CommandOutcome> {
+fn save(folder: &FilesFolder, file: &SaveFile) -> io::Result<CommandOutcome> {
     if file.text.len() > MAX_BYTES {
         return Err(ErrorKind::FileTooLarge.into());
     }
