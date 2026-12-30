@@ -318,6 +318,20 @@ async fn the_latest_change_wins() {
 }
 
 #[tokio::test]
+async fn a_person_who_moves_a_ticket_away_and_back_also_wins() {
+    let mut setup = Setup::new(Pace::default()).await;
+    setup.start();
+    setup.write(1, "one", now(), Action::Stage(Stage::Started));
+    assert_eq!(setup.outcome(1).await, Outcome::Written);
+    let decided = now();
+    setup.stand_in.move_to("one", "todo", decided + 1000);
+    setup.stand_in.move_to("one", "progress", decided + 2000);
+    setup.write(2, "one", decided, Action::Stage(Stage::Done));
+    assert_eq!(setup.outcome(2).await, Outcome::Superseded);
+    assert_eq!(setup.stand_in.state("one"), "progress");
+}
+
+#[tokio::test]
 async fn only_the_last_of_several_stages_is_sent() {
     let mut setup = Setup::new(Pace::default()).await;
     setup.write(1, "one", now(), Action::Stage(Stage::Started));

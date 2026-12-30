@@ -34,7 +34,7 @@ Skipper writes two things: the state, and links to pull requests. Just before ea
 
 States have other names in each team, so Skipper chooses by kind. "In review" has no kind in Linear. It is the started state with "review" in its name, and without one the ticket stays in progress.
 
-A write stays in the queue until Linear has given a final answer. If the answer is lost, the next try sees that it worked.
+A write stays in the queue until Linear has given a final answer. If the answer is lost, the next try sees that it worked. One case is not handled: if Skipper decides on the next state in the seconds while that answer is being lost, it takes its own change for someone else's and skips that one step.
 
 ## When something is wrong
 

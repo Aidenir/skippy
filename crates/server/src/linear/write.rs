@@ -37,6 +37,23 @@ pub struct Written {
     pub ticket: Option<Ticket>,
 }
 
+/// A state Skipper gave a ticket. The time is part of it, because a person can move the
+/// ticket away and back.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OwnState {
+    pub id: String,
+    pub since: Option<Timestamp>,
+}
+
+impl OwnState {
+    pub fn of(ticket: &Ticket) -> Self {
+        Self {
+            id: ticket.state.id.clone(),
+            since: ticket.state_since,
+        }
+    }
+}
+
 struct Current {
     ticket: Ticket,
     states: Vec<WorkflowState>,
@@ -51,14 +68,14 @@ impl Linear {
         ticket_id: &str,
         stage: Stage,
         decided_at: Timestamp,
-        set_by_skipper: Option<&str>,
+        set_by_skipper: Option<&OwnState>,
     ) -> Result<Written, LinearError> {
         let Some(current) = self.current(ticket_id, "").await? else {
             return Ok(gone());
         };
         let ticket = current.ticket;
         let changed_later = ticket.state_since.is_some_and(|since| since > decided_at)
-            && set_by_skipper != Some(&ticket.state.id);
+            && set_by_skipper != Some(&OwnState::of(&ticket));
         let target = next_state(&ticket.state, stage, &current.states);
         let outcome = match target {
             _ if !ticket.mine => Outcome::NotYours,

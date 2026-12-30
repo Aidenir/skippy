@@ -8,7 +8,7 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 use tracing::{error, info, warn};
 
-use super::{Account, Keys, Linear, LinearError, Outcome, Stage, Ticket, Written};
+use super::{Account, Keys, Linear, LinearError, Outcome, OwnState, Stage, Ticket, Written};
 
 /// What the sync needs from the database.
 pub trait Tickets: Send + Sync {
@@ -35,7 +35,7 @@ pub trait Tickets: Send + Sync {
 pub struct Known {
     pub ticket: Ticket,
     /// The state Skipper gave it, for as long as it has that state.
-    pub set_by_skipper: Option<String>,
+    pub set_by_skipper: Option<OwnState>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -258,7 +258,7 @@ impl<T: Tickets> Syncer<T> {
             let known = known
                 .iter()
                 .find(|known| known.ticket.id == write.ticket_id);
-            let before = known.and_then(|known| known.set_by_skipper.as_deref());
+            let before = known.and_then(|known| known.set_by_skipper.as_ref());
             let written = match send(linear, write, before).await {
                 Ok(written) => written,
                 Err(LinearError::Refused(why)) => {
@@ -275,7 +275,7 @@ impl<T: Tickets> Syncer<T> {
             let ticket = written.ticket.map(|ticket| {
                 if changed_state {
                     Known {
-                        set_by_skipper: Some(ticket.state.id.clone()),
+                        set_by_skipper: Some(OwnState::of(&ticket)),
                         ticket,
                     }
                 } else {
@@ -317,7 +317,7 @@ impl<T: Tickets> Syncer<T> {
         for ticket in found {
             let old = known.iter().find(|known| known.ticket.id == ticket.id);
             if old.is_none_or(|old| old.ticket != ticket) {
-                let before = old.and_then(|old| old.set_by_skipper.as_deref());
+                let before = old.and_then(|old| old.set_by_skipper.as_ref());
                 changes.changed.push(seen(ticket, before));
             }
         }
@@ -334,7 +334,7 @@ impl<T: Tickets> Syncer<T> {
 async fn send(
     linear: &Linear,
     write: &Write,
-    set_by_skipper: Option<&str>,
+    set_by_skipper: Option<&OwnState>,
 ) -> Result<Written, LinearError> {
     let id = &write.ticket_id;
     match &write.action {
@@ -355,10 +355,10 @@ fn replaces(later: &Write, write: &Write) -> bool {
 }
 
 /// A ticket that came from Linear. If it left the state Skipper gave it, someone moved it.
-fn seen(ticket: Ticket, set_by_skipper: Option<&str>) -> Known {
-    let state = set_by_skipper.filter(|state| *state == ticket.state.id);
+fn seen(ticket: Ticket, set_by_skipper: Option<&OwnState>) -> Known {
+    let state = set_by_skipper.filter(|state| **state == OwnState::of(&ticket));
     Known {
-        set_by_skipper: state.map(str::to_owned),
+        set_by_skipper: state.cloned(),
         ticket,
     }
 }

@@ -1,4 +1,4 @@
-use skipper_server::linear::{ENDPOINT, Key, Linear, Outcome, Reference, Stage};
+use skipper_server::linear::{ENDPOINT, Key, Linear, Outcome, OwnState, Reference, Stage};
 use skipper_server::store::now;
 
 fn setting(name: &str) -> String {
@@ -28,13 +28,19 @@ async fn a_real_ticket_goes_from_import_to_done() {
         for (stage, set_by_skipper) in [(Stage::Started, None), (Stage::Done, Some(()))] {
             let before = linear.changes(&ids, None).await.unwrap();
             let before = before.iter().find(|other| other.id == *id).unwrap();
-            let mine = set_by_skipper.map(|()| before.state.id.as_str());
-            let written = linear.set_stage(id, stage, now(), mine).await.unwrap();
+            let mine = set_by_skipper.map(|()| OwnState::of(before));
+            let written = linear
+                .set_stage(id, stage, now(), mine.as_ref())
+                .await
+                .unwrap();
             println!("{stage:?}: {written:?}");
             assert_ne!(written.outcome, Outcome::Superseded);
             // Skipper relies on this to tell whose change came last.
             assert!(written.ticket.unwrap().state_since.is_some());
-            let again = linear.set_stage(id, stage, now(), mine).await.unwrap();
+            let again = linear
+                .set_stage(id, stage, now(), mine.as_ref())
+                .await
+                .unwrap();
             assert_eq!(again.outcome, Outcome::NothingToDo);
         }
         let title = "Skipper's test link";
