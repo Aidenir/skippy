@@ -23,6 +23,8 @@ public struct OutgoingMessage: Identifiable, Equatable, Sendable {
 /// Why a search gave nothing, in words for the user.
 public struct SearchFailure: Error, Equatable {
     public let message: String
+
+    public init(message: String) { self.message = message }
 }
 
 /// Stays connected to one server and keeps up with it.
