@@ -1,11 +1,11 @@
--- Permissions that an agent can ask the user about. Each message of the user leads to one
--- question about the same thing at most.
-CREATE TABLE asked_answers (
-    decision_id TEXT PRIMARY KEY REFERENCES decisions (id) ON DELETE CASCADE,
+-- What agents said that the user allows in a message. Each is checked once. Without a clear
+-- result it becomes a question to the user.
+CREATE TABLE checked_answers (
     item_id     TEXT NOT NULL REFERENCES items (id) ON DELETE CASCADE,
     action      TEXT NOT NULL,
     choice      TEXT NOT NULL,
-    UNIQUE (item_id, action)
+    decision_id TEXT UNIQUE REFERENCES decisions (id) ON DELETE SET NULL,
+    PRIMARY KEY (item_id, action)
 ) STRICT;
 
 -- Those that an agent gave with a quote were not checked as strictly. The user can give
