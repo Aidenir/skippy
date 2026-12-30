@@ -66,19 +66,26 @@ pub async fn set_up(
         link = Link::connect(files, Some(started)).await?;
     }
     let mut stopped = None;
-    if let Some(link) = &mut link {
-        let ended = async { while link.next().await.is_some() {} };
-        stopped = tokio::select! {
-            () = ended => None,
-            () = unwanted => Some("it was not needed any more".to_owned()),
-            () = tokio::time::sleep(TIMEOUT) => {
-                Some(format!("it took longer than {} minutes", TIMEOUT.as_secs() / 60))
-            }
-        };
-        if stopped.is_some() {
-            link.send(&ToHolder::Stop).await?;
-            while link.next().await.is_some() {}
+    let mut unwanted = std::pin::pin!(unwanted);
+    let mut timeout = std::pin::pin!(tokio::time::sleep(TIMEOUT));
+    while let Some(open) = &mut link {
+        if stopped.is_none() {
+            let ended = async { while open.next().await.is_some() {} };
+            stopped = tokio::select! {
+                () = ended => None,
+                () = &mut unwanted => Some("it was not needed any more".to_owned()),
+                () = &mut timeout => {
+                    Some(format!("it took longer than {} minutes", TIMEOUT.as_secs() / 60))
+                }
+            };
         }
+        // An error means that it ended by itself in the meantime.
+        if stopped.is_some() && open.send(&ToHolder::Stop).await.is_ok() {
+            while open.next().await.is_some() {}
+        }
+        // The connection ends a moment before the result is written. This waits until the
+        // holder is gone.
+        link = Link::connect(files, None).await?;
     }
     let exit = std::fs::read(files.exit()).unwrap_or_default();
     let status = serde_json::from_slice::<Exit>(&exit).map(|exit| exit.status);
