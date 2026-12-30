@@ -145,20 +145,23 @@ struct NewWorkView: View {
 
     /// Returns what went wrong, if anything.
     private func createChat() async -> String? {
+        // The settings window can pick another server while this one answers.
+        guard let session = model.session else { return nil }
         var place: String?
         if asksForFolder {
             let path = cleaned(folder)
             if startFolder == nil || keepsFolder {
                 let edit = EditSettings(
                     startFolder: path, defaultAgentId: nil, agentDefaults: nil)
-                if case .failed(let problem)? = await model.session?.perform(.editSettings(edit)) {
+                if case .failed(let problem) = await session.perform(.editSettings(edit)) {
                     return problem.message
                 }
             } else {
                 place = path
             }
         }
-        return await model.createChat(agentId: agentId, folder: place, message: cleaned(message))
+        return await model.createChat(
+            on: session, agentId: agentId, folder: place, message: cleaned(message))
     }
 
     private func create() {
