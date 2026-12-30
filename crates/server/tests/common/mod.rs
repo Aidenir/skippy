@@ -616,6 +616,7 @@ pub struct App {
     /// What each channel sent since it was last looked at.
     pub output: Vec<TerminalOutput>,
     pub plan_limits: BTreeMap<AgentId, PlanLimits>,
+    pub decisions: BTreeMap<DecisionId, Decision>,
     pub projects: BTreeMap<ProjectId, Project>,
     pub repositories: BTreeMap<RepositoryId, Repository>,
     pub tasks: BTreeMap<TaskId, ProjectTask>,
@@ -623,6 +624,7 @@ pub struct App {
     pub web_pages: BTreeMap<WebPageId, WebPage>,
     pub pull_requests: BTreeMap<PullRequestId, PullRequest>,
     pub settings: ServerSettings,
+    pub standing_answers: Vec<StandingAnswer>,
     pub tickets: BTreeMap<TicketId, Ticket>,
     pub services: Vec<Service>,
 }
@@ -643,6 +645,7 @@ impl App {
                 self.requests = by_id(snapshot.open_requests, |request| request.id.clone());
                 self.terminals = by_id(snapshot.terminals, |terminal| terminal.id.clone());
                 self.plan_limits = by_id(snapshot.plan_limits, |limits| limits.agent_id.clone());
+                self.decisions = by_id(snapshot.open_decisions, |one| one.id.clone());
                 self.projects = by_id(snapshot.projects, |project| project.id.clone());
                 self.repositories = by_id(snapshot.repositories, |one| one.id.clone());
                 self.tasks = by_id(snapshot.tasks, |task| task.id.clone());
@@ -650,6 +653,7 @@ impl App {
                 self.web_pages = by_id(snapshot.web_pages, |page| page.id.clone());
                 self.pull_requests = by_id(snapshot.pull_requests, |pull| pull.id.clone());
                 self.settings = snapshot.settings;
+                self.standing_answers = snapshot.standing_answers;
                 self.tickets = by_id(snapshot.tickets, |ticket| ticket.id.clone());
                 self.services = snapshot.services;
             }
@@ -682,6 +686,9 @@ impl App {
             }
             Change::Request(request) => {
                 self.requests.insert(request.id.clone(), request);
+            }
+            Change::Decision(decision) => {
+                self.decisions.insert(decision.id.clone(), decision);
             }
             Change::PlanLimits(limits) => {
                 self.plan_limits.insert(limits.agent_id.clone(), limits);
@@ -718,6 +725,14 @@ impl App {
             Change::PullRequest(pull) => {
                 self.pull_requests.insert(pull.id.clone(), pull);
             }
+            Change::StandingAnswer(answer) => self.standing_answers.push(answer),
+            Change::StandingAnswerRemoved(removed) => {
+                let id = removed.standing_answer_id;
+                self.standing_answers.retain(|answer| answer.id != id);
+            }
+            Change::ItemRemoved(removed) => {
+                self.items.remove(&removed.item_id);
+            }
             Change::Settings(settings) => self.settings = settings,
             Change::Ticket(ticket) => {
                 self.tickets.insert(ticket.id.clone(), ticket);
@@ -732,8 +747,6 @@ impl App {
             Change::WebPage(page) => {
                 self.web_pages.remove(&page.id);
             }
-            // No test looks at these yet.
-            _ => {}
         }
     }
 

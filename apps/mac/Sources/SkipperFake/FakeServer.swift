@@ -253,7 +253,7 @@ public actor FakeServer {
 
     // MARK: Commands
 
-    private static let chatSettings = ChatSettings(model: nil, effort: nil, planFirst: false)
+    private static let chatSettings = ChatSettings(model: nil, effort: nil, planFirst: false, fast: false)
     private static let noChat = Failure(reason: .notFound, message: "That chat does not exist.")
     static let notYet = Failure(
         reason: .unsupported, message: "The example server cannot do that yet.")

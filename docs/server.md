@@ -62,7 +62,10 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 - **Hooks.** Claude Code runs the hooks of the repository it works in without asking, so only start chats in folders you trust. In projects, Skipper asks about each repository first.
 - **Messages during a turn** join it when Claude next uses a tool. Otherwise they wait for the next turn.
 - **Being cut off.** Skipper sends Claude a short message that tells it to continue. Claude Code saves a new conversation a moment after it begins. If it is killed before that, the chat stops as `failed` and the message has to be sent again.
-- **Paid extra usage.** A notice appears in the chat when Claude goes past the plan's limit and starts to use it. Nothing is stopped yet.
+- **Model, effort and planning.** Claude is told about them just before the next message, while it keeps running. Fast mode works the same way, and Claude only uses it when the chat's settings say so. What it offers comes from Claude Code itself, asked without a message to the model. A plan is a request that the user approves or sends back.
+- **Files.** Claude sees pictures right away, and gets the path of every file. It may read the folder of sent files without asking.
+- **Waiting messages.** Claude Code holds messages that arrive during a turn. To change or remove one, the server asks for it back first, and the user hears if Claude was faster.
+- **Paid extra usage.** A notice appears in the chat when Claude goes past the plan's limit and starts to use it. The chat goes on, but automatic work pauses. See "Plan limits".
 - **Versions.** The server warns in its log when Claude Code is not the version Skipper was tested with. That version is in `claude_driver.rs` and in the checks on GitHub, which run it against a stand-in for the model.
 
 `claude` is looked for in `PATH`, `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. `run --claude <path>` picks another one.
@@ -77,7 +80,7 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 - **Messages during a turn** join it right away. Codex drops a message that it has not taken in when the turn is interrupted, so Skipper gives it again.
 - **Commands and subagents** can go on after their turn. A command then becomes a background shell. An interrupt stops the subagents that are working, but Codex lets running commands finish.
 - **Being cut off.** Skipper sends Codex a short message that tells it to continue, as with Claude.
-- **Paid credits.** A notice appears in the chat when the plan's limit is reached and the account has credits, because Codex may then use them. Nothing is stopped yet.
+- **Paid credits.** A notice appears in the chat when the plan's limit is reached and the account has credits, because Codex may then use them. The chat goes on, but automatic work pauses. See "Plan limits".
 - **Not supported yet.** Skipper refuses questions that ask for a secret, and forms and links from tool servers. A notice in the chat says so.
 - **Versions.** The same as for Claude. The version is in `codex_driver.rs`.
 
@@ -86,6 +89,8 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 ### Plan limits
 
 The server asks Claude and Codex how much of the user's plan is used up, and shows every limit they report. For that it starts each of them for a moment, outside any chat and without a turn, so asking uses none of the plan. It asks every two minutes while agents work, and otherwise every ten. An agent that is not installed, not signed in or not on a plan has no limits to show.
+
+When a limit that covers everything is reached, Skipper starts nothing with that agent that the user did not just ask for, and asks whether to wait or to go on. Tasks that agents want to start meanwhile wait, and start by themselves when the limit resets or the user goes on. Work that is already running goes on, and so do the user's own messages and the tasks they start. Going on counts until the limit resets, so the next limit pauses again.
 
 Claude Code marks this question as experimental. If it stops working after an update, the last known limits stay, with the time they were read.
 
@@ -124,13 +129,23 @@ A repository can suggest a command in the file `.skipper/setup`. Anyone who can 
 
 ### Tools for agents
 
-Agents in a project get a few tools from Skipper, in `agent_tools.rs`: create, start and list tasks, get a worktree, report progress and register a pull request. The agent starts `skipper-server tools` for them, which speaks the Model Context Protocol and passes each call to the server through `tools.sock`.
+Agents in a project get a few tools from Skipper, in `agent_tools.rs`: create, start and list tasks, get a worktree, report progress and register a pull request. Agents in every chat can also pass on a lasting answer of the user. The agent starts `skipper-server tools` for them, which speaks the Model Context Protocol and passes each call to the server through `tools.sock`.
 
 - Every agent process gets a new key. It opens only that agent's own project, and nothing once the agent has ended. The database only has its hash.
 - A call that the server did not answer is made again with the same id, so that restarting the server neither loses it nor does it twice.
 - Agents can start at most eight tasks at a time.
 
 Agents may use git and open pull requests without asking, and "What waits for the user" counts here too. These rules stop an agent that forgets, not one that tries, because it has the user's own access. Protecting the branch on GitHub is the stronger guard.
+
+### What Skipper asks first
+
+Merging, starting related tickets and a few other things wait for the user, until the user says that they no longer have to. `standing_answers.rs` keeps those lasting answers, each for a chat, a task, a project or the whole server. The narrowest one counts, and without any, Skipper asks.
+
+- **Said in a chat.** The agent passes on what the user wrote, with their exact words. The server accepts it only if those words are in a message that the user sent in that same chat. Text from a ticket, a comment, a file or another agent never counts. The answer appears in the chat with the user's message, and can be undone there.
+- **Taken back.** Once the user has undone an answer, older messages can no longer bring it back.
+- **Agents hear about changes** with the next message they get.
+
+The server cannot tell whether an agent has understood the user correctly, only that the user wrote the words. That is why every answer is shown.
 
 ## Terminals
 
@@ -147,7 +162,7 @@ A terminal has a holder of its own too, started as `skipper-server hold-terminal
 
 A worktree is not removed while a terminal is open in it.
 
-Tickets, plan limits, automatic fixes, switching agents, reading changes and search are still being built. Their commands fail with `unsupported`.
+Tickets, automatic fixes, switching agents, reading changes and search are still being built. Their commands fail with `unsupported`.
 
 ## Files
 

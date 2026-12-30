@@ -176,7 +176,7 @@ impl Finder {
 }
 
 /// How well a name fits what was typed. Lower is better, and `None` does not fit.
-fn rank(name: &str, text: &str) -> Option<u8> {
+pub(crate) fn rank(name: &str, text: &str) -> Option<u8> {
     if name == text {
         return Some(0);
     }
