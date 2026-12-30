@@ -2,16 +2,19 @@
 
 pub mod access;
 pub mod agent_events;
+pub mod background;
 pub mod chats;
 pub mod claude_driver;
 mod claude_output;
 mod claude_tools;
 pub mod connection;
+pub mod download;
 pub mod driver;
 pub mod fake_driver;
 pub mod github;
 pub mod holder;
 pub mod identity;
+pub mod install;
 pub mod linear;
 pub mod link;
 pub mod listener;

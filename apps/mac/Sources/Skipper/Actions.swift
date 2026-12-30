@@ -8,11 +8,13 @@ enum AppAction: String, CaseIterable, Identifiable {
     case newChat, renameChat, pinChat, archiveChat, stopAgent
     case showNeedsYou, showAllChats, toggleSidebar, toggleChatSidebar
     case addServer, nextServer, openExample, removeServer
+    case checkForUpdates
 
     enum Menu: String, CaseIterable, Identifiable {
         case chat = "Chat"
         case view = "View"
         case server = "Server"
+        case app = "Skipper"
 
         var id: String { rawValue }
     }
@@ -24,6 +26,7 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .newChat, .renameChat, .pinChat, .archiveChat, .stopAgent: .chat
         case .showNeedsYou, .showAllChats, .toggleSidebar, .toggleChatSidebar: .view
         case .addServer, .nextServer, .openExample, .removeServer: .server
+        case .checkForUpdates: .app
         }
     }
 
@@ -36,7 +39,9 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .toggleSidebar: KeyboardShortcut("s", modifiers: [.command, .control])
         case .toggleChatSidebar: KeyboardShortcut("t", modifiers: [.command, .control])
         case .nextServer: KeyboardShortcut("`", modifiers: [.command, .control])
-        case .renameChat, .pinChat, .archiveChat, .addServer, .openExample, .removeServer: nil
+        case .renameChat, .pinChat, .archiveChat, .addServer, .openExample, .removeServer,
+            .checkForUpdates:
+            nil
         }
     }
 
@@ -55,6 +60,7 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .nextServer: "Next Server"
         case .openExample: "Open Example Server"
         case .removeServer: "Remove Server…"
+        case .checkForUpdates: "Check for Updates…"
         }
     }
 
@@ -63,6 +69,7 @@ enum AppAction: String, CaseIterable, Identifiable {
     }
 
     @MainActor func isEnabled(in model: AppModel) -> Bool {
+        if self == .checkForUpdates { return Updates.shared.isAvailable }
         if model.pairing != nil { return self == .openExample }
         let isOnline = model.session?.status == .online
         return switch self {
@@ -72,7 +79,7 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .stopAgent: isOnline && model.canStop
         case .nextServer: model.sessions.count > 1
         case .showNeedsYou, .showAllChats, .removeServer: model.session != nil
-        case .toggleSidebar, .toggleChatSidebar, .addServer, .openExample: true
+        case .toggleSidebar, .toggleChatSidebar, .addServer, .openExample, .checkForUpdates: true
         }
     }
 
@@ -92,6 +99,7 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .nextServer: model.selectNextServer()
         case .openExample: Task { await model.openExample() }
         case .removeServer: model.confirmRemoveServer()
+        case .checkForUpdates: Updates.shared.check()
         }
     }
 }
@@ -139,6 +147,7 @@ struct ActionMenus: Commands {
     let model: AppModel
 
     var body: some Commands {
+        CommandGroup(after: .appInfo) { buttons(for: .app) }
         CommandGroup(replacing: .newItem) { buttons(for: .chat) }
         CommandGroup(replacing: .sidebar) { buttons(for: .view) }
         CommandMenu(AppAction.Menu.server.rawValue) { buttons(for: .server) }

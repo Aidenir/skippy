@@ -106,17 +106,10 @@ impl Store {
         if target.exists() {
             return Ok(());
         }
-        let temporary = folder.join("unfinished.tmp");
-        let _ = std::fs::remove_file(&temporary);
-        let path = temporary.to_str().context("the path is not valid text")?;
-        self.lock().execute("VACUUM INTO ?1", [path])?;
-        // Event numbers would repeat after restoring this copy. A new log id makes
-        // every client start over instead of skipping events.
-        Connection::open(&temporary)?.execute(
-            "UPDATE meta SET value = ?1 WHERE key = 'log_id'",
-            [new_id()],
-        )?;
-        std::fs::rename(&temporary, &target)?;
+        let unfinished = folder.join("unfinished.db");
+        copy_open_database(&self.lock(), &unfinished)?;
+        start_new_log(&unfinished)?;
+        std::fs::rename(&unfinished, &target)?;
 
         let mut copies: Vec<PathBuf> = std::fs::read_dir(folder)?
             .filter_map(|entry| Some(entry.ok()?.path()))
@@ -131,6 +124,33 @@ impl Store {
         }
         Ok(())
     }
+}
+
+/// Copies a database that no server uses, whatever version wrote it.
+pub fn copy_database(path: &Path, target: &Path) -> Result<()> {
+    let connection = Connection::open(path)?;
+    connection.busy_timeout(LOCK_TIMEOUT)?;
+    copy_open_database(&connection, target)
+}
+
+fn copy_open_database(connection: &Connection, target: &Path) -> Result<()> {
+    let temporary = target.with_extension("tmp");
+    let _ = std::fs::remove_file(&temporary);
+    let path = temporary.to_str().context("the path is not valid text")?;
+    connection.execute("VACUUM INTO ?1", [path])?;
+    std::fs::File::open(&temporary)?.sync_all()?;
+    std::fs::rename(&temporary, target)?;
+    Ok(())
+}
+
+/// Event numbers repeat after restoring a copy that apps saw later events than. A new
+/// log id makes every app start over instead of skipping events.
+pub fn start_new_log(copy: &Path) -> Result<()> {
+    Connection::open(copy)?.execute(
+        "UPDATE meta SET value = ?1 WHERE key = 'log_id'",
+        [new_id()],
+    )?;
+    Ok(())
 }
 
 fn connect(path: &Path) -> Result<Connection> {

@@ -1,0 +1,37 @@
+name: Updates on Linux
+
+# Installs one version as a service, and updates it while an agent works.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: &paths
+      - .github/workflows/updates-linux.yml
+      - Cargo.lock
+      - crates/server/**
+      - scripts/test-update-linux.sh
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Update a server on Linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # Without this, there is nobody signed in for systemd to run things for.
+      - run: sudo loginctl enable-linger "$USER"
+      - run: scripts/test-update-linux.sh
+        env:
+          XDG_RUNTIME_DIR: /run/user/1001
