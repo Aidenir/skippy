@@ -268,6 +268,33 @@ async fn a_lost_answer_does_not_make_a_merge_look_foreign() {
 }
 
 #[tokio::test]
+async fn a_merge_that_never_reached_github_hides_nothing() {
+    let mut set = begin().await;
+    set.github.change(1, |_| {});
+    let id = set.add(1).await;
+    set.until(&id, |pull| blockers(pull) == Some(&[])).await;
+    let broken = Failure {
+        status: 502,
+        headers: "",
+        message: "Bad gateway",
+    };
+    set.github.state().failures = vec![("/", broken)];
+    assert_eq!(set.merge(&id, "commit-1").await, CommandOutcome::Done);
+    set.until(&id, |pull| failure(pull).is_some()).await;
+    let pull = &set.client.app.pull_requests[&id];
+    assert!(failure(pull).unwrap().contains("cannot be reached"));
+    assert!(set.github.state().merges.is_empty());
+
+    // Someone else merges the same commit.
+    set.github.change(1, |it| {
+        it.state = "MERGED";
+        it.merged = Some(("other", "2026-12-30T12:00:00Z"));
+    });
+    set.github.state().failures.clear();
+    set.until(&id, |pull| pull.outside_merge.is_some()).await;
+}
+
+#[tokio::test]
 async fn shows_whether_the_main_branch_is_protected() {
     let mut set = begin().await;
     let rule = |app: &App| app.repositories.values().next().unwrap().main_branch;

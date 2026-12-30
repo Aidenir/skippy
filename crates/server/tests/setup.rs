@@ -75,7 +75,11 @@ async fn a_command_runs_in_the_worktree() {
     assert_eq!(set.run(command).await, Ok(()));
     let made = std::fs::read_to_string(set.worktree().join("made")).unwrap();
     assert_eq!(made, "it's true\nworktree\nnobody\n");
-    assert!(!set.files.0.exists());
+
+    // The server can stop before it saved the result. Then the result is still there.
+    std::fs::remove_file(set.worktree().join("made")).unwrap();
+    assert_eq!(set.run(command).await, Ok(()));
+    assert!(!set.worktree().join("made").exists());
 }
 
 #[tokio::test]
@@ -97,7 +101,6 @@ async fn a_command_that_is_not_needed_any_more_is_stopped() {
         .unwrap_err();
     assert_eq!(failure.message, "it was not needed any more");
     assert!(!set.worktree().join("ended").exists());
-    assert!(!set.files.0.exists());
 }
 
 #[tokio::test]

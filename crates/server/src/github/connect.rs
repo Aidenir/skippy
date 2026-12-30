@@ -299,17 +299,22 @@ async fn merge_all(server: &Server, settings: &Settings) -> Result<()> {
             Some("The server was stopped before it could merge. Try again.".to_owned())
         } else {
             // Saved first, because it can go through without Skipper hearing of it.
+            let id = &command.pull_request_id;
+            let earlier = server.store.write(|tx| {
+                let earlier = tx.tried_commit(id)?;
+                tx.set_tried_commit(id, Some(&command.commit))?;
+                Ok(earlier)
+            })?;
+            let result = merge(&gh, &address, &known, &command.commit, command.method).await;
+            let tried = match &result {
+                Ok(Merge::Merged | Merge::Unconfirmed(_)) => Some(command.commit.clone()),
+                // This try changed nothing, but an earlier one can still have worked.
+                Err(_) => earlier,
+                Ok(_) => None,
+            };
             server
                 .store
-                .write(|tx| tx.set_tried_commit(&command.pull_request_id, Some(&command.commit)))?;
-            let result = merge(&gh, &address, &known, &command.commit, command.method).await;
-            let may_have_worked =
-                matches!(result, Ok(Merge::Merged) | Err(Problem::Unreachable(_)));
-            if !may_have_worked {
-                server
-                    .store
-                    .write(|tx| tx.set_tried_commit(&command.pull_request_id, None))?;
-            }
+                .write(|tx| tx.set_tried_commit(id, tried.as_deref()))?;
             why_not(result, account_for(&gh, &address.repository.host))
         };
         server.store.write(|tx| tx.merge_ended(&command, failure))?;
@@ -327,7 +332,7 @@ fn why_not(result: Result<Merge, Problem>, account: Option<&str>) -> Option<Stri
             let reasons: Vec<&str> = blockers.into_iter().map(describe).collect();
             format!("It cannot be merged yet: {}.", reasons.join(", "))
         }
-        Err(Problem::Unreachable(detail)) => {
+        Ok(Merge::Unconfirmed(detail)) => {
             format!("GitHub did not confirm the merge. Check it before you try again. {detail}")
         }
         Err(problem) => format!("{}.", explain(&problem, account)),

@@ -48,7 +48,8 @@ pub struct Setup<'a> {
 }
 
 /// Runs the command, or waits for it if it still runs from before the server restarted.
-/// It never runs twice at the same time. It is stopped when `unwanted` ends.
+/// It never runs twice, because the result stays in `files`: remove them once it is saved.
+/// The command is stopped when `unwanted` ends.
 pub async fn set_up(
     holders: &Holders,
     files: &HolderFiles,
@@ -82,17 +83,14 @@ pub async fn set_up(
     let exit = std::fs::read(files.exit()).unwrap_or_default();
     let status = serde_json::from_slice::<Exit>(&exit).map(|exit| exit.status);
     let status = status.unwrap_or_else(|_| "it was stopped from outside".into());
-    let result = if stopped.is_none() && status == "exit status: 0" {
-        Ok(())
-    } else {
-        let output = std::fs::read(files.output()).unwrap_or_default();
-        Err(SetupFailure {
-            message: stopped.unwrap_or(status),
-            output: last_part(&output),
-        })
-    };
-    let _ = std::fs::remove_dir_all(&files.0);
-    Ok(result)
+    if stopped.is_none() && status == "exit status: 0" {
+        return Ok(Ok(()));
+    }
+    let output = std::fs::read(files.output()).unwrap_or_default();
+    Ok(Err(SetupFailure {
+        message: stopped.unwrap_or(status),
+        output: last_part(&output),
+    }))
 }
 
 fn launch(setup: &Setup<'_>) -> Launch {
@@ -154,6 +152,12 @@ pub async fn look_after_setups(server: Arc<Server>) {
     let mut tasks = JoinSet::new();
     let mut names = HashMap::new();
     let mut suggestions = tokio::time::interval(LOOK_AT_SUGGESTIONS);
+    // The server may have stopped just after it saved a result.
+    for worktree in server.store.read(|tx| tx.worktrees()).unwrap_or_default() {
+        if !matches!(worktree.setup, None | Some(WorktreeSetup::Running)) {
+            forget(&server, &worktree.id);
+        }
+    }
     loop {
         changes.mark_unchanged();
         let worktrees = server.store.read(|tx| tx.worktrees());
@@ -198,11 +202,19 @@ async fn prepare(server: Arc<Server>, worktree: Worktree) {
         }),
     };
     let saved = server.store.write(|tx| tx.save_setup(&worktree.id, setup));
-    if let Err(error) = saved {
-        error!("the setup of a worktree could not be saved: {error:#}");
-        // It is tried again after this.
-        tokio::time::sleep(LOOK_AT_SUGGESTIONS).await;
+    match saved {
+        Ok(()) => forget(&server, &worktree.id),
+        Err(error) => {
+            error!("the setup of a worktree could not be saved: {error:#}");
+            // It is tried again after this.
+            tokio::time::sleep(LOOK_AT_SUGGESTIONS).await;
+        }
     }
+}
+
+/// Removes what a setup left, once its result is saved.
+fn forget(server: &Server, id: &WorktreeId) {
+    let _ = std::fs::remove_dir_all(server.dir.setup(&id.0));
 }
 
 async fn try_to_prepare(server: &Server, worktree: &Worktree) -> Result<Result<(), SetupFailure>> {
