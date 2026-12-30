@@ -1,0 +1,475 @@
+//! What the Codex driver makes of lines that are hard to get from a real Codex.
+
+use serde_json::{Value, json};
+use skipper_protocol::*;
+use skipper_server::codex_driver::CodexDriver;
+use skipper_server::driver::{AgentEvent, Driver, Phase, Start};
+
+const DRIVER: CodexDriver = CodexDriver { program: None };
+
+fn start(resume: Option<&str>) -> Start {
+    Start {
+        folder: "/work".into(),
+        resume: resume.map(Into::into),
+        ..Start::default()
+    }
+}
+
+fn read(state: &mut Value, lines: &[Value]) -> Vec<AgentEvent> {
+    lines
+        .iter()
+        .flat_map(|line| DRIVER.read(state, &line.to_string()))
+        .collect()
+}
+
+/// A process that is ready for messages in the thread `main`.
+fn ready() -> Value {
+    let mut state = DRIVER.begin(&start(None)).state;
+    let open = json!({ "id": "open", "result": { "thread": { "id": "main" }, "cwd": "/work" } });
+    assert_eq!(DRIVER.phase(&state), Phase::Starting);
+    assert_eq!(read(&mut state, &[open]), []);
+    assert_eq!(DRIVER.phase(&state), Phase::Ready);
+    state
+}
+
+fn on(method: &str, thread: &str, more: &Value) -> Value {
+    let mut params = more.clone();
+    params["threadId"] = thread.into();
+    json!({ "method": method, "params": params })
+}
+
+fn turn_started(thread: &str, turn: &str) -> Value {
+    on("turn/started", thread, &json!({ "turn": { "id": turn } }))
+}
+
+fn turn_completed(thread: &str, turn: &str, status: &str) -> Value {
+    let turn = json!({ "turn": { "id": turn, "status": status } });
+    on("turn/completed", thread, &turn)
+}
+
+fn delta(item: &str, text: &str) -> Value {
+    let params = json!({ "itemId": item, "delta": text });
+    on("item/agentMessage/delta", "main", &params)
+}
+
+fn item(done: bool, thread: &str, item: &Value) -> Value {
+    let method = if done {
+        "item/completed"
+    } else {
+        "item/started"
+    };
+    on(method, thread, &json!({ "item": item }))
+}
+
+fn asks(id: u32, method: &str, params: &Value) -> Value {
+    let mut request = on(method, "main", params);
+    request["id"] = id.into();
+    request
+}
+
+fn notices(events: &[AgentEvent]) -> Vec<&Notice> {
+    let notices = events.iter().filter_map(|event| match event {
+        AgentEvent::Item {
+            content: ItemContent::Notice(notice),
+            ..
+        } => Some(notice),
+        _ => None,
+    });
+    notices.collect()
+}
+
+fn sent(events: &[AgentEvent]) -> Vec<Value> {
+    let sent = events.iter().filter_map(|event| match event {
+        AgentEvent::Send { input } => Some(serde_json::from_str(input).unwrap()),
+        _ => None,
+    });
+    sent.collect()
+}
+
+fn asked(events: &[AgentEvent]) -> (&str, &RequestContent) {
+    let mut events = events.iter();
+    let asked = events.find_map(|event| match event {
+        AgentEvent::Asked { key, content, .. } => Some((key.as_str(), content)),
+        _ => None,
+    });
+    asked.expect("nothing was asked")
+}
+
+fn title(events: &[AgentEvent]) -> &str {
+    match asked(events).1 {
+        RequestContent::Permission(permission) => &permission.title,
+        other => panic!("expected a permission, got {other:?}"),
+    }
+}
+
+/// What Codex is told when the user picks an option.
+fn picked(state: &Value, events: &[AgentEvent], option: &str) -> Value {
+    let (key, content) = asked(events);
+    let answer = Answer::Permission(PermissionAnswer {
+        option_id: option.into(),
+        note: None,
+    });
+    let input = DRIVER.answer(state, key, content, &answer);
+    serde_json::from_str::<Value>(&input).unwrap()["result"].clone()
+}
+
+#[test]
+fn codex_runs_unchanged_on_the_users_plan() {
+    let launch = DRIVER.launch(&start(None));
+    assert_eq!(launch.arguments, ["app-server"]);
+    for key in ["OPENAI_API_KEY", "CODEX_API_KEY"] {
+        assert!(launch.without.contains(&key.to_owned()));
+        assert!(!launch.environment.contains_key(key));
+    }
+}
+
+#[test]
+fn it_stays_in_the_folder_and_the_user_decides_about_the_rest() {
+    for resume in [None, Some("earlier")] {
+        let input = DRIVER.begin(&start(resume)).input.unwrap();
+        let open: Value = serde_json::from_str(input.lines().last().unwrap()).unwrap();
+        let params = &open["params"];
+        assert_eq!(params["cwd"], "/work");
+        assert_eq!(params["sandbox"], "workspace-write");
+        assert_eq!(params["approvalPolicy"], "on-request");
+        assert_eq!(params["approvalsReviewer"], "user");
+        assert_eq!(params["threadId"], json!(resume));
+        let settings = json!({
+            "sandbox_workspace_write.network_access": false,
+            "sandbox_workspace_write.writable_roots": [],
+        });
+        assert_eq!(params["config"], settings);
+    }
+}
+
+#[test]
+fn an_error_ends_the_turn_with_its_reason() {
+    let mut state = ready();
+    let mut end = turn_completed("main", "t", "failed");
+    end["params"]["turn"]["error"] = json!({ "message": "Not signed in" });
+    let events = read(&mut state, &[turn_started("main", "t"), end]);
+    let expected = AgentEvent::TurnEnded {
+        reason: TurnEndReason::Failed,
+        message: Some("Not signed in".into()),
+    };
+    assert_eq!(events.last(), Some(&expected));
+}
+
+#[test]
+fn a_start_that_fails_is_told_once_and_ends_the_process() {
+    let mut state = DRIVER.begin(&start(Some("earlier"))).state;
+    let error = |id: &str, message: &str| json!({ "id": id, "error": { "message": message } });
+    let events = read(
+        &mut state,
+        &[
+            error("open", "failed to load configuration"),
+            error("recover", "thread not found: earlier"),
+        ],
+    );
+    assert_eq!(events.len(), 1);
+    assert!(notices(&events)[0].text.contains("configuration"));
+    assert_eq!(DRIVER.phase(&state), Phase::Broken);
+}
+
+#[test]
+fn trouble_is_told_once_per_turn() {
+    let trouble = || {
+        let error = json!({ "message": "Reconnecting... 1/5" });
+        on(
+            "error",
+            "main",
+            &json!({ "willRetry": true, "error": error }),
+        )
+    };
+    let mut state = ready();
+    let events = read(
+        &mut state,
+        &[turn_started("main", "1"), trouble(), trouble()],
+    );
+    assert_eq!(notices(&events).len(), 1);
+    let events = read(&mut state, &[turn_started("main", "2"), trouble()]);
+    assert_eq!(notices(&events).len(), 1);
+}
+
+#[test]
+fn paid_credits_are_told_once() {
+    let limits = |used: u32, credits: bool| {
+        json!({ "method": "account/rateLimits/updated", "params": { "rateLimits": {
+            "primary": { "usedPercent": used }, "secondary": null,
+            "credits": { "hasCredits": credits, "unlimited": false },
+        }}})
+    };
+    let mut state = ready();
+    let quiet = [limits(99, true), limits(100, false)];
+    assert_eq!(read(&mut state, &quiet), []);
+    let events = read(&mut state, &[limits(100, true), limits(100, true)]);
+    assert_eq!(notices(&events).len(), 1);
+}
+
+#[test]
+fn gaps_in_a_streamed_text_are_filled() {
+    let whole = |text: &str| {
+        let content = json!({ "type": "agentMessage", "id": "m", "text": text });
+        item(true, "main", &content)
+    };
+    let mut state = ready();
+    read(&mut state, &[delta("m", "Hel"), delta("m", "lo")]);
+    let mut other = state.clone();
+    let done = AgentEvent::TextDone { key: "m".into() };
+    assert_eq!(read(&mut state, &[whole("Hello")]), [done]);
+    let content = ItemContent::AgentMessage(AgentText {
+        text: "Hello there".into(),
+        attachments: Vec::new(),
+        complete: true,
+    });
+    let expected = AgentEvent::Item {
+        key: "m".into(),
+        parent: None,
+        content,
+    };
+    assert_eq!(read(&mut other, &[whole("Hello there")]), [expected]);
+}
+
+/// Codex says nothing more about an answer that a new message cut short.
+#[test]
+fn a_new_message_ends_the_answer_before_it() {
+    let mut state = ready();
+    read(&mut state, &[delta("m", "Hel")]);
+    let message = json!({ "type": "userMessage", "id": "u", "clientId": "item" });
+    let events = read(&mut state, &[item(false, "main", &message)]);
+    assert_eq!(events[0], AgentEvent::TextDone { key: "m".into() });
+    let taken = AgentEvent::MessageTaken {
+        id: ItemId("item".into()),
+    };
+    assert_eq!(events.last(), Some(&taken));
+}
+
+#[test]
+fn a_message_that_came_too_late_is_given_again() {
+    let accepted = json!({ "id": "message-item", "result": { "turn": { "id": "t" } } });
+    let refused = json!({ "id": "message-item", "error": { "message": "not now" } });
+    let end = turn_completed("main", "t", "interrupted");
+    let lost = AgentEvent::MessageLost {
+        id: ItemId("item".into()),
+    };
+    for lines in [
+        [accepted.clone(), end.clone()],
+        [end.clone(), accepted],
+        [refused, end],
+    ] {
+        let mut state = ready();
+        read(&mut state, &[turn_started("main", "t")]);
+        let events = read(&mut state, &lines);
+        assert_eq!(events.last(), Some(&lost), "{lines:?}");
+    }
+}
+
+#[test]
+fn an_interrupt_reaches_subagents_too() {
+    let mut state = ready();
+    read(
+        &mut state,
+        &[turn_started("main", "t"), turn_started("child", "c")],
+    );
+    let input = DRIVER.interrupt(&state);
+    let turns: Vec<Value> = input
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap()["params"].clone())
+        .collect();
+    let expected = [
+        json!({ "threadId": "main", "turnId": "t" }),
+        json!({ "threadId": "child", "turnId": "c" }),
+    ];
+    assert_eq!(turns, expected);
+}
+
+#[test]
+fn both_ways_to_start_a_subagent_give_one_item() {
+    let old = json!({ "type": "collabAgentToolCall", "id": "1", "tool": "spawnAgent",
+                      "receiverThreadIds": ["child"], "prompt": "Look around\nand tell" });
+    let new = json!({ "type": "subAgentActivity", "id": "1", "kind": "started",
+                      "agentThreadId": "child", "agentPath": "/root/look_around" });
+    for (start, title) in [(old, "Look around"), (new, "look_around")] {
+        let mut state = ready();
+        let events = read(
+            &mut state,
+            &[
+                turn_started("child", "c"),
+                item(true, "main", &start),
+                turn_completed("child", "c", "completed"),
+            ],
+        );
+        let expected = AgentEvent::Item {
+            key: "agent-child".into(),
+            parent: None,
+            content: ItemContent::Subagent(Subagent {
+                title: title.into(),
+                status: WorkStatus::Succeeded,
+            }),
+        };
+        assert_eq!(events.last(), Some(&expected));
+        for event in &events {
+            assert!(matches!(event, AgentEvent::Item { key, .. } if key == "agent-child"));
+        }
+    }
+}
+
+#[test]
+fn a_permission_shows_everything_that_it_allows() {
+    let shown = |params: Value| title(&read(&mut ready(), &[asks(0, COMMAND, &params)])).to_owned();
+    let command = "/bin/bash -lc 'echo fine # note\nrm notes.txt'";
+    assert_eq!(
+        shown(json!({ "command": command, "cwd": "/work" })),
+        "echo fine # note ↵ rm notes.txt"
+    );
+    assert_eq!(
+        shown(json!({ "command": "ls", "cwd": "/etc" })),
+        "ls (in /etc)"
+    );
+    let network = json!({ "host": "example.com", "protocol": "https" });
+    assert_eq!(
+        shown(json!({ "command": "curl", "networkApprovalContext": network })),
+        "Connect to example.com (https)"
+    );
+    let more = shown(json!({ "command": "ls", "additionalPermissions": { "write": ["/etc"] } }));
+    assert_eq!(more, r#"ls (with more access: {"write":["/etc"]})"#);
+    // Characters that hide or reorder text are spelled out.
+    assert_eq!(shown(json!({ "command": "a\u{202e}b" })), "a\\u{202e}b");
+}
+
+const COMMAND: &str = "item/commandExecution/requestApproval";
+
+#[test]
+fn answers_have_the_form_that_codex_expects() {
+    let mut state = ready();
+    let events = read(&mut state, &[asks(0, COMMAND, &json!({ "command": "ls" }))]);
+    let decision = |word: &str| json!({ "decision": word });
+    assert_eq!(picked(&state, &events, "allow"), decision("accept"));
+    let always = picked(&state, &events, "allow-in-chat");
+    assert_eq!(always, decision("acceptForSession"));
+    assert_eq!(picked(&state, &events, "deny"), decision("decline"));
+
+    let access = json!({ "network": { "enabled": true } });
+    let request = asks(
+        1,
+        "item/permissions/requestApproval",
+        &json!({ "permissions": access }),
+    );
+    let events = read(&mut state, &[request]);
+    let allowed = json!({ "permissions": access, "scope": "turn" });
+    assert_eq!(picked(&state, &events, "allow"), allowed);
+    let denied = json!({ "permissions": {}, "scope": "turn" });
+    assert_eq!(picked(&state, &events, "deny"), denied);
+}
+
+const TOOL_SERVER: &str = "mcpServer/elicitation/request";
+
+#[test]
+fn a_tool_server_asks_about_its_call() {
+    let mut state = ready();
+    let call = json!({ "type": "mcpToolCall", "id": "c", "server": "notes", "tool": "add",
+                       "arguments": { "text": "hi" }, "status": "inProgress" });
+    let request = asks(
+        0,
+        TOOL_SERVER,
+        &json!({ "serverName": "notes", "mode": "form", "message": "Allow?",
+                 "requestedSchema": { "type": "object", "properties": {} },
+                 "_meta": { "codex_approval_kind": "mcp_tool_call", "tool_name": "add",
+                            "tool_params": { "text": "hi" }, "persist": ["session", "always"] } }),
+    );
+    let events = read(&mut state, &[item(false, "main", &call), request]);
+    assert_eq!(title(&events), r#"add (notes) {"text":"hi"}"#);
+    let linked = events.iter().any(
+        |event| matches!(event, AgentEvent::Asked { tool_call: Some(call), .. } if call == "c"),
+    );
+    assert!(linked);
+    assert_eq!(picked(&state, &events, "allow")["action"], "accept");
+    let always = picked(&state, &events, "allow-in-chat");
+    assert_eq!(always["_meta"]["persist"], "session");
+    assert_eq!(picked(&state, &events, "deny")["action"], "decline");
+}
+
+#[test]
+fn questions_are_answered_in_words() {
+    let mut state = ready();
+    let questions = json!({ "questions": [
+        { "id": "colour", "header": "Colour", "question": "Which colour?", "isOther": true,
+          "options": [{ "label": "Red", "description": "" }, { "label": "Blue", "description": "" }] },
+        { "id": "name", "header": "Name", "question": "Which name?", "options": null },
+    ]});
+    let request = asks(3, "item/tool/requestUserInput", &questions);
+    let events = read(&mut state, &[request]);
+    let (key, content) = asked(&events);
+    let answer = |question: &str, options: &[&str], text: Option<&str>| QuestionAnswer {
+        question_id: question.into(),
+        option_ids: options.iter().map(|id| (*id).to_owned()).collect(),
+        text: text.map(str::to_owned),
+    };
+    let answers = vec![
+        answer("colour", &["1"], None),
+        answer("name", &[], Some("Bo")),
+    ];
+    let input = DRIVER.answer(
+        &state,
+        key,
+        content,
+        &Answer::Questions(QuestionsAnswer { answers }),
+    );
+    let expected = json!({ "id": 3, "result": { "answers": {
+        "colour": { "answers": ["Blue"] }, "name": { "answers": ["Bo"] },
+    }}});
+    assert_eq!(serde_json::from_str::<Value>(&input).unwrap(), expected);
+}
+
+#[test]
+fn what_skipper_cannot_show_is_refused() {
+    let secret = json!({ "questions": [{ "id": "a", "question": "Password?", "isSecret": true }] });
+    let link = json!({ "serverName": "notes", "mode": "url", "url": "https://example.com" });
+    for request in [
+        asks(7, "item/tool/requestUserInput", &secret),
+        asks(7, TOOL_SERVER, &link),
+        asks(7, "from/the/future", &json!({})),
+    ] {
+        let events = read(&mut ready(), &[request]);
+        assert_eq!(notices(&events).len(), 1);
+        let [answer] = sent(&events).try_into().unwrap();
+        assert_eq!(answer["id"], 7);
+        assert!(answer["error"].is_object());
+    }
+}
+
+#[test]
+fn a_plan_is_one_item_that_changes() {
+    let params = json!({ "turnId": "t", "explanation": null, "plan": [
+        { "step": "Look", "status": "completed" }, { "step": "Build", "status": "inProgress" },
+    ]});
+    let events = read(&mut ready(), &[on("turn/plan/updated", "main", &params)]);
+    let [
+        AgentEvent::Item {
+            key,
+            content: ItemContent::Plan(plan),
+            ..
+        },
+    ] = events.as_slice()
+    else {
+        panic!("expected a plan, got {events:?}");
+    };
+    assert_eq!(key, "plan-t");
+    let status: Vec<PlanStatus> = plan.entries.iter().map(|entry| entry.status).collect();
+    assert_eq!(status, [PlanStatus::Completed, PlanStatus::InProgress]);
+}
+
+#[test]
+fn unknown_lines_do_no_harm() {
+    let mut state = ready();
+    let unknown = [json!({ "method": "from/the/future" }), json!(7)];
+    assert_eq!(read(&mut state, &unknown), []);
+    let events = DRIVER.read(&mut state, "not JSON");
+    assert_eq!(notices(&events).len(), 1);
+    let odd = item(true, "main", &json!({ "type": "somethingNew", "id": "x" }));
+    let events = read(&mut state, &[odd]);
+    let [AgentEvent::Item { content, .. }] = events.as_slice() else {
+        panic!("expected one item, got {events:?}");
+    };
+    assert!(matches!(content, ItemContent::Other(other) if other.kind == "somethingNew"));
+}

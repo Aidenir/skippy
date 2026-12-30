@@ -62,7 +62,7 @@ pub fn on_one_line(text: &str) -> String {
     line
 }
 
-fn short_path<'a>(path: &'a str, folder: &str) -> &'a str {
+pub fn short_path<'a>(path: &'a str, folder: &str) -> &'a str {
     path.strip_prefix(folder)
         .and_then(|rest| rest.strip_prefix('/'))
         .filter(|rest| !folder.is_empty() && !rest.is_empty())

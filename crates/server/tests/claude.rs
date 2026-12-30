@@ -328,7 +328,7 @@ async fn claude_continues_after_its_process_is_killed() {
     client.say(&chat, "count 100000").await;
     // Claude Code saves the conversation a moment after it begins.
     client.until(|app| words(app) > 50).await;
-    kill_claude(&server);
+    server.kill_agent();
     client.until(|app| ends(app).len() == 2).await;
     client.until_idle(&chat).await;
 
@@ -354,7 +354,7 @@ async fn a_lost_conversation_does_not_block_the_chat() {
     let (_model, server, mut client, chat) = begin(0).await;
     client.say(&chat, "one").await;
     client.until_idle(&chat).await;
-    kill_claude(&server);
+    server.kill_agent();
     std::fs::remove_dir_all(PathBuf::from(server.folder()).join("home/.claude/projects")).unwrap();
 
     client.say(&chat, "two").await;
@@ -372,7 +372,7 @@ async fn a_turn_without_its_conversation_stops_and_says_so() {
     client.say(&chat, "count 100000").await;
     client.until(|app| words(app) > 50).await;
     std::fs::remove_dir_all(PathBuf::from(server.folder()).join("home/.claude/projects")).unwrap();
-    kill_claude(&server);
+    server.kill_agent();
     client
         .until(|app| app.status(&chat) == ChatStatus::Failed)
         .await;
@@ -389,37 +389,6 @@ fn told(app: &App, text: &str) -> bool {
     items.any(
         |item| matches!(&item.content, ItemContent::Notice(notice) if notice.text.contains(text)),
     )
-}
-
-/// Kills only the Claude Code that this test's server started, found by its holder.
-fn kill_claude(server: &TestServer) {
-    let output = std::process::Command::new("ps")
-        .args(["-axo", "pid=,ppid=,command="])
-        .output()
-        .unwrap();
-    let output = String::from_utf8(output.stdout).unwrap();
-    let processes: Vec<(&str, &str, String)> = output
-        .lines()
-        .filter_map(|line| {
-            let mut words = line.split_whitespace();
-            let (id, parent) = (words.next()?, words.next()?);
-            Some((id, parent, words.collect::<Vec<_>>().join(" ")))
-        })
-        .collect();
-    let folder = server.data_dir().display().to_string();
-    let (holder, ..) = processes
-        .iter()
-        .find(|(_, _, command)| command.contains(" hold ") && command.contains(&folder))
-        .expect("the holder is not running");
-    let (claude, ..) = processes
-        .iter()
-        .find(|(_, parent, _)| parent == holder)
-        .expect("Claude Code is not running");
-    let killed = std::process::Command::new("kill")
-        .args(["-9", claude])
-        .status()
-        .unwrap();
-    assert!(killed.success());
 }
 
 #[tokio::test]
