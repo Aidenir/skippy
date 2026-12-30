@@ -26,7 +26,10 @@
           "abilities": {
             "interrupt": true,
             "steer": false,
-            "resume": true
+            "resume": true,
+            "attachments": true,
+            "editWaiting": true,
+            "planFirst": true
           }
         }
       ]
@@ -52,6 +55,12 @@
           "taskId": "task-1",
           "title": "Fix the login page",
           "agentId": "fake",
+          "nextAgentId": "other",
+          "settings": {
+            "model": "large",
+            "effort": "high",
+            "planFirst": true
+          },
           "folder": "/work/example",
           "status": "needsYou",
           "archived": false,
@@ -93,12 +102,26 @@
                 {
                   "id": "yes",
                   "label": "Allow",
-                  "kind": "allowOnce"
+                  "kind": "allowOnce",
+                  "lasting": null
                 },
                 {
                   "id": "no",
                   "label": "Reject",
-                  "kind": "rejectOnce"
+                  "kind": "rejectOnce",
+                  "lasting": null
+                },
+                {
+                  "id": "always",
+                  "label": "Allow, and don't ask again in this project",
+                  "kind": "allowAlways",
+                  "lasting": {
+                    "action": "merge",
+                    "place": {
+                      "type": "project",
+                      "data": "project-1"
+                    }
+                  }
                 }
               ]
             }
@@ -139,6 +162,55 @@
           }
         }
       ],
+      "openDecisions": [
+        {
+          "id": "decision-1",
+          "kind": "fixesFailed",
+          "text": "Try to fix Build again?",
+          "details": "Three attempts did not help.",
+          "quote": {
+            "author": "example",
+            "text": "Why two?",
+            "url": "https://github.com/example/website/pull/12#discussion_r1"
+          },
+          "options": [
+            {
+              "id": "again",
+              "label": "Try again",
+              "description": "Three more attempts"
+            },
+            {
+              "id": "stop",
+              "label": "Leave it",
+              "description": null
+            }
+          ],
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "pullRequestId": "pull-request-1",
+          "createdAt": 1800000000000,
+          "state": {
+            "type": "open"
+          }
+        }
+      ],
+      "runningWork": [
+        {
+          "id": "item-5",
+          "chatId": "chat-1",
+          "turnId": "turn-1",
+          "parentId": null,
+          "position": 5,
+          "createdAt": 1800000000000,
+          "content": {
+            "type": "subagent",
+            "data": {
+              "title": "Search the tests",
+              "status": "running"
+            }
+          }
+        }
+      ],
       "projects": [
         {
           "id": "project-1",
@@ -151,6 +223,7 @@
           "ticketId": "ticket-1",
           "pinned": true,
           "archived": false,
+          "automaticFixes": true,
           "createdAt": 1800000000000,
           "updatedAt": 1800000001000
         }
@@ -164,7 +237,10 @@
             "host": "github.com",
             "name": "example/website"
           },
-          "trust": "trusted"
+          "trust": "trusted",
+          "setup": "npm install",
+          "suggestedSetup": "npm ci",
+          "mainBranch": "canBeBypassed"
         }
       ],
       "tasks": [
@@ -213,6 +289,11 @@
           "details": null,
           "problem": null,
           "merge": null,
+          "fix": null,
+          "outsideMerge": {
+            "account": "example",
+            "at": 1800000000000
+          },
           "updatedAt": 1800000000000
         }
       ],
@@ -226,6 +307,9 @@
           "branch": "add-form",
           "state": {
             "type": "ready"
+          },
+          "setup": {
+            "type": "done"
           },
           "createdAt": 1800000000000
         }
@@ -265,7 +349,22 @@
             }
           ],
           "usesPaidExtra": false,
+          "automaticWork": {
+            "type": "allowed"
+          },
           "readAt": 1800000000000
+        }
+      ],
+      "webPages": [
+        {
+          "id": "web-page-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "chatId": "chat-1",
+          "terminalId": null,
+          "port": 3000,
+          "onlyLocal": true,
+          "open": true
         }
       ],
       "services": [
@@ -276,7 +375,24 @@
           },
           "account": "example"
         }
-      ]
+      ],
+      "standingAnswers": [
+        {
+          "id": "standing-answer-1",
+          "action": "merge",
+          "place": {
+            "type": "server"
+          },
+          "allowed": true,
+          "words": null,
+          "givenAt": 1800000000000
+        }
+      ],
+      "settings": {
+        "startFolder": null,
+        "defaultAgentId": null,
+        "agentDefaults": []
+      }
     }
   },
   {
@@ -302,6 +418,12 @@
           "taskId": "task-1",
           "title": "Fix the login page",
           "agentId": "fake",
+          "nextAgentId": "other",
+          "settings": {
+            "model": "large",
+            "effort": "high",
+            "planFirst": true
+          },
           "folder": "/work/example",
           "status": "idle",
           "archived": false,
@@ -378,12 +500,26 @@
                 {
                   "id": "yes",
                   "label": "Allow",
-                  "kind": "allowOnce"
+                  "kind": "allowOnce",
+                  "lasting": null
                 },
                 {
                   "id": "no",
                   "label": "Reject",
-                  "kind": "rejectOnce"
+                  "kind": "rejectOnce",
+                  "lasting": null
+                },
+                {
+                  "id": "always",
+                  "label": "Allow, and don't ask again in this project",
+                  "kind": "allowAlways",
+                  "lasting": {
+                    "action": "merge",
+                    "place": {
+                      "type": "project",
+                      "data": "project-1"
+                    }
+                  }
                 }
               ]
             }
@@ -479,12 +615,26 @@
                 {
                   "id": "yes",
                   "label": "Allow",
-                  "kind": "allowOnce"
+                  "kind": "allowOnce",
+                  "lasting": null
                 },
                 {
                   "id": "no",
                   "label": "Reject",
-                  "kind": "rejectOnce"
+                  "kind": "rejectOnce",
+                  "lasting": null
+                },
+                {
+                  "id": "always",
+                  "label": "Allow, and don't ask again in this project",
+                  "kind": "allowAlways",
+                  "lasting": {
+                    "action": "merge",
+                    "place": {
+                      "type": "project",
+                      "data": "project-1"
+                    }
+                  }
                 }
               ]
             }
@@ -502,6 +652,54 @@
       "seq": 48,
       "at": 1800000000000,
       "change": {
+        "type": "request",
+        "data": {
+          "id": "request-1",
+          "chatId": "chat-1",
+          "turnId": "turn-1",
+          "subagentId": "item-5",
+          "toolCallId": "item-3",
+          "createdAt": 1800000000000,
+          "content": {
+            "type": "plan",
+            "data": {
+              "text": "1. Add the form"
+            }
+          },
+          "state": {
+            "type": "answered",
+            "data": {
+              "type": "plan",
+              "data": {
+                "approved": false,
+                "note": "Use the old form"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 49,
+      "at": 1800000000000,
+      "change": {
+        "type": "itemRemoved",
+        "data": {
+          "chatId": "chat-1",
+          "itemId": "item-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 50,
+      "at": 1800000000000,
+      "change": {
         "type": "item",
         "data": {
           "id": "item-1",
@@ -514,6 +712,15 @@
             "type": "userMessage",
             "data": {
               "text": "Hej! 👋 \"quotes\" and\nnew lines",
+              "attachments": [
+                {
+                  "id": "attachment-1",
+                  "name": "Screen.png",
+                  "mimeType": "image/png",
+                  "sizeBytes": 8
+                }
+              ],
+              "sender": "user",
               "delivery": "waiting"
             }
           }
@@ -524,7 +731,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 49,
+      "seq": 51,
       "at": 1800000000000,
       "change": {
         "type": "item",
@@ -586,7 +793,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 50,
+      "seq": 52,
       "at": 1800000000000,
       "change": {
         "type": "item",
@@ -658,7 +865,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 51,
+      "seq": 53,
       "at": 1800000000000,
       "change": {
         "type": "item",
@@ -688,7 +895,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 52,
+      "seq": 54,
       "at": 1800000000000,
       "change": {
         "type": "item",
@@ -713,7 +920,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 53,
+      "seq": 55,
       "at": 1800000000000,
       "change": {
         "type": "item",
@@ -740,7 +947,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 54,
+      "seq": 56,
       "at": 1800000000000,
       "change": {
         "type": "item",
@@ -765,7 +972,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 55,
+      "seq": 57,
       "at": 1800000000000,
       "change": {
         "type": "item",
@@ -791,7 +998,99 @@
   {
     "type": "event",
     "data": {
-      "seq": 56,
+      "seq": 58,
+      "at": 1800000000000,
+      "change": {
+        "type": "item",
+        "data": {
+          "id": "item-10",
+          "chatId": "chat-1",
+          "turnId": "turn-1",
+          "parentId": null,
+          "position": 10,
+          "createdAt": 1800000000000,
+          "content": {
+            "type": "standingAnswer",
+            "data": {
+              "answer": {
+                "id": "standing-answer-1",
+                "action": "merge",
+                "place": {
+                  "type": "task",
+                  "data": "task-1"
+                },
+                "allowed": true,
+                "words": {
+                  "chatId": "chat-1",
+                  "itemId": "item-1",
+                  "text": "Go ahead"
+                },
+                "givenAt": 1800000000000
+              },
+              "removed": false
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 59,
+      "at": 1800000000000,
+      "change": {
+        "type": "item",
+        "data": {
+          "id": "item-10",
+          "chatId": "chat-1",
+          "turnId": "turn-1",
+          "parentId": null,
+          "position": 10,
+          "createdAt": 1800000000000,
+          "content": {
+            "type": "agentSwitch",
+            "data": {
+              "from": "fake",
+              "to": "other",
+              "brief": "The user wants a form."
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 60,
+      "at": 1800000000000,
+      "change": {
+        "type": "item",
+        "data": {
+          "id": "item-11",
+          "chatId": "chat-1",
+          "turnId": "turn-1",
+          "parentId": null,
+          "position": 11,
+          "createdAt": 1800000000000,
+          "content": {
+            "type": "userMessage",
+            "data": {
+              "text": "The check Build failed.",
+              "attachments": [],
+              "sender": "skipper",
+              "delivery": "delivered"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 61,
       "at": 1800000000000,
       "change": {
         "type": "item",
@@ -816,7 +1115,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 57,
+      "seq": 62,
       "at": 1800000000000,
       "change": {
         "type": "project",
@@ -831,6 +1130,7 @@
           "ticketId": "ticket-1",
           "pinned": true,
           "archived": false,
+          "automaticFixes": true,
           "createdAt": 1800000000000,
           "updatedAt": 1800000001000
         }
@@ -840,7 +1140,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 58,
+      "seq": 63,
       "at": 1800000000000,
       "change": {
         "type": "repository",
@@ -852,7 +1152,10 @@
             "host": "github.com",
             "name": "example/website"
           },
-          "trust": "undecided"
+          "trust": "undecided",
+          "setup": "npm install",
+          "suggestedSetup": "npm ci",
+          "mainBranch": "canBeBypassed"
         }
       }
     }
@@ -860,7 +1163,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 59,
+      "seq": 64,
       "at": 1800000000000,
       "change": {
         "type": "task",
@@ -883,7 +1186,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 60,
+      "seq": 65,
       "at": 1800000000000,
       "change": {
         "type": "task",
@@ -906,7 +1209,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 61,
+      "seq": 66,
       "at": 1800000000000,
       "change": {
         "type": "ticket",
@@ -931,7 +1234,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 62,
+      "seq": 67,
       "at": 1800000000000,
       "change": {
         "type": "pullRequest",
@@ -983,6 +1286,11 @@
           "merge": {
             "type": "requested"
           },
+          "fix": null,
+          "outsideMerge": {
+            "account": "example",
+            "at": 1800000000000
+          },
           "updatedAt": 1800000000000
         }
       }
@@ -991,7 +1299,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 63,
+      "seq": 68,
       "at": 1800000000000,
       "change": {
         "type": "pullRequest",
@@ -1013,6 +1321,11 @@
               "message": "There are newer commits."
             }
           },
+          "fix": null,
+          "outsideMerge": {
+            "account": "example",
+            "at": 1800000000000
+          },
           "updatedAt": 1800000000000
         }
       }
@@ -1021,7 +1334,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 64,
+      "seq": 69,
       "at": 1800000000000,
       "change": {
         "type": "worktree",
@@ -1035,6 +1348,9 @@
           "state": {
             "type": "creating"
           },
+          "setup": {
+            "type": "done"
+          },
           "createdAt": 1800000000000
         }
       }
@@ -1043,7 +1359,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 65,
+      "seq": 70,
       "at": 1800000000000,
       "change": {
         "type": "worktree",
@@ -1060,6 +1376,9 @@
               "message": "One commit is not pushed."
             }
           },
+          "setup": {
+            "type": "done"
+          },
           "createdAt": 1800000000000
         }
       }
@@ -1068,7 +1387,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 66,
+      "seq": 71,
       "at": 1800000000000,
       "change": {
         "type": "worktree",
@@ -1085,6 +1404,9 @@
               "message": "The branch exists already."
             }
           },
+          "setup": {
+            "type": "done"
+          },
           "createdAt": 1800000000000
         }
       }
@@ -1093,7 +1415,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 67,
+      "seq": 72,
       "at": 1800000000000,
       "change": {
         "type": "worktree",
@@ -1107,6 +1429,9 @@
           "state": {
             "type": "removed"
           },
+          "setup": {
+            "type": "done"
+          },
           "createdAt": 1800000000000
         }
       }
@@ -1115,7 +1440,139 @@
   {
     "type": "event",
     "data": {
-      "seq": 68,
+      "seq": 73,
+      "at": 1800000000000,
+      "change": {
+        "type": "worktree",
+        "data": {
+          "id": "worktree-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "repositoryId": "repository-1",
+          "folder": "/work/trees/website-1",
+          "branch": "add-form",
+          "state": {
+            "type": "ready"
+          },
+          "setup": {
+            "type": "running"
+          },
+          "createdAt": 1800000000000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 74,
+      "at": 1800000000000,
+      "change": {
+        "type": "worktree",
+        "data": {
+          "id": "worktree-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "repositoryId": "repository-1",
+          "folder": "/work/trees/website-1",
+          "branch": "add-form",
+          "state": {
+            "type": "ready"
+          },
+          "setup": {
+            "type": "failed",
+            "data": {
+              "message": "The command ended with code 1.",
+              "output": "npm error\n"
+            }
+          },
+          "createdAt": 1800000000000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 75,
+      "at": 1800000000000,
+      "change": {
+        "type": "standingAnswer",
+        "data": {
+          "id": "standing-answer-1",
+          "action": "merge",
+          "place": {
+            "type": "project",
+            "data": "project-1"
+          },
+          "allowed": true,
+          "words": {
+            "chatId": "chat-1",
+            "itemId": "item-1",
+            "text": "You can merge everything in this project"
+          },
+          "givenAt": 1800000000000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 76,
+      "at": 1800000000000,
+      "change": {
+        "type": "standingAnswerRemoved",
+        "data": {
+          "standingAnswerId": "standing-answer-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 77,
+      "at": 1800000000000,
+      "change": {
+        "type": "webPage",
+        "data": {
+          "id": "web-page-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "chatId": null,
+          "terminalId": "terminal-1",
+          "port": 3000,
+          "onlyLocal": true,
+          "open": true
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 78,
+      "at": 1800000000000,
+      "change": {
+        "type": "webPage",
+        "data": {
+          "id": "web-page-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "chatId": "chat-1",
+          "terminalId": null,
+          "port": 3000,
+          "onlyLocal": true,
+          "open": false
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 79,
       "at": 1800000000000,
       "change": {
         "type": "terminal",
@@ -1141,7 +1598,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 69,
+      "seq": 80,
       "at": 1800000000000,
       "change": {
         "type": "terminal",
@@ -1164,7 +1621,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 70,
+      "seq": 81,
       "at": 1800000000000,
       "change": {
         "type": "terminal",
@@ -1187,7 +1644,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 71,
+      "seq": 82,
       "at": 1800000000000,
       "change": {
         "type": "planLimits",
@@ -1210,6 +1667,13 @@
             }
           ],
           "usesPaidExtra": false,
+          "automaticWork": {
+            "type": "paused",
+            "data": {
+              "since": 1800000000000,
+              "until": 1800000003000
+            }
+          },
           "readAt": 1800000000000
         }
       }
@@ -1218,7 +1682,205 @@
   {
     "type": "event",
     "data": {
-      "seq": 72,
+      "seq": 83,
+      "at": 1800000000000,
+      "change": {
+        "type": "planLimits",
+        "data": {
+          "agentId": "fake",
+          "limits": [
+            {
+              "kind": "session",
+              "scope": null,
+              "usedPercent": 42.5,
+              "resetsAt": 1800000000000,
+              "periodMinutes": 300
+            },
+            {
+              "kind": "weekly",
+              "scope": "Large model",
+              "usedPercent": 7.25,
+              "resetsAt": null,
+              "periodMinutes": null
+            }
+          ],
+          "usesPaidExtra": false,
+          "automaticWork": {
+            "type": "continued",
+            "data": {
+              "until": null
+            }
+          },
+          "readAt": 1800000000000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 84,
+      "at": 1800000000000,
+      "change": {
+        "type": "pullRequest",
+        "data": {
+          "id": "pull-request-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "repository": {
+            "host": "github.com",
+            "name": "example/website"
+          },
+          "number": 12,
+          "url": "https://github.com/example/website/pull/12",
+          "details": null,
+          "problem": null,
+          "merge": null,
+          "fix": {
+            "state": "working",
+            "problems": [
+              {
+                "type": "check",
+                "data": {
+                  "name": "Build",
+                  "url": "https://github.com/example/website/actions/runs/1"
+                }
+              },
+              {
+                "type": "comment",
+                "data": {
+                  "author": "example",
+                  "url": "https://github.com/example/website/pull/12#discussion_r1"
+                }
+              },
+              {
+                "type": "conflicts"
+              }
+            ],
+            "attempt": 2,
+            "maxAttempts": 3,
+            "chatId": "chat-1"
+          },
+          "outsideMerge": {
+            "account": "example",
+            "at": 1800000000000
+          },
+          "updatedAt": 1800000000000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 85,
+      "at": 1800000000000,
+      "change": {
+        "type": "decision",
+        "data": {
+          "id": "decision-1",
+          "kind": "fixesFailed",
+          "text": "Try to fix Build again?",
+          "details": "Three attempts did not help.",
+          "quote": {
+            "author": "example",
+            "text": "Why two?",
+            "url": "https://github.com/example/website/pull/12#discussion_r1"
+          },
+          "options": [
+            {
+              "id": "again",
+              "label": "Try again",
+              "description": "Three more attempts"
+            },
+            {
+              "id": "stop",
+              "label": "Leave it",
+              "description": null
+            }
+          ],
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "pullRequestId": "pull-request-1",
+          "createdAt": 1800000000000,
+          "state": {
+            "type": "answered",
+            "data": {
+              "optionId": "again"
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 86,
+      "at": 1800000000000,
+      "change": {
+        "type": "decision",
+        "data": {
+          "id": "decision-1",
+          "kind": "fixesFailed",
+          "text": "Try to fix Build again?",
+          "details": "Three attempts did not help.",
+          "quote": {
+            "author": "example",
+            "text": "Why two?",
+            "url": "https://github.com/example/website/pull/12#discussion_r1"
+          },
+          "options": [
+            {
+              "id": "again",
+              "label": "Try again",
+              "description": "Three more attempts"
+            },
+            {
+              "id": "stop",
+              "label": "Leave it",
+              "description": null
+            }
+          ],
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "pullRequestId": "pull-request-1",
+          "createdAt": 1800000000000,
+          "state": {
+            "type": "withdrawn"
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 87,
+      "at": 1800000000000,
+      "change": {
+        "type": "settings",
+        "data": {
+          "startFolder": "/work",
+          "defaultAgentId": "fake",
+          "agentDefaults": [
+            {
+              "agentId": "fake",
+              "settings": {
+                "model": "large",
+                "effort": "high",
+                "planFirst": true
+              }
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 88,
       "at": 1800000000000,
       "change": {
         "type": "service",
@@ -1235,7 +1897,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 73,
+      "seq": 89,
       "at": 1800000000000,
       "change": {
         "type": "service",
@@ -1351,6 +2013,30 @@
     "data": {
       "id": "command-1",
       "outcome": {
+        "type": "fileSaved",
+        "data": {
+          "version": "version-2"
+        }
+      }
+    }
+  },
+  {
+    "type": "commandResult",
+    "data": {
+      "id": "command-1",
+      "outcome": {
+        "type": "fileChanged",
+        "data": {
+          "version": "version-3"
+        }
+      }
+    }
+  },
+  {
+    "type": "commandResult",
+    "data": {
+      "id": "command-1",
+      "outcome": {
         "type": "failed",
         "data": {
           "reason": "notFound",
@@ -1379,6 +2065,15 @@
                 "type": "userMessage",
                 "data": {
                   "text": "Hej! 👋 \"quotes\" and\nnew lines",
+                  "attachments": [
+                    {
+                      "id": "attachment-1",
+                      "name": "Screen.png",
+                      "mimeType": "image/png",
+                      "sizeBytes": 8
+                    }
+                  ],
+                  "sender": "user",
                   "delivery": "waiting"
                 }
               }
@@ -1581,6 +2276,68 @@
               }
             },
             {
+              "id": "item-10",
+              "chatId": "chat-1",
+              "turnId": "turn-1",
+              "parentId": null,
+              "position": 10,
+              "createdAt": 1800000000000,
+              "content": {
+                "type": "standingAnswer",
+                "data": {
+                  "answer": {
+                    "id": "standing-answer-1",
+                    "action": "merge",
+                    "place": {
+                      "type": "task",
+                      "data": "task-1"
+                    },
+                    "allowed": true,
+                    "words": {
+                      "chatId": "chat-1",
+                      "itemId": "item-1",
+                      "text": "Go ahead"
+                    },
+                    "givenAt": 1800000000000
+                  },
+                  "removed": false
+                }
+              }
+            },
+            {
+              "id": "item-10",
+              "chatId": "chat-1",
+              "turnId": "turn-1",
+              "parentId": null,
+              "position": 10,
+              "createdAt": 1800000000000,
+              "content": {
+                "type": "agentSwitch",
+                "data": {
+                  "from": "fake",
+                  "to": "other",
+                  "brief": "The user wants a form."
+                }
+              }
+            },
+            {
+              "id": "item-11",
+              "chatId": "chat-1",
+              "turnId": "turn-1",
+              "parentId": null,
+              "position": 11,
+              "createdAt": 1800000000000,
+              "content": {
+                "type": "userMessage",
+                "data": {
+                  "text": "The check Build failed.",
+                  "attachments": [],
+                  "sender": "skipper",
+                  "delivery": "delivered"
+                }
+              }
+            },
+            {
               "id": "item-9",
               "chatId": "chat-1",
               "turnId": "turn-1",
@@ -1626,12 +2383,26 @@
                     {
                       "id": "yes",
                       "label": "Allow",
-                      "kind": "allowOnce"
+                      "kind": "allowOnce",
+                      "lasting": null
                     },
                     {
                       "id": "no",
                       "label": "Reject",
-                      "kind": "rejectOnce"
+                      "kind": "rejectOnce",
+                      "lasting": null
+                    },
+                    {
+                      "id": "always",
+                      "label": "Allow, and don't ask again in this project",
+                      "kind": "allowAlways",
+                      "lasting": {
+                        "action": "merge",
+                        "place": {
+                          "type": "project",
+                          "data": "project-1"
+                        }
+                      }
                     }
                   ]
                 }
@@ -1694,6 +2465,407 @@
               "assignee": "Example Person",
               "isMine": true,
               "archived": false,
+              "updatedAt": 1800000000000
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "type": "queryResult",
+    "data": {
+      "id": "query-1",
+      "outcome": {
+        "type": "folders",
+        "data": {
+          "folders": [
+            {
+              "path": "/work/website",
+              "isRepository": true
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "type": "queryResult",
+    "data": {
+      "id": "query-1",
+      "outcome": {
+        "type": "files",
+        "data": {
+          "files": [
+            {
+              "path": "src/form.html",
+              "isFolder": false
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "type": "queryResult",
+    "data": {
+      "id": "query-1",
+      "outcome": {
+        "type": "folder",
+        "data": {
+          "entries": [
+            {
+              "name": "src",
+              "isFolder": true
+            }
+          ],
+          "hasMore": false
+        }
+      }
+    }
+  },
+  {
+    "type": "queryResult",
+    "data": {
+      "id": "query-1",
+      "outcome": {
+        "type": "file",
+        "data": {
+          "type": "text",
+          "data": {
+            "text": "<form>\n",
+            "version": "version-1"
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "queryResult",
+    "data": {
+      "id": "query-1",
+      "outcome": {
+        "type": "file",
+        "data": {
+          "type": "binary"
+        }
+      }
+    }
+  },
+  {
+    "type": "queryResult",
+    "data": {
+      "id": "query-1",
+      "outcome": {
+        "type": "file",
+        "data": {
+          "type": "tooLarge"
+        }
+      }
+    }
+  },
+  {
+    "type": "queryResult",
+    "data": {
+      "id": "query-1",
+      "outcome": {
+        "type": "agentOptions",
+        "data": {
+          "models": [
+            {
+              "id": "large",
+              "name": "Large",
+              "description": "For hard work",
+              "effortLevels": [
+                "low",
+                "high"
+              ],
+              "defaultEffort": "low",
+              "isDefault": true
+            }
+          ],
+          "commands": [
+            {
+              "name": "review",
+              "description": "Reads the changes",
+              "argumentHint": "[file]"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "type": "queryResult",
+    "data": {
+      "id": "query-1",
+      "outcome": {
+        "type": "attachment",
+        "data": {
+          "data": "iVBORw0KGgo="
+        }
+      }
+    }
+  },
+  {
+    "type": "queryResult",
+    "data": {
+      "id": "query-1",
+      "outcome": {
+        "type": "changedFiles",
+        "data": {
+          "files": [
+            {
+              "path": "src/form.html",
+              "oldPath": "form.html",
+              "kind": "renamed",
+              "addedLines": 1,
+              "removedLines": 1,
+              "uncommitted": true
+            }
+          ],
+          "hasMore": false
+        }
+      }
+    }
+  },
+  {
+    "type": "queryResult",
+    "data": {
+      "id": "query-1",
+      "outcome": {
+        "type": "fileChange",
+        "data": {
+          "file": {
+            "path": "src/form.html",
+            "oldPath": "form.html",
+            "kind": "renamed",
+            "addedLines": 1,
+            "removedLines": 1,
+            "uncommitted": true
+          },
+          "content": {
+            "type": "text",
+            "data": {
+              "hunks": [
+                {
+                  "oldStart": 3,
+                  "newStart": 3,
+                  "heading": "<body>",
+                  "lines": [
+                    {
+                      "kind": "unchanged",
+                      "text": "<form>"
+                    },
+                    {
+                      "kind": "removed",
+                      "text": "<input>"
+                    },
+                    {
+                      "kind": "added",
+                      "text": "<input name=\"a\">"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "queryResult",
+    "data": {
+      "id": "query-1",
+      "outcome": {
+        "type": "fileChange",
+        "data": {
+          "file": {
+            "path": "src/form.html",
+            "oldPath": "form.html",
+            "kind": "renamed",
+            "addedLines": 1,
+            "removedLines": 1,
+            "uncommitted": true
+          },
+          "content": {
+            "type": "binary"
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "queryResult",
+    "data": {
+      "id": "query-1",
+      "outcome": {
+        "type": "fileChange",
+        "data": {
+          "file": {
+            "path": "src/form.html",
+            "oldPath": "form.html",
+            "kind": "renamed",
+            "addedLines": 1,
+            "removedLines": 1,
+            "uncommitted": true
+          },
+          "content": {
+            "type": "tooLarge"
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "queryResult",
+    "data": {
+      "id": "query-1",
+      "outcome": {
+        "type": "searchResults",
+        "data": {
+          "results": [
+            {
+              "target": {
+                "type": "project",
+                "data": "project-1"
+              },
+              "title": [
+                {
+                  "text": "Add a ",
+                  "matches": false
+                },
+                {
+                  "text": "form",
+                  "matches": true
+                }
+              ],
+              "excerpt": [
+                {
+                  "text": "With two fields",
+                  "matches": false
+                }
+              ],
+              "updatedAt": 1800000000000
+            },
+            {
+              "target": {
+                "type": "task",
+                "data": "task-1"
+              },
+              "title": [
+                {
+                  "text": "Add a ",
+                  "matches": false
+                },
+                {
+                  "text": "form",
+                  "matches": true
+                }
+              ],
+              "excerpt": [
+                {
+                  "text": "With two fields",
+                  "matches": false
+                }
+              ],
+              "updatedAt": 1800000000000
+            },
+            {
+              "target": {
+                "type": "chat",
+                "data": "chat-1"
+              },
+              "title": [
+                {
+                  "text": "Add a ",
+                  "matches": false
+                },
+                {
+                  "text": "form",
+                  "matches": true
+                }
+              ],
+              "excerpt": [
+                {
+                  "text": "With two fields",
+                  "matches": false
+                }
+              ],
+              "updatedAt": 1800000000000
+            },
+            {
+              "target": {
+                "type": "message",
+                "data": {
+                  "chatId": "chat-1",
+                  "itemId": "item-2",
+                  "position": 2
+                }
+              },
+              "title": [
+                {
+                  "text": "Add a ",
+                  "matches": false
+                },
+                {
+                  "text": "form",
+                  "matches": true
+                }
+              ],
+              "excerpt": [
+                {
+                  "text": "With two fields",
+                  "matches": false
+                }
+              ],
+              "updatedAt": 1800000000000
+            },
+            {
+              "target": {
+                "type": "ticket",
+                "data": "ticket-1"
+              },
+              "title": [
+                {
+                  "text": "Add a ",
+                  "matches": false
+                },
+                {
+                  "text": "form",
+                  "matches": true
+                }
+              ],
+              "excerpt": [
+                {
+                  "text": "With two fields",
+                  "matches": false
+                }
+              ],
+              "updatedAt": 1800000000000
+            },
+            {
+              "target": {
+                "type": "pullRequest",
+                "data": "pull-request-1"
+              },
+              "title": [
+                {
+                  "text": "Add a ",
+                  "matches": false
+                },
+                {
+                  "text": "form",
+                  "matches": true
+                }
+              ],
+              "excerpt": [
+                {
+                  "text": "With two fields",
+                  "matches": false
+                }
+              ],
               "updatedAt": 1800000000000
             }
           ]

@@ -7,11 +7,17 @@ import Foundation
 /// Names a kind of agent, such as `claude` or `codex`.
 public typealias AgentId = String
 
+/// Identifies a file sent with a message. The client chooses it, and it has to be a UUID.
+public typealias AttachmentId = String
+
 /// Identifies a chat.
 public typealias ChatId = String
 
 /// Chosen by the client. Sending the same command id again does nothing extra.
 public typealias CommandId = String
+
+/// Identifies something Skipper asked the user.
+public typealias DecisionId = String
 
 /// Identifies a paired device.
 public typealias DeviceId = String
@@ -41,6 +47,9 @@ public typealias RequestId = String
 /// sends one.
 public typealias Secret = String
 
+/// Identifies a lasting answer of the user.
+public typealias StandingAnswerId = String
+
 /// Identifies a task.
 public typealias TaskId = String
 
@@ -55,6 +64,9 @@ public typealias Timestamp = UInt64
 
 /// Identifies one turn of an agent.
 public typealias TurnId = String
+
+/// Identifies a web page that something on the server offers.
+public typealias WebPageId = String
 
 /// Identifies a worktree.
 public typealias WorktreeId = String
@@ -89,11 +101,20 @@ public struct AgentAbilities: Codable, Sendable, Equatable {
 	public let steer: Bool
 	/// The agent can continue a conversation after its process ended.
 	public let resume: Bool
+	/// The agent can take in files and images that are sent with a message.
+	public let attachments: Bool
+	/// A message it has not taken in yet can still be edited or removed.
+	public let editWaiting: Bool
+	/// The agent can propose a plan before it changes anything.
+	public let planFirst: Bool
 
-	public init(interrupt: Bool, steer: Bool, resume: Bool) {
+	public init(interrupt: Bool, steer: Bool, resume: Bool, attachments: Bool, editWaiting: Bool, planFirst: Bool) {
 		self.interrupt = interrupt
 		self.steer = steer
 		self.resume = resume
+		self.attachments = attachments
+		self.editWaiting = editWaiting
+		self.planFirst = planFirst
 	}
 }
 
@@ -107,6 +128,105 @@ public struct Agent: Codable, Sendable, Equatable {
 		self.id = id
 		self.name = name
 		self.abilities = abilities
+	}
+}
+
+/// A command or skill of the agent. A message that starts with `/` and the name runs it.
+public struct AgentCommand: Codable, Sendable, Equatable {
+	/// Without the slash.
+	public let name: String
+	public let description: String
+	/// What to write after the name, such as `[file]`.
+	public let argumentHint: String?
+
+	public init(name: String, description: String, argumentHint: String?) {
+		self.name = name
+		self.description = description
+		self.argumentHint = argumentHint
+	}
+}
+
+/// How an agent works in a chat.
+public struct ChatSettings: Codable, Sendable, Equatable {
+	/// The id of a model. The agent's own default when missing.
+	public let model: String?
+	/// One of the model's effort levels. The agent's own default when missing.
+	public let effort: String?
+	/// The agent proposes a plan and waits until the user agrees.
+	public let planFirst: Bool
+
+	public init(model: String?, effort: String?, planFirst: Bool) {
+		self.model = model
+		self.effort = effort
+		self.planFirst = planFirst
+	}
+}
+
+public struct AgentDefaults: Codable, Sendable, Equatable {
+	public let agentId: AgentId
+	public let settings: ChatSettings
+
+	public init(agentId: AgentId, settings: ChatSettings) {
+		self.agentId = agentId
+		self.settings = settings
+	}
+}
+
+public struct Model: Codable, Sendable, Equatable {
+	public let id: String
+	public let name: String
+	public let description: String?
+	/// From low to high. Empty when the effort cannot be chosen.
+	public let effortLevels: [String]
+	public let defaultEffort: String?
+	/// The agent uses this one when no model is chosen.
+	public let isDefault: Bool
+
+	public init(id: String, name: String, description: String?, effortLevels: [String], defaultEffort: String?, isDefault: Bool) {
+		self.id = id
+		self.name = name
+		self.description = description
+		self.effortLevels = effortLevels
+		self.defaultEffort = defaultEffort
+		self.isDefault = isDefault
+	}
+}
+
+/// What an agent offers right now, in its own words. It can change with every update of
+/// the agent, so clients ask again now and then.
+public struct AgentOptions: Codable, Sendable, Equatable {
+	public let models: [Model]
+	public let commands: [AgentCommand]
+
+	public init(models: [Model], commands: [AgentCommand]) {
+		self.models = models
+		self.commands = commands
+	}
+}
+
+/// Asks the agent what it offers. Other results can arrive before this one.
+public struct AgentOptionsQuery: Codable, Sendable, Equatable {
+	public let agentId: AgentId
+	/// Also returns the commands that come with this chat's folder.
+	public let chatId: ChatId?
+
+	public init(agentId: AgentId, chatId: ChatId?) {
+		self.agentId = agentId
+		self.chatId = chatId
+	}
+}
+
+/// Another agent took over the chat.
+public struct AgentSwitch: Codable, Sendable, Equatable {
+	public let from: AgentId
+	public let to: AgentId
+	/// What the new agent was told about the chat so far.
+	public let brief: String
+
+	public init(from: AgentId, to: AgentId, brief: String) {
+		self.from = from
+		self.to = to
+		self.brief = brief
 	}
 }
 
@@ -200,13 +320,25 @@ public struct AgentText: Codable, Sendable, Equatable {
 	}
 }
 
+public struct AnswerDecision: Codable, Sendable, Equatable {
+	public let decisionId: DecisionId
+	public let optionId: String
+
+	public init(decisionId: DecisionId, optionId: String) {
+		self.decisionId = decisionId
+		self.optionId = optionId
+	}
+}
+
 public enum Answer: Codable, Sendable, Equatable {
 	case permission(PermissionAnswer)
 	case questions(QuestionsAnswer)
+	case plan(PlanAnswer)
 
 	enum CodingKeys: String, CodingKey, Codable {
 		case permission,
-			questions
+			questions,
+			plan
 	}
 
 	private enum ContainerCodingKeys: String, CodingKey {
@@ -227,6 +359,11 @@ public enum Answer: Codable, Sendable, Equatable {
 					self = .questions(content)
 					return
 				}
+			case .plan:
+				if let content = try? container.decode(PlanAnswer.self, forKey: .data) {
+					self = .plan(content)
+					return
+				}
 			}
 		}
 		throw DecodingError.typeMismatch(Answer.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for Answer"))
@@ -240,6 +377,9 @@ public enum Answer: Codable, Sendable, Equatable {
 			try container.encode(content, forKey: .data)
 		case .questions(let content):
 			try container.encode(CodingKeys.questions, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .plan(let content):
+			try container.encode(CodingKeys.plan, forKey: .type)
 			try container.encode(content, forKey: .data)
 		}
 	}
@@ -283,6 +423,128 @@ public struct AttachTerminal: Codable, Sendable, Equatable {
 	}
 }
 
+/// A file or image that was sent with a message.
+public struct Attachment: Codable, Sendable, Equatable {
+	public let id: AttachmentId
+	/// What the user calls it. It says nothing about where the server keeps it.
+	public let name: String
+	public let mimeType: String
+	public let sizeBytes: UInt64
+
+	public init(id: AttachmentId, name: String, mimeType: String, sizeBytes: UInt64) {
+		self.id = id
+		self.name = name
+		self.mimeType = mimeType
+		self.sizeBytes = sizeBytes
+	}
+}
+
+/// More follows until the offset and the length reach the size of the attachment.
+public struct AttachmentPart: Codable, Sendable, Equatable {
+	/// Standard base64.
+	public let data: String
+
+	public init(data: String) {
+		self.data = data
+	}
+}
+
+public struct AttachmentQuery: Codable, Sendable, Equatable {
+	public let attachmentId: AttachmentId
+	public let offset: UInt64
+
+	public init(attachmentId: AttachmentId, offset: UInt64) {
+		self.attachmentId = attachmentId
+		self.offset = offset
+	}
+}
+
+public enum FixState: String, Codable, Sendable, Equatable {
+	/// It waits until the agent has finished something else, or may start again.
+	case waiting
+	case working
+	/// The agent is done, and GitHub has not judged the result yet.
+	case checking
+	/// A decision is open.
+	case needsYou
+	/// The user said to leave it.
+	case stopped
+}
+
+public enum FixProblem: Codable, Sendable, Equatable {
+	case check(FailedCheck)
+	case comment(FixedComment)
+	/// Only when the user asked for it.
+	case conflicts
+
+	enum CodingKeys: String, CodingKey, Codable {
+		case check,
+			comment,
+			conflicts
+	}
+
+	private enum ContainerCodingKeys: String, CodingKey {
+		case type, data
+	}
+
+	public init(from decoder: Decoder) throws {
+		let container = try decoder.container(keyedBy: ContainerCodingKeys.self)
+		if let type = try? container.decode(CodingKeys.self, forKey: .type) {
+			switch type {
+			case .check:
+				if let content = try? container.decode(FailedCheck.self, forKey: .data) {
+					self = .check(content)
+					return
+				}
+			case .comment:
+				if let content = try? container.decode(FixedComment.self, forKey: .data) {
+					self = .comment(content)
+					return
+				}
+			case .conflicts:
+				self = .conflicts
+				return
+			}
+		}
+		throw DecodingError.typeMismatch(FixProblem.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for FixProblem"))
+	}
+
+	public func encode(to encoder: Encoder) throws {
+		var container = encoder.container(keyedBy: ContainerCodingKeys.self)
+		switch self {
+		case .check(let content):
+			try container.encode(CodingKeys.check, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .comment(let content):
+			try container.encode(CodingKeys.comment, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .conflicts:
+			try container.encode(CodingKeys.conflicts, forKey: .type)
+		}
+	}
+}
+
+/// Skipper's work on what stands in the way of merging.
+public struct AutomaticFix: Codable, Sendable, Equatable {
+	public let state: FixState
+	/// What is being fixed.
+	public let problems: [FixProblem]
+	/// Counts from 1.
+	public let attempt: UInt32
+	/// Skipper asks after this many.
+	public let maxAttempts: UInt32
+	/// Where the agent works on it.
+	public let chatId: ChatId?
+
+	public init(state: FixState, problems: [FixProblem], attempt: UInt32, maxAttempts: UInt32, chatId: ChatId?) {
+		self.state = state
+		self.problems = problems
+		self.attempt = attempt
+		self.maxAttempts = maxAttempts
+		self.chatId = chatId
+	}
+}
+
 public enum WorkStatus: String, Codable, Sendable, Equatable {
 	case running
 	case succeeded
@@ -303,6 +565,122 @@ public struct BackgroundShell: Codable, Sendable, Equatable {
 		self.status = status
 		self.output = output
 		self.exitCode = exitCode
+	}
+}
+
+public enum FileChangeKind: String, Codable, Sendable, Equatable {
+	case added
+	case modified
+	case deleted
+	case renamed
+}
+
+public struct ChangedFile: Codable, Sendable, Equatable {
+	/// From the top folder of the repository.
+	public let path: String
+	/// Set when the file was renamed.
+	public let oldPath: String?
+	public let kind: FileChangeKind
+	/// Missing for a file that is not text.
+	public let addedLines: UInt32?
+	public let removedLines: UInt32?
+	/// Some of it is not committed. Always false in a pull request.
+	public let uncommitted: Bool
+
+	public init(path: String, oldPath: String?, kind: FileChangeKind, addedLines: UInt32?, removedLines: UInt32?, uncommitted: Bool) {
+		self.path = path
+		self.oldPath = oldPath
+		self.kind = kind
+		self.addedLines = addedLines
+		self.removedLines = removedLines
+		self.uncommitted = uncommitted
+	}
+}
+
+/// The files that differ. What changed in one is read separately.
+public struct ChangedFiles: Codable, Sendable, Equatable {
+	/// In the order of their paths.
+	public let files: [ChangedFile]
+	/// There are more files than the server lists.
+	public let hasMore: Bool
+
+	public init(files: [ChangedFile], hasMore: Bool) {
+		self.files = files
+		self.hasMore = hasMore
+	}
+}
+
+/// Where to read changes.
+public enum ChangesPlace: Codable, Sendable, Equatable {
+	/// Everything since it left the main branch, also what is not committed.
+	case worktree(WorktreeId)
+	/// What GitHub shows for it.
+	case pullRequest(PullRequestId)
+
+	enum CodingKeys: String, CodingKey, Codable {
+		case worktree,
+			pullRequest
+	}
+
+	private enum ContainerCodingKeys: String, CodingKey {
+		case type, data
+	}
+
+	public init(from decoder: Decoder) throws {
+		let container = try decoder.container(keyedBy: ContainerCodingKeys.self)
+		if let type = try? container.decode(CodingKeys.self, forKey: .type) {
+			switch type {
+			case .worktree:
+				if let content = try? container.decode(WorktreeId.self, forKey: .data) {
+					self = .worktree(content)
+					return
+				}
+			case .pullRequest:
+				if let content = try? container.decode(PullRequestId.self, forKey: .data) {
+					self = .pullRequest(content)
+					return
+				}
+			}
+		}
+		throw DecodingError.typeMismatch(ChangesPlace.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for ChangesPlace"))
+	}
+
+	public func encode(to encoder: Encoder) throws {
+		var container = encoder.container(keyedBy: ContainerCodingKeys.self)
+		switch self {
+		case .worktree(let content):
+			try container.encode(CodingKeys.worktree, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .pullRequest(let content):
+			try container.encode(CodingKeys.pullRequest, forKey: .type)
+			try container.encode(content, forKey: .data)
+		}
+	}
+}
+
+/// Lists what changed. Other results can arrive before this one.
+public struct ChangedFilesQuery: Codable, Sendable, Equatable {
+	public let place: ChangesPlace
+
+	public init(place: ChangesPlace) {
+		self.place = place
+	}
+}
+
+public enum LineKind: String, Codable, Sendable, Equatable {
+	case unchanged
+	case added
+	case removed
+}
+
+public struct ChangedLine: Codable, Sendable, Equatable {
+	public let kind: LineKind
+	/// Without the line break.
+	public let text: String
+
+	public init(kind: LineKind, text: String) {
+		self.kind = kind
+		self.text = text
 	}
 }
 
@@ -349,6 +727,10 @@ public struct Chat: Codable, Sendable, Equatable {
 	public let title: String
 	/// The agent that gets the next message.
 	public let agentId: AgentId
+	/// Takes over when the running turn has ended.
+	public let nextAgentId: AgentId?
+	/// A change counts from the next message.
+	public let settings: ChatSettings
 	/// The folder on the server that the agent works in.
 	public let folder: String
 	public let status: ChatStatus
@@ -358,12 +740,14 @@ public struct Chat: Codable, Sendable, Equatable {
 	public let createdAt: Timestamp
 	public let updatedAt: Timestamp
 
-	public init(id: ChatId, projectId: ProjectId?, taskId: TaskId?, title: String, agentId: AgentId, folder: String, status: ChatStatus, archived: Bool, context: ContextUsage?, createdAt: Timestamp, updatedAt: Timestamp) {
+	public init(id: ChatId, projectId: ProjectId?, taskId: TaskId?, title: String, agentId: AgentId, nextAgentId: AgentId?, settings: ChatSettings, folder: String, status: ChatStatus, archived: Bool, context: ContextUsage?, createdAt: Timestamp, updatedAt: Timestamp) {
 		self.id = id
 		self.projectId = projectId
 		self.taskId = taskId
 		self.title = title
 		self.agentId = agentId
+		self.nextAgentId = nextAgentId
+		self.settings = settings
 		self.folder = folder
 		self.status = status
 		self.archived = archived
@@ -389,6 +773,8 @@ public enum ItemContent: Codable, Sendable, Equatable {
 	case plan(Plan)
 	case subagent(Subagent)
 	case shell(BackgroundShell)
+	case agentSwitch(AgentSwitch)
+	case standingAnswer(StandingAnswerNote)
 	/// Something Skipper or the agent tells the user, such as a restart.
 	case notice(Notice)
 	/// Agent output that has no form of its own here yet.
@@ -402,6 +788,8 @@ public enum ItemContent: Codable, Sendable, Equatable {
 			plan,
 			subagent,
 			shell,
+			agentSwitch,
+			standingAnswer,
 			notice,
 			other
 	}
@@ -449,6 +837,16 @@ public enum ItemContent: Codable, Sendable, Equatable {
 					self = .shell(content)
 					return
 				}
+			case .agentSwitch:
+				if let content = try? container.decode(AgentSwitch.self, forKey: .data) {
+					self = .agentSwitch(content)
+					return
+				}
+			case .standingAnswer:
+				if let content = try? container.decode(StandingAnswerNote.self, forKey: .data) {
+					self = .standingAnswer(content)
+					return
+				}
 			case .notice:
 				if let content = try? container.decode(Notice.self, forKey: .data) {
 					self = .notice(content)
@@ -487,6 +885,12 @@ public enum ItemContent: Codable, Sendable, Equatable {
 			try container.encode(content, forKey: .data)
 		case .shell(let content):
 			try container.encode(CodingKeys.shell, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .agentSwitch(let content):
+			try container.encode(CodingKeys.agentSwitch, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .standingAnswer(let content):
+			try container.encode(CodingKeys.standingAnswer, forKey: .type)
 			try container.encode(content, forKey: .data)
 		case .notice(let content):
 			try container.encode(CodingKeys.notice, forKey: .type)
@@ -580,10 +984,12 @@ public struct Turn: Codable, Sendable, Equatable {
 public enum RequestContent: Codable, Sendable, Equatable {
 	case permission(Permission)
 	case questions(Questions)
+	case plan(ProposedPlan)
 
 	enum CodingKeys: String, CodingKey, Codable {
 		case permission,
-			questions
+			questions,
+			plan
 	}
 
 	private enum ContainerCodingKeys: String, CodingKey {
@@ -604,6 +1010,11 @@ public enum RequestContent: Codable, Sendable, Equatable {
 					self = .questions(content)
 					return
 				}
+			case .plan:
+				if let content = try? container.decode(ProposedPlan.self, forKey: .data) {
+					self = .plan(content)
+					return
+				}
 			}
 		}
 		throw DecodingError.typeMismatch(RequestContent.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for RequestContent"))
@@ -617,6 +1028,9 @@ public enum RequestContent: Codable, Sendable, Equatable {
 			try container.encode(content, forKey: .data)
 		case .questions(let content):
 			try container.encode(CodingKeys.questions, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .plan(let content):
+			try container.encode(CodingKeys.plan, forKey: .type)
 			try container.encode(content, forKey: .data)
 		}
 	}
@@ -784,22 +1198,35 @@ public enum Command: Codable, Sendable, Equatable {
 	case createChat(CreateChat)
 	case renameChat(RenameChat)
 	case archiveChat(ArchiveChat)
+	case editChatSettings(EditChatSettings)
+	case uploadAttachment(UploadAttachment)
 	case sendMessage(SendMessage)
+	case editMessage(EditMessage)
+	case removeMessage(RemoveMessage)
 	case interrupt(Interrupt)
 	case answerRequest(AnswerRequest)
+	case switchAgent(SwitchAgent)
+	case answerDecision(AnswerDecision)
+	case setStandingAnswer(SetStandingAnswer)
+	case removeStandingAnswer(RemoveStandingAnswer)
+	case continueAutomaticWork(ContinueAutomaticWork)
 	case removeDevice(RemoveDevice)
+	case editSettings(EditSettings)
 	case createProject(CreateProject)
 	case editProject(EditProject)
 	case addRepository(AddRepository)
 	case removeRepository(RemoveRepository)
 	case trustRepository(TrustRepository)
+	case setRepositorySetup(SetRepositorySetup)
 	case createTask(CreateTask)
 	case editTask(EditTask)
 	case startTask(StartTask)
 	case closeTask(CloseTask)
 	case removeWorktree(RemoveWorktree)
+	case saveFile(SaveFile)
 	case addPullRequest(AddPullRequest)
 	case mergePullRequest(MergePullRequest)
+	case dismissOutsideMerge(DismissOutsideMerge)
 	case openTerminal(OpenTerminal)
 	case resizeTerminal(ResizeTerminal)
 	case closeTerminal(CloseTerminal)
@@ -814,22 +1241,35 @@ public enum Command: Codable, Sendable, Equatable {
 		case createChat,
 			renameChat,
 			archiveChat,
+			editChatSettings,
+			uploadAttachment,
 			sendMessage,
+			editMessage,
+			removeMessage,
 			interrupt,
 			answerRequest,
+			switchAgent,
+			answerDecision,
+			setStandingAnswer,
+			removeStandingAnswer,
+			continueAutomaticWork,
 			removeDevice,
+			editSettings,
 			createProject,
 			editProject,
 			addRepository,
 			removeRepository,
 			trustRepository,
+			setRepositorySetup,
 			createTask,
 			editTask,
 			startTask,
 			closeTask,
 			removeWorktree,
+			saveFile,
 			addPullRequest,
 			mergePullRequest,
+			dismissOutsideMerge,
 			openTerminal,
 			resizeTerminal,
 			closeTerminal,
@@ -861,9 +1301,29 @@ public enum Command: Codable, Sendable, Equatable {
 					self = .archiveChat(content)
 					return
 				}
+			case .editChatSettings:
+				if let content = try? container.decode(EditChatSettings.self, forKey: .data) {
+					self = .editChatSettings(content)
+					return
+				}
+			case .uploadAttachment:
+				if let content = try? container.decode(UploadAttachment.self, forKey: .data) {
+					self = .uploadAttachment(content)
+					return
+				}
 			case .sendMessage:
 				if let content = try? container.decode(SendMessage.self, forKey: .data) {
 					self = .sendMessage(content)
+					return
+				}
+			case .editMessage:
+				if let content = try? container.decode(EditMessage.self, forKey: .data) {
+					self = .editMessage(content)
+					return
+				}
+			case .removeMessage:
+				if let content = try? container.decode(RemoveMessage.self, forKey: .data) {
+					self = .removeMessage(content)
 					return
 				}
 			case .interrupt:
@@ -876,9 +1336,39 @@ public enum Command: Codable, Sendable, Equatable {
 					self = .answerRequest(content)
 					return
 				}
+			case .switchAgent:
+				if let content = try? container.decode(SwitchAgent.self, forKey: .data) {
+					self = .switchAgent(content)
+					return
+				}
+			case .answerDecision:
+				if let content = try? container.decode(AnswerDecision.self, forKey: .data) {
+					self = .answerDecision(content)
+					return
+				}
+			case .setStandingAnswer:
+				if let content = try? container.decode(SetStandingAnswer.self, forKey: .data) {
+					self = .setStandingAnswer(content)
+					return
+				}
+			case .removeStandingAnswer:
+				if let content = try? container.decode(RemoveStandingAnswer.self, forKey: .data) {
+					self = .removeStandingAnswer(content)
+					return
+				}
+			case .continueAutomaticWork:
+				if let content = try? container.decode(ContinueAutomaticWork.self, forKey: .data) {
+					self = .continueAutomaticWork(content)
+					return
+				}
 			case .removeDevice:
 				if let content = try? container.decode(RemoveDevice.self, forKey: .data) {
 					self = .removeDevice(content)
+					return
+				}
+			case .editSettings:
+				if let content = try? container.decode(EditSettings.self, forKey: .data) {
+					self = .editSettings(content)
 					return
 				}
 			case .createProject:
@@ -906,6 +1396,11 @@ public enum Command: Codable, Sendable, Equatable {
 					self = .trustRepository(content)
 					return
 				}
+			case .setRepositorySetup:
+				if let content = try? container.decode(SetRepositorySetup.self, forKey: .data) {
+					self = .setRepositorySetup(content)
+					return
+				}
 			case .createTask:
 				if let content = try? container.decode(CreateTask.self, forKey: .data) {
 					self = .createTask(content)
@@ -931,6 +1426,11 @@ public enum Command: Codable, Sendable, Equatable {
 					self = .removeWorktree(content)
 					return
 				}
+			case .saveFile:
+				if let content = try? container.decode(SaveFile.self, forKey: .data) {
+					self = .saveFile(content)
+					return
+				}
 			case .addPullRequest:
 				if let content = try? container.decode(AddPullRequest.self, forKey: .data) {
 					self = .addPullRequest(content)
@@ -939,6 +1439,11 @@ public enum Command: Codable, Sendable, Equatable {
 			case .mergePullRequest:
 				if let content = try? container.decode(MergePullRequest.self, forKey: .data) {
 					self = .mergePullRequest(content)
+					return
+				}
+			case .dismissOutsideMerge:
+				if let content = try? container.decode(DismissOutsideMerge.self, forKey: .data) {
+					self = .dismissOutsideMerge(content)
 					return
 				}
 			case .openTerminal:
@@ -984,8 +1489,20 @@ public enum Command: Codable, Sendable, Equatable {
 		case .archiveChat(let content):
 			try container.encode(CodingKeys.archiveChat, forKey: .type)
 			try container.encode(content, forKey: .data)
+		case .editChatSettings(let content):
+			try container.encode(CodingKeys.editChatSettings, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .uploadAttachment(let content):
+			try container.encode(CodingKeys.uploadAttachment, forKey: .type)
+			try container.encode(content, forKey: .data)
 		case .sendMessage(let content):
 			try container.encode(CodingKeys.sendMessage, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .editMessage(let content):
+			try container.encode(CodingKeys.editMessage, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .removeMessage(let content):
+			try container.encode(CodingKeys.removeMessage, forKey: .type)
 			try container.encode(content, forKey: .data)
 		case .interrupt(let content):
 			try container.encode(CodingKeys.interrupt, forKey: .type)
@@ -993,8 +1510,26 @@ public enum Command: Codable, Sendable, Equatable {
 		case .answerRequest(let content):
 			try container.encode(CodingKeys.answerRequest, forKey: .type)
 			try container.encode(content, forKey: .data)
+		case .switchAgent(let content):
+			try container.encode(CodingKeys.switchAgent, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .answerDecision(let content):
+			try container.encode(CodingKeys.answerDecision, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .setStandingAnswer(let content):
+			try container.encode(CodingKeys.setStandingAnswer, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .removeStandingAnswer(let content):
+			try container.encode(CodingKeys.removeStandingAnswer, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .continueAutomaticWork(let content):
+			try container.encode(CodingKeys.continueAutomaticWork, forKey: .type)
+			try container.encode(content, forKey: .data)
 		case .removeDevice(let content):
 			try container.encode(CodingKeys.removeDevice, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .editSettings(let content):
+			try container.encode(CodingKeys.editSettings, forKey: .type)
 			try container.encode(content, forKey: .data)
 		case .createProject(let content):
 			try container.encode(CodingKeys.createProject, forKey: .type)
@@ -1011,6 +1546,9 @@ public enum Command: Codable, Sendable, Equatable {
 		case .trustRepository(let content):
 			try container.encode(CodingKeys.trustRepository, forKey: .type)
 			try container.encode(content, forKey: .data)
+		case .setRepositorySetup(let content):
+			try container.encode(CodingKeys.setRepositorySetup, forKey: .type)
+			try container.encode(content, forKey: .data)
 		case .createTask(let content):
 			try container.encode(CodingKeys.createTask, forKey: .type)
 			try container.encode(content, forKey: .data)
@@ -1026,11 +1564,17 @@ public enum Command: Codable, Sendable, Equatable {
 		case .removeWorktree(let content):
 			try container.encode(CodingKeys.removeWorktree, forKey: .type)
 			try container.encode(content, forKey: .data)
+		case .saveFile(let content):
+			try container.encode(CodingKeys.saveFile, forKey: .type)
+			try container.encode(content, forKey: .data)
 		case .addPullRequest(let content):
 			try container.encode(CodingKeys.addPullRequest, forKey: .type)
 			try container.encode(content, forKey: .data)
 		case .mergePullRequest(let content):
 			try container.encode(CodingKeys.mergePullRequest, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .dismissOutsideMerge(let content):
+			try container.encode(CodingKeys.dismissOutsideMerge, forKey: .type)
 			try container.encode(content, forKey: .data)
 		case .openTerminal(let content):
 			try container.encode(CodingKeys.openTerminal, forKey: .type)
@@ -1072,6 +1616,9 @@ public enum CommandOutcome: Codable, Sendable, Equatable {
 	case taskCreated(TaskCreated)
 	case pullRequestAdded(PullRequestAdded)
 	case terminalOpened(TerminalOpened)
+	case fileSaved(FileSaved)
+	/// Nothing was saved, because the file is not the opened version any more.
+	case fileChanged(FileChanged)
 	case failed(Failure)
 
 	enum CodingKeys: String, CodingKey, Codable {
@@ -1083,6 +1630,8 @@ public enum CommandOutcome: Codable, Sendable, Equatable {
 			taskCreated,
 			pullRequestAdded,
 			terminalOpened,
+			fileSaved,
+			fileChanged,
 			failed
 	}
 
@@ -1132,6 +1681,16 @@ public enum CommandOutcome: Codable, Sendable, Equatable {
 					self = .terminalOpened(content)
 					return
 				}
+			case .fileSaved:
+				if let content = try? container.decode(FileSaved.self, forKey: .data) {
+					self = .fileSaved(content)
+					return
+				}
+			case .fileChanged:
+				if let content = try? container.decode(FileChanged.self, forKey: .data) {
+					self = .fileChanged(content)
+					return
+				}
 			case .failed:
 				if let content = try? container.decode(Failure.self, forKey: .data) {
 					self = .failed(content)
@@ -1168,6 +1727,12 @@ public enum CommandOutcome: Codable, Sendable, Equatable {
 		case .terminalOpened(let content):
 			try container.encode(CodingKeys.terminalOpened, forKey: .type)
 			try container.encode(content, forKey: .data)
+		case .fileSaved(let content):
+			try container.encode(CodingKeys.fileSaved, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .fileChanged(let content):
+			try container.encode(CodingKeys.fileChanged, forKey: .type)
+			try container.encode(content, forKey: .data)
 		case .failed(let content):
 			try container.encode(CodingKeys.failed, forKey: .type)
 			try container.encode(content, forKey: .data)
@@ -1194,23 +1759,46 @@ public struct ConnectLinear: Codable, Sendable, Equatable {
 	}
 }
 
+/// Goes on until the limit resets, although the plan with this agent is used up. That
+/// can cost extra.
+public struct ContinueAutomaticWork: Codable, Sendable, Equatable {
+	public let agentId: AgentId
+
+	public init(agentId: AgentId) {
+		self.agentId = agentId
+	}
+}
+
+public struct ContinuedWork: Codable, Sendable, Equatable {
+	/// When the limit resets. After that, the next limit pauses again.
+	public let until: Timestamp?
+
+	public init(until: Timestamp?) {
+		self.until = until
+	}
+}
+
 public struct CreateChat: Codable, Sendable, Equatable {
 	public let agentId: AgentId
-	/// An absolute path on the server. A chat in a task gets the task's folder instead.
-	public let folder: String
+	/// A path on the server. The start folder when missing. A chat in a task gets the
+	/// task's folder instead.
+	public let folder: String?
 	/// Taken from the first message when missing.
 	public let title: String?
 	/// Missing for a quick chat.
 	public let projectId: ProjectId?
 	/// Another chat in a task of that project.
 	public let taskId: TaskId?
+	/// The defaults for the agent when missing.
+	public let settings: ChatSettings?
 
-	public init(agentId: AgentId, folder: String, title: String?, projectId: ProjectId?, taskId: TaskId?) {
+	public init(agentId: AgentId, folder: String?, title: String?, projectId: ProjectId?, taskId: TaskId?, settings: ChatSettings?) {
 		self.agentId = agentId
 		self.folder = folder
 		self.title = title
 		self.projectId = projectId
 		self.taskId = taskId
+		self.settings = settings
 	}
 }
 
@@ -1256,6 +1844,139 @@ public struct Cursor: Codable, Sendable, Equatable {
 	public init(logId: LogId, seq: UInt64) {
 		self.logId = logId
 		self.seq = seq
+	}
+}
+
+/// What a decision is about. A client can show any of them in the same way.
+public enum DecisionKind: String, Codable, Sendable, Equatable {
+	/// The automatic fixes of a pull request did not help.
+	case fixesFailed
+	/// An agent wants to do more than the user asked for.
+	case widerScope
+	/// A pull request has conflicts with its target branch.
+	case conflicts
+	/// Someone who cannot push commented on a pull request.
+	case outsideComment
+	/// An agent wants to start a ticket outside the project's own.
+	case relatedTicket
+	/// Automatic work is paused, because the plan with an agent is used up.
+	case planLimit
+	case other
+}
+
+public struct Quote: Codable, Sendable, Equatable {
+	public let author: String
+	public let text: String
+	public let url: String?
+
+	public init(author: String, text: String, url: String?) {
+		self.author = author
+		self.text = text
+		self.url = url
+	}
+}
+
+public struct QuestionOption: Codable, Sendable, Equatable {
+	/// Unique within the question.
+	public let id: String
+	public let label: String
+	public let description: String?
+
+	public init(id: String, label: String, description: String?) {
+		self.id = id
+		self.label = label
+		self.description = description
+	}
+}
+
+public enum DecisionState: Codable, Sendable, Equatable {
+	case open
+	case answered(DecisionAnswer)
+	/// It no longer matters, for example because the pull request was closed.
+	case withdrawn
+
+	enum CodingKeys: String, CodingKey, Codable {
+		case open,
+			answered,
+			withdrawn
+	}
+
+	private enum ContainerCodingKeys: String, CodingKey {
+		case type, data
+	}
+
+	public init(from decoder: Decoder) throws {
+		let container = try decoder.container(keyedBy: ContainerCodingKeys.self)
+		if let type = try? container.decode(CodingKeys.self, forKey: .type) {
+			switch type {
+			case .open:
+				self = .open
+				return
+			case .answered:
+				if let content = try? container.decode(DecisionAnswer.self, forKey: .data) {
+					self = .answered(content)
+					return
+				}
+			case .withdrawn:
+				self = .withdrawn
+				return
+			}
+		}
+		throw DecodingError.typeMismatch(DecisionState.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for DecisionState"))
+	}
+
+	public func encode(to encoder: Encoder) throws {
+		var container = encoder.container(keyedBy: ContainerCodingKeys.self)
+		switch self {
+		case .open:
+			try container.encode(CodingKeys.open, forKey: .type)
+		case .answered(let content):
+			try container.encode(CodingKeys.answered, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .withdrawn:
+			try container.encode(CodingKeys.withdrawn, forKey: .type)
+		}
+	}
+}
+
+/// Something Skipper itself asks the user. What agents ask is a `Request`.
+public struct Decision: Codable, Sendable, Equatable {
+	public let id: DecisionId
+	public let kind: DecisionKind
+	/// The question, in one line.
+	public let text: String
+	/// What the user should know to answer, in Markdown.
+	public let details: String?
+	/// What someone else wrote that this is about. Shown as their words, not Skipper's.
+	public let quote: Quote?
+	/// The first one is what Skipper suggests.
+	public let options: [QuestionOption]
+	public let projectId: ProjectId?
+	public let taskId: TaskId?
+	public let pullRequestId: PullRequestId?
+	public let createdAt: Timestamp
+	public let state: DecisionState
+
+	public init(id: DecisionId, kind: DecisionKind, text: String, details: String?, quote: Quote?, options: [QuestionOption], projectId: ProjectId?, taskId: TaskId?, pullRequestId: PullRequestId?, createdAt: Timestamp, state: DecisionState) {
+		self.id = id
+		self.kind = kind
+		self.text = text
+		self.details = details
+		self.quote = quote
+		self.options = options
+		self.projectId = projectId
+		self.taskId = taskId
+		self.pullRequestId = pullRequestId
+		self.createdAt = createdAt
+		self.state = state
+	}
+}
+
+public struct DecisionAnswer: Codable, Sendable, Equatable {
+	public let optionId: String
+
+	public init(optionId: String) {
+		self.optionId = optionId
 	}
 }
 
@@ -1305,6 +2026,41 @@ public struct DiffBlock: Codable, Sendable, Equatable {
 	}
 }
 
+/// The user has seen that a pull request was merged outside Skipper.
+public struct DismissOutsideMerge: Codable, Sendable, Equatable {
+	public let pullRequestId: PullRequestId
+
+	public init(pullRequestId: PullRequestId) {
+		self.pullRequestId = pullRequestId
+	}
+}
+
+/// Replaces all settings of a chat.
+public struct EditChatSettings: Codable, Sendable, Equatable {
+	public let chatId: ChatId
+	public let settings: ChatSettings
+
+	public init(chatId: ChatId, settings: ChatSettings) {
+		self.chatId = chatId
+		self.settings = settings
+	}
+}
+
+/// Changes a message that the agent has not taken in yet. It fails with `wrongState` when
+/// the agent was faster.
+public struct EditMessage: Codable, Sendable, Equatable {
+	public let itemId: ItemId
+	public let text: String
+	/// Those it keeps, and new ones that were uploaded.
+	public let attachments: [AttachmentId]
+
+	public init(itemId: ItemId, text: String, attachments: [AttachmentId]) {
+		self.itemId = itemId
+		self.text = text
+		self.attachments = attachments
+	}
+}
+
 /// Changes only what is given.
 public struct EditProject: Codable, Sendable, Equatable {
 	public let projectId: ProjectId
@@ -1312,13 +2068,30 @@ public struct EditProject: Codable, Sendable, Equatable {
 	public let agentId: AgentId?
 	public let pinned: Bool?
 	public let archived: Bool?
+	public let automaticFixes: Bool?
 
-	public init(projectId: ProjectId, title: String?, agentId: AgentId?, pinned: Bool?, archived: Bool?) {
+	public init(projectId: ProjectId, title: String?, agentId: AgentId?, pinned: Bool?, archived: Bool?, automaticFixes: Bool?) {
 		self.projectId = projectId
 		self.title = title
 		self.agentId = agentId
 		self.pinned = pinned
 		self.archived = archived
+		self.automaticFixes = automaticFixes
+	}
+}
+
+/// Changes only what is given.
+public struct EditSettings: Codable, Sendable, Equatable {
+	/// A path on the server.
+	public let startFolder: String?
+	public let defaultAgentId: AgentId?
+	/// Replaces the defaults of this one agent.
+	public let agentDefaults: AgentDefaults?
+
+	public init(startFolder: String?, defaultAgentId: AgentId?, agentDefaults: AgentDefaults?) {
+		self.startFolder = startFolder
+		self.defaultAgentId = defaultAgentId
+		self.agentDefaults = agentDefaults
 	}
 }
 
@@ -1340,8 +2113,10 @@ public enum Change: Codable, Sendable, Equatable {
 	case chat(Chat)
 	case turn(Turn)
 	case item(Item)
+	case itemRemoved(ItemRemoved)
 	case textAppended(TextAppended)
 	case request(Request)
+	case decision(Decision)
 	case project(Project)
 	case repository(Repository)
 	case task(ProjectTask)
@@ -1349,15 +2124,21 @@ public enum Change: Codable, Sendable, Equatable {
 	case pullRequest(PullRequest)
 	case worktree(Worktree)
 	case terminal(Terminal)
+	case webPage(WebPage)
 	case planLimits(PlanLimits)
 	case service(Service)
+	case settings(ServerSettings)
+	case standingAnswer(StandingAnswer)
+	case standingAnswerRemoved(StandingAnswerRemoved)
 
 	enum CodingKeys: String, CodingKey, Codable {
 		case chat,
 			turn,
 			item,
+			itemRemoved,
 			textAppended,
 			request,
+			decision,
 			project,
 			repository,
 			task,
@@ -1365,8 +2146,12 @@ public enum Change: Codable, Sendable, Equatable {
 			pullRequest,
 			worktree,
 			terminal,
+			webPage,
 			planLimits,
-			service
+			service,
+			settings,
+			standingAnswer,
+			standingAnswerRemoved
 	}
 
 	private enum ContainerCodingKeys: String, CodingKey {
@@ -1392,6 +2177,11 @@ public enum Change: Codable, Sendable, Equatable {
 					self = .item(content)
 					return
 				}
+			case .itemRemoved:
+				if let content = try? container.decode(ItemRemoved.self, forKey: .data) {
+					self = .itemRemoved(content)
+					return
+				}
 			case .textAppended:
 				if let content = try? container.decode(TextAppended.self, forKey: .data) {
 					self = .textAppended(content)
@@ -1400,6 +2190,11 @@ public enum Change: Codable, Sendable, Equatable {
 			case .request:
 				if let content = try? container.decode(Request.self, forKey: .data) {
 					self = .request(content)
+					return
+				}
+			case .decision:
+				if let content = try? container.decode(Decision.self, forKey: .data) {
+					self = .decision(content)
 					return
 				}
 			case .project:
@@ -1437,6 +2232,11 @@ public enum Change: Codable, Sendable, Equatable {
 					self = .terminal(content)
 					return
 				}
+			case .webPage:
+				if let content = try? container.decode(WebPage.self, forKey: .data) {
+					self = .webPage(content)
+					return
+				}
 			case .planLimits:
 				if let content = try? container.decode(PlanLimits.self, forKey: .data) {
 					self = .planLimits(content)
@@ -1445,6 +2245,21 @@ public enum Change: Codable, Sendable, Equatable {
 			case .service:
 				if let content = try? container.decode(Service.self, forKey: .data) {
 					self = .service(content)
+					return
+				}
+			case .settings:
+				if let content = try? container.decode(ServerSettings.self, forKey: .data) {
+					self = .settings(content)
+					return
+				}
+			case .standingAnswer:
+				if let content = try? container.decode(StandingAnswer.self, forKey: .data) {
+					self = .standingAnswer(content)
+					return
+				}
+			case .standingAnswerRemoved:
+				if let content = try? container.decode(StandingAnswerRemoved.self, forKey: .data) {
+					self = .standingAnswerRemoved(content)
 					return
 				}
 			}
@@ -1464,11 +2279,17 @@ public enum Change: Codable, Sendable, Equatable {
 		case .item(let content):
 			try container.encode(CodingKeys.item, forKey: .type)
 			try container.encode(content, forKey: .data)
+		case .itemRemoved(let content):
+			try container.encode(CodingKeys.itemRemoved, forKey: .type)
+			try container.encode(content, forKey: .data)
 		case .textAppended(let content):
 			try container.encode(CodingKeys.textAppended, forKey: .type)
 			try container.encode(content, forKey: .data)
 		case .request(let content):
 			try container.encode(CodingKeys.request, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .decision(let content):
+			try container.encode(CodingKeys.decision, forKey: .type)
 			try container.encode(content, forKey: .data)
 		case .project(let content):
 			try container.encode(CodingKeys.project, forKey: .type)
@@ -1491,11 +2312,23 @@ public enum Change: Codable, Sendable, Equatable {
 		case .terminal(let content):
 			try container.encode(CodingKeys.terminal, forKey: .type)
 			try container.encode(content, forKey: .data)
+		case .webPage(let content):
+			try container.encode(CodingKeys.webPage, forKey: .type)
+			try container.encode(content, forKey: .data)
 		case .planLimits(let content):
 			try container.encode(CodingKeys.planLimits, forKey: .type)
 			try container.encode(content, forKey: .data)
 		case .service(let content):
 			try container.encode(CodingKeys.service, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .settings(let content):
+			try container.encode(CodingKeys.settings, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .standingAnswer(let content):
+			try container.encode(CodingKeys.standingAnswer, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .standingAnswerRemoved(let content):
+			try container.encode(CodingKeys.standingAnswerRemoved, forKey: .type)
 			try container.encode(content, forKey: .data)
 		}
 	}
@@ -1511,6 +2344,16 @@ public struct Event: Codable, Sendable, Equatable {
 		self.seq = seq
 		self.at = at
 		self.change = change
+	}
+}
+
+public struct FailedCheck: Codable, Sendable, Equatable {
+	public let name: String
+	public let url: String?
+
+	public init(name: String, url: String?) {
+		self.name = name
+		self.url = url
 	}
 }
 
@@ -1537,6 +2380,89 @@ public struct Failure: Codable, Sendable, Equatable {
 	}
 }
 
+public enum FileChangeContent: Codable, Sendable, Equatable {
+	/// Without hunks when only the name or the permissions changed.
+	case text(TextChange)
+	/// Not text, such as an image.
+	case binary
+	case tooLarge
+
+	enum CodingKeys: String, CodingKey, Codable {
+		case text,
+			binary,
+			tooLarge
+	}
+
+	private enum ContainerCodingKeys: String, CodingKey {
+		case type, data
+	}
+
+	public init(from decoder: Decoder) throws {
+		let container = try decoder.container(keyedBy: ContainerCodingKeys.self)
+		if let type = try? container.decode(CodingKeys.self, forKey: .type) {
+			switch type {
+			case .text:
+				if let content = try? container.decode(TextChange.self, forKey: .data) {
+					self = .text(content)
+					return
+				}
+			case .binary:
+				self = .binary
+				return
+			case .tooLarge:
+				self = .tooLarge
+				return
+			}
+		}
+		throw DecodingError.typeMismatch(FileChangeContent.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for FileChangeContent"))
+	}
+
+	public func encode(to encoder: Encoder) throws {
+		var container = encoder.container(keyedBy: ContainerCodingKeys.self)
+		switch self {
+		case .text(let content):
+			try container.encode(CodingKeys.text, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .binary:
+			try container.encode(CodingKeys.binary, forKey: .type)
+		case .tooLarge:
+			try container.encode(CodingKeys.tooLarge, forKey: .type)
+		}
+	}
+}
+
+/// What changed in one file.
+public struct FileChange: Codable, Sendable, Equatable {
+	public let file: ChangedFile
+	public let content: FileChangeContent
+
+	public init(file: ChangedFile, content: FileChangeContent) {
+		self.file = file
+		self.content = content
+	}
+}
+
+/// Reads what changed in one file. Other results can arrive before this one.
+public struct FileChangeQuery: Codable, Sendable, Equatable {
+	public let place: ChangesPlace
+	/// The file's path now, or the one it had when it is deleted.
+	public let path: String
+
+	public init(place: ChangesPlace, path: String) {
+		self.place = place
+		self.path = path
+	}
+}
+
+public struct FileChanged: Codable, Sendable, Equatable {
+	/// The version that is there now. Missing when the file is gone.
+	public let version: String?
+
+	public init(version: String?) {
+		self.version = version
+	}
+}
+
 public struct FileLocation: Codable, Sendable, Equatable {
 	public let path: String
 	public let line: UInt32?
@@ -1544,6 +2470,46 @@ public struct FileLocation: Codable, Sendable, Equatable {
 	public init(path: String, line: UInt32?) {
 		self.path = path
 		self.line = line
+	}
+}
+
+public struct FileSaved: Codable, Sendable, Equatable {
+	public let version: String
+
+	public init(version: String) {
+		self.version = version
+	}
+}
+
+/// Finds files in a chat's folder while the user types a mention.
+public struct FindFilesQuery: Codable, Sendable, Equatable {
+	public let chatId: ChatId
+	/// Part of a name or path.
+	public let text: String
+	/// The server may return fewer.
+	public let limit: UInt32
+
+	public init(chatId: ChatId, text: String, limit: UInt32) {
+		self.chatId = chatId
+		self.text = text
+		self.limit = limit
+	}
+}
+
+/// Suggests folders while the user types. Other results can arrive before this one.
+public struct FindFoldersQuery: Codable, Sendable, Equatable {
+	/// Completes a path that starts with `/` or `~`. Anything else is searched for by name
+	/// below the start folder. Empty lists what is in the start folder.
+	public let text: String
+	/// Leaves out other folders. While a path is typed, repositories come first instead.
+	public let repositoriesOnly: Bool
+	/// The server may return fewer.
+	public let limit: UInt32
+
+	public init(text: String, repositoriesOnly: Bool, limit: UInt32) {
+		self.text = text
+		self.repositoriesOnly = repositoriesOnly
+		self.limit = limit
 	}
 }
 
@@ -1558,6 +2524,79 @@ public struct FindTicketsQuery: Codable, Sendable, Equatable {
 	public init(text: String, limit: UInt32) {
 		self.text = text
 		self.limit = limit
+	}
+}
+
+public struct FixedComment: Codable, Sendable, Equatable {
+	public let author: String
+	public let url: String
+
+	public init(author: String, url: String) {
+		self.author = author
+		self.url = url
+	}
+}
+
+public struct Folder: Codable, Sendable, Equatable {
+	/// The whole path, without `~`.
+	public let path: String
+	/// A git repository starts here.
+	public let isRepository: Bool
+
+	public init(path: String, isRepository: Bool) {
+		self.path = path
+		self.isRepository = isRepository
+	}
+}
+
+public struct FolderEntry: Codable, Sendable, Equatable {
+	public let name: String
+	public let isFolder: Bool
+
+	public init(name: String, isFolder: Bool) {
+		self.name = name
+		self.isFolder = isFolder
+	}
+}
+
+/// Folders first, then by name.
+public struct FolderContents: Codable, Sendable, Equatable {
+	public let entries: [FolderEntry]
+	/// There are more than the server lists.
+	public let hasMore: Bool
+
+	public init(entries: [FolderEntry], hasMore: Bool) {
+		self.entries = entries
+		self.hasMore = hasMore
+	}
+}
+
+/// Best match first.
+public struct Folders: Codable, Sendable, Equatable {
+	public let folders: [Folder]
+
+	public init(folders: [Folder]) {
+		self.folders = folders
+	}
+}
+
+public struct FoundFile: Codable, Sendable, Equatable {
+	/// Relative to the chat's folder.
+	public let path: String
+	public let isFolder: Bool
+
+	public init(path: String, isFolder: Bool) {
+		self.path = path
+		self.isFolder = isFolder
+	}
+}
+
+/// Best match first.
+public struct FoundFiles: Codable, Sendable, Equatable {
+	public let files: [FoundFile]
+
+	public init(files: [FoundFile]) {
+		self.files = files
 	}
 }
 
@@ -1588,6 +2627,23 @@ public struct Hello: Codable, Sendable, Equatable {
 	}
 }
 
+/// Changed lines that are close together, with a few unchanged ones around them.
+public struct Hunk: Codable, Sendable, Equatable {
+	/// The number of the first line in the old file. The other lines count on from it.
+	public let oldStart: UInt32
+	public let newStart: UInt32
+	/// What the lines are part of, such as a function, if git knows.
+	public let heading: String?
+	public let lines: [ChangedLine]
+
+	public init(oldStart: UInt32, newStart: UInt32, heading: String?, lines: [ChangedLine]) {
+		self.oldStart = oldStart
+		self.newStart = newStart
+		self.heading = heading
+		self.lines = lines
+	}
+}
+
 public struct ImageBlock: Codable, Sendable, Equatable {
 	public let mimeType: String
 	/// Standard base64.
@@ -1608,12 +2664,116 @@ public struct Interrupt: Codable, Sendable, Equatable {
 	}
 }
 
+/// The user took back a message.
+public struct ItemRemoved: Codable, Sendable, Equatable {
+	public let chatId: ChatId
+	public let itemId: ItemId
+
+	public init(chatId: ChatId, itemId: ItemId) {
+		self.chatId = chatId
+		self.itemId = itemId
+	}
+}
+
 public struct KeptWorktree: Codable, Sendable, Equatable {
 	/// What is not pushed, in words for the user.
 	public let message: String
 
 	public init(message: String) {
 		self.message = message
+	}
+}
+
+/// Something Skipper asks about first, unless the user has said that it need not.
+public enum AskedFirst: String, Codable, Sendable, Equatable {
+	/// Merging a pull request that is ready. One that is not ready is always asked about.
+	case merge
+	case pushToMainBranch
+	/// The rules on GitHub that protect a branch.
+	case changeBranchRules
+	/// Starting tickets outside the project's own ticket and its subtickets.
+	case relatedTickets
+	/// Such as adding a repository to a project.
+	case widerScope
+	/// Going on after the usual number of failed fixes.
+	case moreFixAttempts
+	case replyToReviewers
+	/// Automatic work past a plan's limit, which can cost extra.
+	case paidUsage
+}
+
+/// Where a standing answer counts. The narrowest one wins.
+public enum AnswerPlace: Codable, Sendable, Equatable {
+	case chat(ChatId)
+	case task(TaskId)
+	case project(ProjectId)
+	/// Everything on this server.
+	case server
+
+	enum CodingKeys: String, CodingKey, Codable {
+		case chat,
+			task,
+			project,
+			server
+	}
+
+	private enum ContainerCodingKeys: String, CodingKey {
+		case type, data
+	}
+
+	public init(from decoder: Decoder) throws {
+		let container = try decoder.container(keyedBy: ContainerCodingKeys.self)
+		if let type = try? container.decode(CodingKeys.self, forKey: .type) {
+			switch type {
+			case .chat:
+				if let content = try? container.decode(ChatId.self, forKey: .data) {
+					self = .chat(content)
+					return
+				}
+			case .task:
+				if let content = try? container.decode(TaskId.self, forKey: .data) {
+					self = .task(content)
+					return
+				}
+			case .project:
+				if let content = try? container.decode(ProjectId.self, forKey: .data) {
+					self = .project(content)
+					return
+				}
+			case .server:
+				self = .server
+				return
+			}
+		}
+		throw DecodingError.typeMismatch(AnswerPlace.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for AnswerPlace"))
+	}
+
+	public func encode(to encoder: Encoder) throws {
+		var container = encoder.container(keyedBy: ContainerCodingKeys.self)
+		switch self {
+		case .chat(let content):
+			try container.encode(CodingKeys.chat, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .task(let content):
+			try container.encode(CodingKeys.task, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .project(let content):
+			try container.encode(CodingKeys.project, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .server:
+			try container.encode(CodingKeys.server, forKey: .type)
+		}
+	}
+}
+
+/// What the user can make lasting while they answer a question.
+public struct LastingChoice: Codable, Sendable, Equatable {
+	public let action: AskedFirst
+	public let place: AnswerPlace
+
+	public init(action: AskedFirst, place: AnswerPlace) {
+		self.action = action
+		self.place = place
 	}
 }
 
@@ -1632,6 +2792,64 @@ public struct LinkBlock: Codable, Sendable, Equatable {
 	public init(uri: String, name: String) {
 		self.uri = uri
 		self.name = name
+	}
+}
+
+/// Whose files to show. Nothing outside its folder can be read or saved, also not
+/// through links.
+public enum FilesPlace: Codable, Sendable, Equatable {
+	case chat(ChatId)
+	case worktree(WorktreeId)
+
+	enum CodingKeys: String, CodingKey, Codable {
+		case chat,
+			worktree
+	}
+
+	private enum ContainerCodingKeys: String, CodingKey {
+		case type, data
+	}
+
+	public init(from decoder: Decoder) throws {
+		let container = try decoder.container(keyedBy: ContainerCodingKeys.self)
+		if let type = try? container.decode(CodingKeys.self, forKey: .type) {
+			switch type {
+			case .chat:
+				if let content = try? container.decode(ChatId.self, forKey: .data) {
+					self = .chat(content)
+					return
+				}
+			case .worktree:
+				if let content = try? container.decode(WorktreeId.self, forKey: .data) {
+					self = .worktree(content)
+					return
+				}
+			}
+		}
+		throw DecodingError.typeMismatch(FilesPlace.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for FilesPlace"))
+	}
+
+	public func encode(to encoder: Encoder) throws {
+		var container = encoder.container(keyedBy: ContainerCodingKeys.self)
+		switch self {
+		case .chat(let content):
+			try container.encode(CodingKeys.chat, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .worktree(let content):
+			try container.encode(CodingKeys.worktree, forKey: .type)
+			try container.encode(content, forKey: .data)
+		}
+	}
+}
+
+public struct ListFolderQuery: Codable, Sendable, Equatable {
+	public let place: FilesPlace
+	/// Relative to the folder of the place. Empty for that folder itself.
+	public let path: String
+
+	public init(place: FilesPlace, path: String) {
+		self.place = place
+		self.path = path
 	}
 }
 
@@ -1668,6 +2886,19 @@ public struct MessageSaved: Codable, Sendable, Equatable {
 
 	public init(itemId: ItemId) {
 		self.itemId = itemId
+	}
+}
+
+public struct MessageTarget: Codable, Sendable, Equatable {
+	public let chatId: ChatId
+	public let itemId: ItemId
+	/// The item's place in the chat, to read the items around it.
+	public let position: UInt64
+
+	public init(chatId: ChatId, itemId: ItemId, position: UInt64) {
+		self.chatId = chatId
+		self.itemId = itemId
+		self.position = position
 	}
 }
 
@@ -1769,6 +3000,17 @@ public struct OtherContent: Codable, Sendable, Equatable {
 	}
 }
 
+public struct OutsideMerge: Codable, Sendable, Equatable {
+	/// Whose account on GitHub merged it.
+	public let account: String?
+	public let at: Timestamp
+
+	public init(account: String?, at: Timestamp) {
+		self.account = account
+		self.at = at
+	}
+}
+
 /// Registers a new device with a pairing code.
 public struct Pair: Codable, Sendable, Equatable {
 	/// The secret from the pairing link.
@@ -1794,6 +3036,17 @@ public struct Paired: Codable, Sendable, Equatable {
 	}
 }
 
+public struct PausedWork: Codable, Sendable, Equatable {
+	public let since: Timestamp
+	/// When the limit resets and work goes on by itself, if the agent says so.
+	public let until: Timestamp?
+
+	public init(since: Timestamp, until: Timestamp?) {
+		self.since = since
+		self.until = until
+	}
+}
+
 public enum PermissionKind: String, Codable, Sendable, Equatable {
 	case allowOnce
 	case allowAlways
@@ -1806,11 +3059,14 @@ public struct PermissionOption: Codable, Sendable, Equatable {
 	public let id: String
 	public let label: String
 	public let kind: PermissionKind
+	/// Picking this one also gives this standing answer.
+	public let lasting: LastingChoice?
 
-	public init(id: String, label: String, kind: PermissionKind) {
+	public init(id: String, label: String, kind: PermissionKind, lasting: LastingChoice?) {
 		self.id = id
 		self.label = label
 		self.kind = kind
+		self.lasting = lasting
 	}
 }
 
@@ -1869,6 +3125,18 @@ public struct Plan: Codable, Sendable, Equatable {
 	}
 }
 
+public struct PlanAnswer: Codable, Sendable, Equatable {
+	/// Lets the agent begin, and turns `planFirst` off for the chat.
+	public let approved: Bool
+	/// What to change about the plan.
+	public let note: String?
+
+	public init(approved: Bool, note: String?) {
+		self.approved = approved
+		self.note = note
+	}
+}
+
 public enum PlanLimitKind: String, Codable, Sendable, Equatable {
 	case session
 	case weekly
@@ -1894,6 +3162,61 @@ public struct PlanLimit: Codable, Sendable, Equatable {
 	}
 }
 
+/// Whether Skipper starts work with the agent that the user did not ask for just then.
+public enum AutomaticWork: Codable, Sendable, Equatable {
+	case allowed
+	/// The plan is used up. The user's own messages still go through.
+	case paused(PausedWork)
+	/// The user chose to go on past the limit.
+	case continued(ContinuedWork)
+
+	enum CodingKeys: String, CodingKey, Codable {
+		case allowed,
+			paused,
+			continued
+	}
+
+	private enum ContainerCodingKeys: String, CodingKey {
+		case type, data
+	}
+
+	public init(from decoder: Decoder) throws {
+		let container = try decoder.container(keyedBy: ContainerCodingKeys.self)
+		if let type = try? container.decode(CodingKeys.self, forKey: .type) {
+			switch type {
+			case .allowed:
+				self = .allowed
+				return
+			case .paused:
+				if let content = try? container.decode(PausedWork.self, forKey: .data) {
+					self = .paused(content)
+					return
+				}
+			case .continued:
+				if let content = try? container.decode(ContinuedWork.self, forKey: .data) {
+					self = .continued(content)
+					return
+				}
+			}
+		}
+		throw DecodingError.typeMismatch(AutomaticWork.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for AutomaticWork"))
+	}
+
+	public func encode(to encoder: Encoder) throws {
+		var container = encoder.container(keyedBy: ContainerCodingKeys.self)
+		switch self {
+		case .allowed:
+			try container.encode(CodingKeys.allowed, forKey: .type)
+		case .paused(let content):
+			try container.encode(CodingKeys.paused, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .continued(let content):
+			try container.encode(CodingKeys.continued, forKey: .type)
+			try container.encode(content, forKey: .data)
+		}
+	}
+}
+
 /// How much of the user's plan with an agent is used up.
 public struct PlanLimits: Codable, Sendable, Equatable {
 	public let agentId: AgentId
@@ -1901,12 +3224,14 @@ public struct PlanLimits: Codable, Sendable, Equatable {
 	public let limits: [PlanLimit]
 	/// The plan is used up, and the agent now costs extra.
 	public let usesPaidExtra: Bool
+	public let automaticWork: AutomaticWork
 	public let readAt: Timestamp
 
-	public init(agentId: AgentId, limits: [PlanLimit], usesPaidExtra: Bool, readAt: Timestamp) {
+	public init(agentId: AgentId, limits: [PlanLimit], usesPaidExtra: Bool, automaticWork: AutomaticWork, readAt: Timestamp) {
 		self.agentId = agentId
 		self.limits = limits
 		self.usesPaidExtra = usesPaidExtra
+		self.automaticWork = automaticWork
 		self.readAt = readAt
 	}
 }
@@ -1924,11 +3249,13 @@ public struct Project: Codable, Sendable, Equatable {
 	public let ticketId: TicketId?
 	public let pinned: Bool
 	public let archived: Bool
+	/// Agents fix failing checks and review comments without being asked.
+	public let automaticFixes: Bool
 	public let createdAt: Timestamp
 	/// When something last happened in the project.
 	public let updatedAt: Timestamp
 
-	public init(id: ProjectId, title: String, chatId: ChatId, agentId: AgentId, repositoryIds: [RepositoryId], ticketId: TicketId?, pinned: Bool, archived: Bool, createdAt: Timestamp, updatedAt: Timestamp) {
+	public init(id: ProjectId, title: String, chatId: ChatId, agentId: AgentId, repositoryIds: [RepositoryId], ticketId: TicketId?, pinned: Bool, archived: Bool, automaticFixes: Bool, createdAt: Timestamp, updatedAt: Timestamp) {
 		self.id = id
 		self.title = title
 		self.chatId = chatId
@@ -1937,6 +3264,7 @@ public struct Project: Codable, Sendable, Equatable {
 		self.ticketId = ticketId
 		self.pinned = pinned
 		self.archived = archived
+		self.automaticFixes = automaticFixes
 		self.createdAt = createdAt
 		self.updatedAt = updatedAt
 	}
@@ -1999,6 +3327,16 @@ public struct ProjectTask: Codable, Sendable, Equatable {
 		self.closed = closed
 		self.createdAt = createdAt
 		self.updatedAt = updatedAt
+	}
+}
+
+/// What the agent would do. It changes nothing before the user agrees.
+public struct ProposedPlan: Codable, Sendable, Equatable {
+	/// Markdown.
+	public let text: String
+
+	public init(text: String) {
+		self.text = text
 	}
 }
 
@@ -2130,9 +3468,14 @@ public struct PullRequest: Codable, Sendable, Equatable {
 	public let problem: String?
 	/// The user's command to merge, until it is merged.
 	public let merge: MergeProgress?
+	/// What Skipper does about its problems. Missing when there is nothing to fix.
+	public let fix: AutomaticFix?
+	/// Set when it was merged, but not by the user in Skipper. Stays until the user has
+	/// seen it.
+	public let outsideMerge: OutsideMerge?
 	public let updatedAt: Timestamp
 
-	public init(id: PullRequestId, projectId: ProjectId, taskId: TaskId?, repository: GitHubRepository, number: UInt32, url: String, details: PullRequestDetails?, problem: String?, merge: MergeProgress?, updatedAt: Timestamp) {
+	public init(id: PullRequestId, projectId: ProjectId, taskId: TaskId?, repository: GitHubRepository, number: UInt32, url: String, details: PullRequestDetails?, problem: String?, merge: MergeProgress?, fix: AutomaticFix?, outsideMerge: OutsideMerge?, updatedAt: Timestamp) {
 		self.id = id
 		self.projectId = projectId
 		self.taskId = taskId
@@ -2142,6 +3485,8 @@ public struct PullRequest: Codable, Sendable, Equatable {
 		self.details = details
 		self.problem = problem
 		self.merge = merge
+		self.fix = fix
+		self.outsideMerge = outsideMerge
 		self.updatedAt = updatedAt
 	}
 }
@@ -2159,11 +3504,29 @@ public enum Query: Codable, Sendable, Equatable {
 	case chatItems(ChatItemsQuery)
 	case devices
 	case findTickets(FindTicketsQuery)
+	case findFolders(FindFoldersQuery)
+	case findFiles(FindFilesQuery)
+	case listFolder(ListFolderQuery)
+	case readFile(ReadFileQuery)
+	case agentOptions(AgentOptionsQuery)
+	case attachment(AttachmentQuery)
+	case changedFiles(ChangedFilesQuery)
+	case fileChange(FileChangeQuery)
+	case search(SearchQuery)
 
 	enum CodingKeys: String, CodingKey, Codable {
 		case chatItems,
 			devices,
-			findTickets
+			findTickets,
+			findFolders,
+			findFiles,
+			listFolder,
+			readFile,
+			agentOptions,
+			attachment,
+			changedFiles,
+			fileChange,
+			search
 	}
 
 	private enum ContainerCodingKeys: String, CodingKey {
@@ -2187,6 +3550,51 @@ public enum Query: Codable, Sendable, Equatable {
 					self = .findTickets(content)
 					return
 				}
+			case .findFolders:
+				if let content = try? container.decode(FindFoldersQuery.self, forKey: .data) {
+					self = .findFolders(content)
+					return
+				}
+			case .findFiles:
+				if let content = try? container.decode(FindFilesQuery.self, forKey: .data) {
+					self = .findFiles(content)
+					return
+				}
+			case .listFolder:
+				if let content = try? container.decode(ListFolderQuery.self, forKey: .data) {
+					self = .listFolder(content)
+					return
+				}
+			case .readFile:
+				if let content = try? container.decode(ReadFileQuery.self, forKey: .data) {
+					self = .readFile(content)
+					return
+				}
+			case .agentOptions:
+				if let content = try? container.decode(AgentOptionsQuery.self, forKey: .data) {
+					self = .agentOptions(content)
+					return
+				}
+			case .attachment:
+				if let content = try? container.decode(AttachmentQuery.self, forKey: .data) {
+					self = .attachment(content)
+					return
+				}
+			case .changedFiles:
+				if let content = try? container.decode(ChangedFilesQuery.self, forKey: .data) {
+					self = .changedFiles(content)
+					return
+				}
+			case .fileChange:
+				if let content = try? container.decode(FileChangeQuery.self, forKey: .data) {
+					self = .fileChange(content)
+					return
+				}
+			case .search:
+				if let content = try? container.decode(SearchQuery.self, forKey: .data) {
+					self = .search(content)
+					return
+				}
 			}
 		}
 		throw DecodingError.typeMismatch(Query.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for Query"))
@@ -2202,6 +3610,33 @@ public enum Query: Codable, Sendable, Equatable {
 			try container.encode(CodingKeys.devices, forKey: .type)
 		case .findTickets(let content):
 			try container.encode(CodingKeys.findTickets, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .findFolders(let content):
+			try container.encode(CodingKeys.findFolders, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .findFiles(let content):
+			try container.encode(CodingKeys.findFiles, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .listFolder(let content):
+			try container.encode(CodingKeys.listFolder, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .readFile(let content):
+			try container.encode(CodingKeys.readFile, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .agentOptions(let content):
+			try container.encode(CodingKeys.agentOptions, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .attachment(let content):
+			try container.encode(CodingKeys.attachment, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .changedFiles(let content):
+			try container.encode(CodingKeys.changedFiles, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .fileChange(let content):
+			try container.encode(CodingKeys.fileChange, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .search(let content):
+			try container.encode(CodingKeys.search, forKey: .type)
 			try container.encode(content, forKey: .data)
 		}
 	}
@@ -2221,12 +3656,30 @@ public enum QueryOutcome: Codable, Sendable, Equatable {
 	case chatItems(ChatItems)
 	case devices(Devices)
 	case tickets(Tickets)
+	case folders(Folders)
+	case files(FoundFiles)
+	case folder(FolderContents)
+	case file(FileContent)
+	case agentOptions(AgentOptions)
+	case attachment(AttachmentPart)
+	case changedFiles(ChangedFiles)
+	case fileChange(FileChange)
+	case searchResults(SearchResults)
 	case failed(Failure)
 
 	enum CodingKeys: String, CodingKey, Codable {
 		case chatItems,
 			devices,
 			tickets,
+			folders,
+			files,
+			folder,
+			file,
+			agentOptions,
+			attachment,
+			changedFiles,
+			fileChange,
+			searchResults,
 			failed
 	}
 
@@ -2253,6 +3706,51 @@ public enum QueryOutcome: Codable, Sendable, Equatable {
 					self = .tickets(content)
 					return
 				}
+			case .folders:
+				if let content = try? container.decode(Folders.self, forKey: .data) {
+					self = .folders(content)
+					return
+				}
+			case .files:
+				if let content = try? container.decode(FoundFiles.self, forKey: .data) {
+					self = .files(content)
+					return
+				}
+			case .folder:
+				if let content = try? container.decode(FolderContents.self, forKey: .data) {
+					self = .folder(content)
+					return
+				}
+			case .file:
+				if let content = try? container.decode(FileContent.self, forKey: .data) {
+					self = .file(content)
+					return
+				}
+			case .agentOptions:
+				if let content = try? container.decode(AgentOptions.self, forKey: .data) {
+					self = .agentOptions(content)
+					return
+				}
+			case .attachment:
+				if let content = try? container.decode(AttachmentPart.self, forKey: .data) {
+					self = .attachment(content)
+					return
+				}
+			case .changedFiles:
+				if let content = try? container.decode(ChangedFiles.self, forKey: .data) {
+					self = .changedFiles(content)
+					return
+				}
+			case .fileChange:
+				if let content = try? container.decode(FileChange.self, forKey: .data) {
+					self = .fileChange(content)
+					return
+				}
+			case .searchResults:
+				if let content = try? container.decode(SearchResults.self, forKey: .data) {
+					self = .searchResults(content)
+					return
+				}
 			case .failed:
 				if let content = try? container.decode(Failure.self, forKey: .data) {
 					self = .failed(content)
@@ -2275,6 +3773,33 @@ public enum QueryOutcome: Codable, Sendable, Equatable {
 		case .tickets(let content):
 			try container.encode(CodingKeys.tickets, forKey: .type)
 			try container.encode(content, forKey: .data)
+		case .folders(let content):
+			try container.encode(CodingKeys.folders, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .files(let content):
+			try container.encode(CodingKeys.files, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .folder(let content):
+			try container.encode(CodingKeys.folder, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .file(let content):
+			try container.encode(CodingKeys.file, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .agentOptions(let content):
+			try container.encode(CodingKeys.agentOptions, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .attachment(let content):
+			try container.encode(CodingKeys.attachment, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .changedFiles(let content):
+			try container.encode(CodingKeys.changedFiles, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .fileChange(let content):
+			try container.encode(CodingKeys.fileChange, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .searchResults(let content):
+			try container.encode(CodingKeys.searchResults, forKey: .type)
+			try container.encode(content, forKey: .data)
 		case .failed(let content):
 			try container.encode(CodingKeys.failed, forKey: .type)
 			try container.encode(content, forKey: .data)
@@ -2289,19 +3814,6 @@ public struct QueryResult: Codable, Sendable, Equatable {
 	public init(id: QueryId, outcome: QueryOutcome) {
 		self.id = id
 		self.outcome = outcome
-	}
-}
-
-public struct QuestionOption: Codable, Sendable, Equatable {
-	/// Unique within the question.
-	public let id: String
-	public let label: String
-	public let description: String?
-
-	public init(id: String, label: String, description: String?) {
-		self.id = id
-		self.label = label
-		self.description = description
 	}
 }
 
@@ -2354,6 +3866,16 @@ public struct QuestionsAnswer: Codable, Sendable, Equatable {
 	}
 }
 
+public struct ReadFileQuery: Codable, Sendable, Equatable {
+	public let place: FilesPlace
+	public let path: String
+
+	public init(place: FilesPlace, path: String) {
+		self.place = place
+		self.path = path
+	}
+}
+
 public enum RefusedReason: String, Codable, Sendable, Equatable {
 	/// The code is wrong, used or expired.
 	case pairingFailed
@@ -2384,6 +3906,16 @@ public struct RemoveDevice: Codable, Sendable, Equatable {
 	}
 }
 
+/// Takes back a message that the agent has not taken in yet. It fails with `wrongState`
+/// when the agent was faster.
+public struct RemoveMessage: Codable, Sendable, Equatable {
+	public let itemId: ItemId
+
+	public init(itemId: ItemId) {
+		self.itemId = itemId
+	}
+}
+
 /// Takes a repository out of a project. Nothing is deleted.
 public struct RemoveRepository: Codable, Sendable, Equatable {
 	public let projectId: ProjectId
@@ -2392,6 +3924,14 @@ public struct RemoveRepository: Codable, Sendable, Equatable {
 	public init(projectId: ProjectId, repositoryId: RepositoryId) {
 		self.projectId = projectId
 		self.repositoryId = repositoryId
+	}
+}
+
+public struct RemoveStandingAnswer: Codable, Sendable, Equatable {
+	public let standingAnswerId: StandingAnswerId
+
+	public init(standingAnswerId: StandingAnswerId) {
+		self.standingAnswerId = standingAnswerId
 	}
 }
 
@@ -2424,6 +3964,17 @@ public enum RepositoryTrust: String, Codable, Sendable, Equatable {
 	case refused
 }
 
+/// Whether GitHub itself keeps this account from changing the main branch without a
+/// review.
+public enum MainBranchRule: String, Codable, Sendable, Equatable {
+	case needsApproval
+	/// There is a rule, but this account may pass it.
+	case canBeBypassed
+	case unprotected
+	/// GitHub does not let this account see it.
+	case unknown
+}
+
 /// A repository on this server. Several projects can use it.
 public struct Repository: Codable, Sendable, Equatable {
 	public let id: RepositoryId
@@ -2433,13 +3984,22 @@ public struct Repository: Codable, Sendable, Equatable {
 	/// Missing when it is not on GitHub.
 	public let github: GitHubRepository?
 	public let trust: RepositoryTrust
+	/// The user's command that prepares each new worktree, such as `npm install`.
+	public let setup: String?
+	/// What a file in the repository suggests for it. It never runs by itself.
+	public let suggestedSetup: String?
+	/// Missing until Skipper has checked.
+	public let mainBranch: MainBranchRule?
 
-	public init(id: RepositoryId, name: String, folder: String, github: GitHubRepository?, trust: RepositoryTrust) {
+	public init(id: RepositoryId, name: String, folder: String, github: GitHubRepository?, trust: RepositoryTrust, setup: String?, suggestedSetup: String?, mainBranch: MainBranchRule?) {
 		self.id = id
 		self.name = name
 		self.folder = folder
 		self.github = github
 		self.trust = trust
+		self.setup = setup
+		self.suggestedSetup = suggestedSetup
+		self.mainBranch = mainBranch
 	}
 }
 
@@ -2463,13 +4023,184 @@ public struct ResizeTerminal: Codable, Sendable, Equatable {
 	}
 }
 
+/// Saves a text file. If it is not the opened version any more, nothing is saved, and the
+/// outcome is `fileChanged`.
+public struct SaveFile: Codable, Sendable, Equatable {
+	public let place: FilesPlace
+	public let path: String
+	public let text: String
+	/// The version that was opened. Missing to create a file that is not there yet.
+	public let version: String?
+
+	public init(place: FilesPlace, path: String, text: String, version: String?) {
+		self.place = place
+		self.path = path
+		self.text = text
+		self.version = version
+	}
+}
+
+/// Searches everything on this server, also archived chats.
+public struct SearchQuery: Codable, Sendable, Equatable {
+	public let text: String
+	/// The server may return fewer.
+	public let limit: UInt32
+
+	public init(text: String, limit: UInt32) {
+		self.text = text
+		self.limit = limit
+	}
+}
+
+public enum SearchTarget: Codable, Sendable, Equatable {
+	case project(ProjectId)
+	case task(TaskId)
+	case chat(ChatId)
+	case message(MessageTarget)
+	case ticket(TicketId)
+	case pullRequest(PullRequestId)
+
+	enum CodingKeys: String, CodingKey, Codable {
+		case project,
+			task,
+			chat,
+			message,
+			ticket,
+			pullRequest
+	}
+
+	private enum ContainerCodingKeys: String, CodingKey {
+		case type, data
+	}
+
+	public init(from decoder: Decoder) throws {
+		let container = try decoder.container(keyedBy: ContainerCodingKeys.self)
+		if let type = try? container.decode(CodingKeys.self, forKey: .type) {
+			switch type {
+			case .project:
+				if let content = try? container.decode(ProjectId.self, forKey: .data) {
+					self = .project(content)
+					return
+				}
+			case .task:
+				if let content = try? container.decode(TaskId.self, forKey: .data) {
+					self = .task(content)
+					return
+				}
+			case .chat:
+				if let content = try? container.decode(ChatId.self, forKey: .data) {
+					self = .chat(content)
+					return
+				}
+			case .message:
+				if let content = try? container.decode(MessageTarget.self, forKey: .data) {
+					self = .message(content)
+					return
+				}
+			case .ticket:
+				if let content = try? container.decode(TicketId.self, forKey: .data) {
+					self = .ticket(content)
+					return
+				}
+			case .pullRequest:
+				if let content = try? container.decode(PullRequestId.self, forKey: .data) {
+					self = .pullRequest(content)
+					return
+				}
+			}
+		}
+		throw DecodingError.typeMismatch(SearchTarget.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for SearchTarget"))
+	}
+
+	public func encode(to encoder: Encoder) throws {
+		var container = encoder.container(keyedBy: ContainerCodingKeys.self)
+		switch self {
+		case .project(let content):
+			try container.encode(CodingKeys.project, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .task(let content):
+			try container.encode(CodingKeys.task, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .chat(let content):
+			try container.encode(CodingKeys.chat, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .message(let content):
+			try container.encode(CodingKeys.message, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .ticket(let content):
+			try container.encode(CodingKeys.ticket, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .pullRequest(let content):
+			try container.encode(CodingKeys.pullRequest, forKey: .type)
+			try container.encode(content, forKey: .data)
+		}
+	}
+}
+
+/// A piece of a text. All pieces together are the whole.
+public struct SearchText: Codable, Sendable, Equatable {
+	public let text: String
+	/// The user searched for this piece.
+	public let matches: Bool
+
+	public init(text: String, matches: Bool) {
+		self.text = text
+		self.matches = matches
+	}
+}
+
+public struct SearchResult: Codable, Sendable, Equatable {
+	public let target: SearchTarget
+	/// The title of what was found. For a message, that of its chat.
+	public let title: [SearchText]
+	/// The part of the text that matches, when it is not the title.
+	public let excerpt: [SearchText]?
+	public let updatedAt: Timestamp
+
+	public init(target: SearchTarget, title: [SearchText], excerpt: [SearchText]?, updatedAt: Timestamp) {
+		self.target = target
+		self.title = title
+		self.excerpt = excerpt
+		self.updatedAt = updatedAt
+	}
+}
+
+/// Best match first.
+public struct SearchResults: Codable, Sendable, Equatable {
+	public let results: [SearchResult]
+
+	public init(results: [SearchResult]) {
+		self.results = results
+	}
+}
+
 public struct SendMessage: Codable, Sendable, Equatable {
 	public let chatId: ChatId
 	public let text: String
+	/// Uploaded before.
+	public let attachments: [AttachmentId]
 
-	public init(chatId: ChatId, text: String) {
+	public init(chatId: ChatId, text: String, attachments: [AttachmentId]) {
 		self.chatId = chatId
 		self.text = text
+		self.attachments = attachments
+	}
+}
+
+/// What the user chose for this server. All devices share it.
+public struct ServerSettings: Codable, Sendable, Equatable {
+	/// Where new chats start. Missing until the user picks one, because an agent changes
+	/// files in its chat's folder without asking.
+	public let startFolder: String?
+	/// The agent that a client suggests for new chats and projects.
+	public let defaultAgentId: AgentId?
+	/// How new chats begin, for the agents where the user chose that.
+	public let agentDefaults: [AgentDefaults]
+
+	public init(startFolder: String?, defaultAgentId: AgentId?, agentDefaults: [AgentDefaults]) {
+		self.startFolder = startFolder
+		self.defaultAgentId = defaultAgentId
+		self.agentDefaults = agentDefaults
 	}
 }
 
@@ -2571,6 +4302,43 @@ public struct Service: Codable, Sendable, Equatable {
 		self.id = id
 		self.state = state
 		self.account = account
+	}
+}
+
+/// Sets the command that prepares each new worktree. A client approves a suggestion by
+/// sending the exact text that the user saw, because the file it came from can change.
+public struct SetRepositorySetup: Codable, Sendable, Equatable {
+	public let repositoryId: RepositoryId
+	/// No command when missing.
+	public let command: String?
+
+	public init(repositoryId: RepositoryId, command: String?) {
+		self.repositoryId = repositoryId
+		self.command = command
+	}
+}
+
+/// Gives a standing answer, or replaces the one for the same action and place.
+public struct SetStandingAnswer: Codable, Sendable, Equatable {
+	public let action: AskedFirst
+	public let place: AnswerPlace
+	public let allowed: Bool
+
+	public init(action: AskedFirst, place: AnswerPlace, allowed: Bool) {
+		self.action = action
+		self.place = place
+		self.allowed = allowed
+	}
+}
+
+public struct SetupFailure: Codable, Sendable, Equatable {
+	public let message: String
+	/// The last part of what the command printed.
+	public let output: String
+
+	public init(message: String, output: String) {
+		self.message = message
+		self.output = output
 	}
 }
 
@@ -2711,6 +4479,56 @@ public enum WorktreeState: Codable, Sendable, Equatable {
 	}
 }
 
+/// How the repository's setup command went.
+public enum WorktreeSetup: Codable, Sendable, Equatable {
+	case running
+	case done
+	case failed(SetupFailure)
+
+	enum CodingKeys: String, CodingKey, Codable {
+		case running,
+			done,
+			failed
+	}
+
+	private enum ContainerCodingKeys: String, CodingKey {
+		case type, data
+	}
+
+	public init(from decoder: Decoder) throws {
+		let container = try decoder.container(keyedBy: ContainerCodingKeys.self)
+		if let type = try? container.decode(CodingKeys.self, forKey: .type) {
+			switch type {
+			case .running:
+				self = .running
+				return
+			case .done:
+				self = .done
+				return
+			case .failed:
+				if let content = try? container.decode(SetupFailure.self, forKey: .data) {
+					self = .failed(content)
+					return
+				}
+			}
+		}
+		throw DecodingError.typeMismatch(WorktreeSetup.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for WorktreeSetup"))
+	}
+
+	public func encode(to encoder: Encoder) throws {
+		var container = encoder.container(keyedBy: ContainerCodingKeys.self)
+		switch self {
+		case .running:
+			try container.encode(CodingKeys.running, forKey: .type)
+		case .done:
+			try container.encode(CodingKeys.done, forKey: .type)
+		case .failed(let content):
+			try container.encode(CodingKeys.failed, forKey: .type)
+			try container.encode(content, forKey: .data)
+		}
+	}
+}
+
 /// A separate checkout that agents work in. Skipper makes and removes them.
 public struct Worktree: Codable, Sendable, Equatable {
 	public let id: WorktreeId
@@ -2720,9 +4538,11 @@ public struct Worktree: Codable, Sendable, Equatable {
 	public let folder: String
 	public let branch: String
 	public let state: WorktreeState
+	/// Missing when the repository has no setup command.
+	public let setup: WorktreeSetup?
 	public let createdAt: Timestamp
 
-	public init(id: WorktreeId, projectId: ProjectId, taskId: TaskId?, repositoryId: RepositoryId, folder: String, branch: String, state: WorktreeState, createdAt: Timestamp) {
+	public init(id: WorktreeId, projectId: ProjectId, taskId: TaskId?, repositoryId: RepositoryId, folder: String, branch: String, state: WorktreeState, setup: WorktreeSetup?, createdAt: Timestamp) {
 		self.id = id
 		self.projectId = projectId
 		self.taskId = taskId
@@ -2730,6 +4550,7 @@ public struct Worktree: Codable, Sendable, Equatable {
 		self.folder = folder
 		self.branch = branch
 		self.state = state
+		self.setup = setup
 		self.createdAt = createdAt
 	}
 }
@@ -2819,6 +4640,67 @@ public struct Terminal: Codable, Sendable, Equatable {
 	}
 }
 
+/// A web page that something in a chat or a terminal offers, such as a site in development.
+public struct WebPage: Codable, Sendable, Equatable {
+	public let id: WebPageId
+	public let projectId: ProjectId?
+	public let taskId: TaskId?
+	/// The chat whose agent started it.
+	public let chatId: ChatId?
+	/// The terminal it was started in.
+	public let terminalId: TerminalId?
+	public let port: UInt16
+	/// Only the server's own machine can open it.
+	public let onlyLocal: Bool
+	/// False once it is gone. A client can forget it.
+	public let open: Bool
+
+	public init(id: WebPageId, projectId: ProjectId?, taskId: TaskId?, chatId: ChatId?, terminalId: TerminalId?, port: UInt16, onlyLocal: Bool, open: Bool) {
+		self.id = id
+		self.projectId = projectId
+		self.taskId = taskId
+		self.chatId = chatId
+		self.terminalId = terminalId
+		self.port = port
+		self.onlyLocal = onlyLocal
+		self.open = open
+	}
+}
+
+public struct UsersWords: Codable, Sendable, Equatable {
+	public let chatId: ChatId
+	public let itemId: ItemId
+	public let text: String
+
+	public init(chatId: ChatId, itemId: ItemId, text: String) {
+		self.chatId = chatId
+		self.itemId = itemId
+		self.text = text
+	}
+}
+
+/// The user's lasting answer to something Skipper would ask first. There is at most one
+/// for each action and place.
+public struct StandingAnswer: Codable, Sendable, Equatable {
+	public let id: StandingAnswerId
+	public let action: AskedFirst
+	public let place: AnswerPlace
+	/// False to ask first here, although a wider answer allows it.
+	public let allowed: Bool
+	/// What the user wrote in a chat. Missing when they chose it in an app.
+	public let words: UsersWords?
+	public let givenAt: Timestamp
+
+	public init(id: StandingAnswerId, action: AskedFirst, place: AnswerPlace, allowed: Bool, words: UsersWords?, givenAt: Timestamp) {
+		self.id = id
+		self.action = action
+		self.place = place
+		self.allowed = allowed
+		self.words = words
+		self.givenAt = givenAt
+	}
+}
+
 /// Replaces everything the client knows about this server.
 public struct Snapshot: Codable, Sendable, Equatable {
 	public let cursor: Cursor
@@ -2826,6 +4708,9 @@ public struct Snapshot: Codable, Sendable, Equatable {
 	public let chats: [Chat]
 	public let runningTurns: [Turn]
 	public let openRequests: [Request]
+	public let openDecisions: [Decision]
+	/// The subagents and shells that are running, in all chats.
+	public let runningWork: [Item]
 	public let projects: [Project]
 	public let repositories: [Repository]
 	public let tasks: [ProjectTask]
@@ -2838,13 +4723,19 @@ public struct Snapshot: Codable, Sendable, Equatable {
 	public let terminals: [Terminal]
 	/// One for each agent that reports limits.
 	public let planLimits: [PlanLimits]
+	/// Those that are open.
+	public let webPages: [WebPage]
 	public let services: [Service]
+	public let standingAnswers: [StandingAnswer]
+	public let settings: ServerSettings
 
-	public init(cursor: Cursor, chats: [Chat], runningTurns: [Turn], openRequests: [Request], projects: [Project], repositories: [Repository], tasks: [ProjectTask], tickets: [Ticket], pullRequests: [PullRequest], worktrees: [Worktree], terminals: [Terminal], planLimits: [PlanLimits], services: [Service]) {
+	public init(cursor: Cursor, chats: [Chat], runningTurns: [Turn], openRequests: [Request], openDecisions: [Decision], runningWork: [Item], projects: [Project], repositories: [Repository], tasks: [ProjectTask], tickets: [Ticket], pullRequests: [PullRequest], worktrees: [Worktree], terminals: [Terminal], planLimits: [PlanLimits], webPages: [WebPage], services: [Service], standingAnswers: [StandingAnswer], settings: ServerSettings) {
 		self.cursor = cursor
 		self.chats = chats
 		self.runningTurns = runningTurns
 		self.openRequests = openRequests
+		self.openDecisions = openDecisions
+		self.runningWork = runningWork
 		self.projects = projects
 		self.repositories = repositories
 		self.tasks = tasks
@@ -2853,7 +4744,31 @@ public struct Snapshot: Codable, Sendable, Equatable {
 		self.worktrees = worktrees
 		self.terminals = terminals
 		self.planLimits = planLimits
+		self.webPages = webPages
 		self.services = services
+		self.standingAnswers = standingAnswers
+		self.settings = settings
+	}
+}
+
+/// Shows in a chat that a standing answer was given or taken back there.
+public struct StandingAnswerNote: Codable, Sendable, Equatable {
+	/// As it was then. To undo it, remove it by its id.
+	public let answer: StandingAnswer
+	public let removed: Bool
+
+	public init(answer: StandingAnswer, removed: Bool) {
+		self.answer = answer
+		self.removed = removed
+	}
+}
+
+/// It is gone, so a wider answer counts again, or Skipper asks.
+public struct StandingAnswerRemoved: Codable, Sendable, Equatable {
+	public let standingAnswerId: StandingAnswerId
+
+	public init(standingAnswerId: StandingAnswerId) {
+		self.standingAnswerId = standingAnswerId
 	}
 }
 
@@ -2887,6 +4802,21 @@ public struct Subscribe: Codable, Sendable, Equatable {
 
 	public init(after: Cursor?) {
 		self.after = after
+	}
+}
+
+/// Gives the chat to another agent, which gets a short account of it so far.
+public struct SwitchAgent: Codable, Sendable, Equatable {
+	public let chatId: ChatId
+	/// The current agent takes back a switch that has not happened yet.
+	public let agentId: AgentId
+	/// Interrupts the running turn. Otherwise the switch waits for its end.
+	public let interrupt: Bool
+
+	public init(chatId: ChatId, agentId: AgentId, interrupt: Bool) {
+		self.chatId = chatId
+		self.agentId = agentId
+		self.interrupt = interrupt
 	}
 }
 
@@ -2957,6 +4887,25 @@ public struct TextBlock: Codable, Sendable, Equatable {
 	}
 }
 
+public struct TextChange: Codable, Sendable, Equatable {
+	public let hunks: [Hunk]
+
+	public init(hunks: [Hunk]) {
+		self.hunks = hunks
+	}
+}
+
+public struct TextFile: Codable, Sendable, Equatable {
+	public let text: String
+	/// Names exactly this content.
+	public let version: String
+
+	public init(text: String, version: String) {
+		self.text = text
+		self.version = version
+	}
+}
+
 /// Best match first.
 public struct Tickets: Codable, Sendable, Equatable {
 	public let tickets: [Ticket]
@@ -3024,6 +4973,28 @@ public struct TrustRepository: Codable, Sendable, Equatable {
 	}
 }
 
+/// Uploads a file of at most 20 MiB in one or more parts, in order, before the message that carries it. The
+/// server forgets one that no message carries within a day.
+public struct UploadAttachment: Codable, Sendable, Equatable {
+	public let attachment: Attachment
+	public let offset: UInt64
+	/// Standard base64, for at most 1 MiB of the file.
+	public let data: String
+
+	public init(attachment: Attachment, offset: UInt64, data: String) {
+		self.attachment = attachment
+		self.offset = offset
+		self.data = data
+	}
+}
+
+/// Who wrote a message to the agent.
+public enum Sender: String, Codable, Sendable, Equatable {
+	case user
+	/// Skipper itself, such as a task's first message or a failing check.
+	case skipper
+}
+
 public enum Delivery: String, Codable, Sendable, Equatable {
 	/// Saved by the server, but the agent has not taken it in yet.
 	case waiting
@@ -3033,10 +5004,14 @@ public enum Delivery: String, Codable, Sendable, Equatable {
 
 public struct UserMessage: Codable, Sendable, Equatable {
 	public let text: String
+	public let attachments: [Attachment]
+	public let sender: Sender
 	public let delivery: Delivery
 
-	public init(text: String, delivery: Delivery) {
+	public init(text: String, attachments: [Attachment], sender: Sender, delivery: Delivery) {
 		self.text = text
+		self.attachments = attachments
+		self.sender = sender
 		self.delivery = delivery
 	}
 }
@@ -3157,6 +5132,55 @@ public enum ClientMessage: Codable, Sendable, Equatable {
 		case .detachTerminal(let content):
 			try container.encode(CodingKeys.detachTerminal, forKey: .type)
 			try container.encode(content, forKey: .data)
+		}
+	}
+}
+
+public enum FileContent: Codable, Sendable, Equatable {
+	case text(TextFile)
+	case binary
+	case tooLarge
+
+	enum CodingKeys: String, CodingKey, Codable {
+		case text,
+			binary,
+			tooLarge
+	}
+
+	private enum ContainerCodingKeys: String, CodingKey {
+		case type, data
+	}
+
+	public init(from decoder: Decoder) throws {
+		let container = try decoder.container(keyedBy: ContainerCodingKeys.self)
+		if let type = try? container.decode(CodingKeys.self, forKey: .type) {
+			switch type {
+			case .text:
+				if let content = try? container.decode(TextFile.self, forKey: .data) {
+					self = .text(content)
+					return
+				}
+			case .binary:
+				self = .binary
+				return
+			case .tooLarge:
+				self = .tooLarge
+				return
+			}
+		}
+		throw DecodingError.typeMismatch(FileContent.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for FileContent"))
+	}
+
+	public func encode(to encoder: Encoder) throws {
+		var container = encoder.container(keyedBy: ContainerCodingKeys.self)
+		switch self {
+		case .text(let content):
+			try container.encode(CodingKeys.text, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .binary:
+			try container.encode(CodingKeys.binary, forKey: .type)
+		case .tooLarge:
+			try container.encode(CodingKeys.tooLarge, forKey: .type)
 		}
 	}
 }

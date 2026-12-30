@@ -18,6 +18,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema/001_start.sql"),
     include_str!("schema/002_projects.sql"),
     include_str!("schema/003_agent_tools.sql"),
+    include_str!("schema/004_automatic_work.sql"),
 ];
 
 const LOCK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -316,6 +317,13 @@ impl Tx<'_> {
             chats: self.many("SELECT value FROM chats ORDER BY id", [])?,
             running_turns: self.many("SELECT value FROM turns WHERE running ORDER BY id", [])?,
             open_requests: self.many("SELECT value FROM requests WHERE open ORDER BY id", [])?,
+            open_decisions: self.open_decisions()?,
+            running_work: self.many(
+                "SELECT value FROM items WHERE unfinished
+                     AND value ->> '$.content.type' IN ('subagent', 'shell')
+                 ORDER BY chat_id, position",
+                [],
+            )?,
             projects: self.projects()?,
             repositories: self.repositories()?,
             tasks: self.tasks()?,
@@ -324,7 +332,11 @@ impl Tx<'_> {
             worktrees: self.worktrees()?,
             terminals: self.terminals()?,
             plan_limits: self.plan_limits()?,
+            // Nothing looks for them yet.
+            web_pages: Vec::new(),
+            standing_answers: self.many("SELECT value FROM standing_answers ORDER BY id", [])?,
             services: self.services()?,
+            settings: self.settings()?,
         })
     }
 

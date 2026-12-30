@@ -124,14 +124,14 @@ extension FakeServer {
                 Permission(
                     title: "npm install qrcode && npm run build && npm test -- --run src/gift-cards",
                     options: [
-                        PermissionOption(id: "yes", label: "Allow", kind: .allowOnce),
+                        PermissionOption(id: "yes", label: "Allow", kind: .allowOnce, lasting: nil),
                         PermissionOption(
                             id: "always",
                             label: "Always allow in this chat: commands that start with npm install, "
                                 + "commands that start with npm run build, and commands that start "
                                 + "with npm test, in the folder of this chat",
-                            kind: .allowAlways),
-                        PermissionOption(id: "no", label: "Don’t allow", kind: .rejectOnce),
+                            kind: .allowAlways, lasting: nil),
+                        PermissionOption(id: "no", label: "Don’t allow", kind: .rejectOnce, lasting: nil),
                     ])), in: turn)
         return chat
     }
@@ -175,7 +175,7 @@ extension FakeServer {
 }
 
 private func said(_ text: String) -> ItemContent {
-    .userMessage(UserMessage(text: text, delivery: .delivered))
+    .userMessage(UserMessage(text: text, attachments: [], sender: .user, delivery: .delivered))
 }
 
 private func wrote(_ text: String) -> ItemContent {
