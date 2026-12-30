@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use alacritty_terminal::Term;
@@ -261,7 +261,7 @@ async fn the_last_screen_stays_after_the_shell_ends() {
         .await;
     client.until(|app| !app.detached.is_empty()).await;
 
-    let files = server.data_dir().join("terminals").join(&view.terminal.0);
+    let files = folder_of(&server, &view.terminal);
     assert!(files.exists());
     let close = || {
         Command::CloseTerminal(CloseTerminal {
@@ -277,6 +277,12 @@ async fn the_last_screen_stays_after_the_shell_ends() {
     gone(&files).await;
     let client = server.connect(&device, App::default()).await;
     assert!(client.app.terminals.is_empty());
+}
+
+/// Named after the end of the id.
+fn folder_of(server: &TestServer, terminal: &TerminalId) -> PathBuf {
+    let terminals = server.data_dir().join("terminals");
+    terminals.join(&terminal.0[terminal.0.len() - 10..])
 }
 
 async fn gone(files: &Path) {
@@ -332,7 +338,7 @@ async fn closing_a_terminal_ends_all_that_runs_in_it() {
     server.restart();
     let client = server.connect(&device, App::default()).await;
     assert!(client.app.terminals.is_empty());
-    gone(&server.data_dir().join("terminals").join(&view.terminal.0)).await;
+    gone(&folder_of(&server, &view.terminal)).await;
     assert!(!is_running(&shell) && !is_running(&stubborn));
 }
 

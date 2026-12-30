@@ -228,7 +228,7 @@ fn no_terminal() -> CommandOutcome {
 
 impl Server {
     pub(crate) fn terminal_files(&self, id: &TerminalId) -> HolderFiles {
-        HolderFiles(self.dir.terminals().join(&id.0))
+        HolderFiles(self.dir.terminal(id))
     }
 
     /// Finds the shells that kept running, and ends those that were closed just before
@@ -242,7 +242,8 @@ impl Server {
         }
         for entry in std::fs::read_dir(self.dir.terminals())?.flatten() {
             let id = TerminalId(entry.file_name().to_string_lossy().into_owned());
-            if !open.iter().any(|terminal| terminal.id == id) {
+            let is_open = |terminal: &Terminal| self.dir.terminal(&terminal.id) == entry.path();
+            if !open.iter().any(is_open) {
                 let server = self.clone();
                 tokio::spawn(async move { server.end_terminal(&id).await });
             }
