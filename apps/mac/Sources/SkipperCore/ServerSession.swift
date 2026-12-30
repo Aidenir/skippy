@@ -195,7 +195,8 @@ public final class ServerSession {
         case .textAppended(let change): timelines[change.chatId]?.timeline?.append(change)
         // The app does not show these yet.
         case .project, .repository, .task, .ticket, .pullRequest, .worktree, .terminal,
-            .planLimits, .service, .decision, .settings, .webPage, .itemRemoved:
+            .planLimits, .service, .decision, .settings, .webPage, .itemRemoved, .standingAnswer,
+            .standingAnswerRemoved:
             break
         }
     }
@@ -252,7 +253,9 @@ public final class ServerSession {
                 holder.timeline?.addOlder(page)
             }
         case .failed(let failure): holder.failure = failure.message
-        case .devices, .tickets: break
+        case .devices, .tickets, .folders, .files, .folder, .file, .agentOptions, .attachment,
+            .changedFiles, .fileChange, .searchResults:
+            break
         }
     }
 
