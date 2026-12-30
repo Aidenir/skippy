@@ -262,7 +262,7 @@ extension AppModel {
     }
 
     fileprivate func confirmRemoveServer() {
-        confirmation = session.map(removal(of:))
+        if let session { confirmation = removal(of: session) }
     }
 
     func removal(of session: ServerSession) -> Confirmation {
