@@ -36,6 +36,11 @@ trap 'kill $!' EXIT
 
 "$work/0.9.1/skipper-server-$target" install -- \
     --name "Test server" --fake-agent "$fake_agent"
+# Options that do not work are refused, and the update below still uses the good ones.
+if ~/.skipper/current/skipper-server install -- --listen 0.0.0.0:7420; then
+    echo "The server took an address on every network" >&2
+    exit 1
+fi
 export SKIPPER_UPDATE_TO=0.9.2
 export SKIPPER_UPDATE_COMMAND='~/.skipper/current/skipper-server update --from http://127.0.0.1:8123'
 cargo test --test installed -- --ignored

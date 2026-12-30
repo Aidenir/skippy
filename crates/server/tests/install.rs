@@ -115,6 +115,7 @@ impl Machine {
             dir: &self.dir,
             service: &self.service,
             patience: Duration::from_secs(10),
+            new_options: false,
         }
     }
 
@@ -198,6 +199,12 @@ async fn only_newer_versions_are_installed() {
     assert_eq!(machine.install(&first).unwrap(), Outcome::AlreadyRunning);
     let older = machine.install(&machine.good("0.9.0")).unwrap();
     assert!(matches!(older, Outcome::KeptNewer(_)));
+
+    // The same version starts again when its options change.
+    let mut installer = machine.installer();
+    installer.new_options = true;
+    let restarted = installer.install(&first, false).unwrap();
+    assert_eq!(restarted, installed("1.0.0"));
 
     // It starts again when something else stopped it.
     machine.service.stop().unwrap();

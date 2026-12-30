@@ -78,6 +78,8 @@ pub struct Installer<'a> {
     pub service: &'a dyn Service,
     /// How long a new version gets to start.
     pub patience: Duration,
+    /// The service has new options, so the running version has to start again with them.
+    pub new_options: bool,
 }
 
 impl Installer<'_> {
@@ -90,7 +92,11 @@ impl Installer<'_> {
         let name = version_name(&version, program)?;
         let current = self.current();
         if let Some(current) = &current {
-            if *current == name && self.service.definition()?.is_some() && self.dir.is_locked()? {
+            if *current == name
+                && !self.new_options
+                && self.service.definition()?.is_some()
+                && self.dir.is_locked()?
+            {
                 return Ok(Outcome::AlreadyRunning);
             }
             let current = Version::parse(current)?;
@@ -114,8 +120,11 @@ impl Installer<'_> {
                 Ok(Outcome::Installed(version))
             }
             Some(reason) => {
-                let failed = Failed { version: name };
-                write_json(&self.failed_file(), &failed)?;
+                // New options can be the reason just as well as the version.
+                if !self.new_options {
+                    let failed = Failed { version: name };
+                    write_json(&self.failed_file(), &failed)?;
+                }
                 Ok(Outcome::WentBack { version, reason })
             }
         }

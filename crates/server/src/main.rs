@@ -158,34 +158,36 @@ fn main() -> Result<()> {
     }
 }
 
-/// What the server in the background is started with. New options replace the old ones.
+/// The server in the background, started with these options for `run`.
 fn background_service(dir: &DataDir, options: Vec<String>) -> Result<Box<dyn Service>> {
-    let arguments = if options.is_empty() {
-        read_json(&dir.service())?.unwrap_or_default()
-    } else {
-        write_json(&dir.service(), &options)?;
-        options
-    };
     service::for_this_machine(service::Options {
         data_dir: dir.path().to_owned(),
-        arguments,
+        arguments: options,
     })
 }
 
 fn install(dir: &DataDir, program: &Path, skip_failed: bool, options: Vec<String>) -> Result<()> {
     // Goes on when the app or terminal that started it is closed.
     let _ = nix::unistd::setsid();
-    let service = background_service(dir, options)?;
+    let old_options: Vec<String> = read_json(&dir.service())?.unwrap_or_default();
+    let new_options = !options.is_empty() && options != old_options;
+    let options = if new_options { options } else { old_options };
+    let service = background_service(dir, options.clone())?;
     let installer = Installer {
         dir,
         service: service.as_ref(),
         patience: START_PATIENCE,
+        new_options,
     };
     match installer.install(program, skip_failed)? {
         Outcome::AlreadyRunning => println!("This version is already running."),
         Outcome::KeptNewer(version) => println!("The newer version {version} stays."),
         Outcome::SkippedFailed => println!("This version did not start before. Skipped."),
-        Outcome::Installed(version) => println!("Skipper's server {version} is running."),
+        Outcome::Installed(version) => {
+            // Only now, because options that do not work must not reach the next update.
+            write_json(&dir.service(), &options)?;
+            println!("Skipper's server {version} is running.");
+        }
         Outcome::WentBack { version, reason } => {
             bail!("version {version} did not start, so everything is as it was before: {reason}")
         }
