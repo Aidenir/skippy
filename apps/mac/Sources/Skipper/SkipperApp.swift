@@ -10,7 +10,11 @@ struct SkipperApp: App {
                 .environment(model)
                 .frame(minWidth: 760, minHeight: 480)
                 .preferredColorScheme(.dark)
-                .task { await model.start(arguments: CommandLine.arguments) }
+                .task {
+                    Updates.shared.start(arguments: CommandLine.arguments)
+                    await model.start(arguments: CommandLine.arguments)
+                    await BuiltInServer.start(in: model, arguments: CommandLine.arguments)
+                }
                 .onOpenURL { model.openPairingLink($0.absoluteString) }
         }
         .defaultSize(width: 1440, height: 900)

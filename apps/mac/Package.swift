@@ -19,11 +19,18 @@ var products: [Product] = []
     let swiftTerm: Target.Dependency = .product(name: "SwiftTerm", package: "SwiftTerm")
     dependencies.append(
         .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.21.0"))
+    let sparkle: Target.Dependency = .product(name: "Sparkle", package: "Sparkle")
+    dependencies.append(
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.2"))
     products.append(.executable(name: "Skipper", targets: ["Skipper"]))
     targets += [
         .executableTarget(
             name: "Skipper",
-            dependencies: ["SkipperCore", "SkipperFake", skipperProtocol, swiftTerm]),
+            dependencies: ["SkipperCore", "SkipperFake", skipperProtocol, swiftTerm, sparkle],
+            // Where build-app.sh puts Sparkle.
+            linkerSettings: [
+                .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])
+            ]),
         // Runs against the server from crates/server when SKIPPER_SERVER says where it is.
         .testTarget(
             name: "RealServerTests", dependencies: ["SkipperCore", skipperProtocol, swiftTerm]),

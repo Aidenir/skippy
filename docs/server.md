@@ -25,7 +25,17 @@ Each agent has a small process of its own, the **holder**. It is the same progra
 
 When an agent dies, its open requests are withdrawn, because the new process cannot take the answers. The agent has to ask again.
 
-A service manager must not stop the holders with the server. For systemd that means `KillMode=process`. For launchd it means `AbandonProcessGroup`.
+A service manager must not stop the holders with the server. For systemd that means `KillMode=process`. For launchd it means `AbandonProcessGroup`. `skipper-server install` sets that up, and `docs/releases.md` explains how a new version takes over.
+
+## In the background
+
+```sh
+skipper-server install       # run this version from now on, also after a restart
+skipper-server update        # download the newest version and install that
+skipper-server uninstall     # stop for good, and keep the data
+```
+
+On a Mac the app does this. The server gets the `PATH` of the user's own shell, so that agents find the same tools. Options for `run` go after `--`, and stay until they are given again.
 
 ## Drivers
 
@@ -43,6 +53,20 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 - **Versions.** The server warns in its log when Claude Code is not the version Skipper was tested with. That version is in `claude_driver.rs` and in the checks on GitHub, which run it against a stand-in for the model.
 
 `claude` is looked for in `PATH`, `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. `run --claude <path>` picks another one.
+
+### Codex
+
+`codex` runs the Codex that is installed on the machine, as `codex app-server`. Codex uses its own login and settings. Skipper never sees the login: run `codex` once in a terminal to sign in. API keys in the server's environment are not passed on.
+
+- **Permissions.** Codex runs commands and edits files in the chat's folder and the temporary folder without asking. Its own sandbox stops everything else, including the network and changes to `.git`. When Codex wants to do such a thing, it asks, also if the user's own settings give its sandbox more room. "Always allow exactly this in this chat" lasts until Codex's process ends, and does not change the user's settings.
+- **Messages during a turn** join it right away. Codex drops a message that it has not taken in when the turn is interrupted, so Skipper gives it again.
+- **Commands and subagents** can go on after their turn. A command then becomes a background shell. An interrupt stops the subagents that are working, but Codex lets running commands finish.
+- **Being cut off.** Skipper sends Codex a short message that tells it to continue, as with Claude.
+- **Paid credits.** A notice appears in the chat when the plan's limit is reached and the account has credits, because Codex may then use them. Nothing is stopped yet.
+- **Not supported yet.** Skipper refuses questions that ask for a secret, and forms and links from tool servers. A notice in the chat says so.
+- **Versions.** The same as for Claude. The version is in `codex_driver.rs`.
+
+`codex` is looked for in the same places as `claude`. `run --codex <path>` picks another one.
 
 ### Fake agents
 
@@ -118,7 +142,8 @@ Everything is in `~/.skipper`, which only the user can read. `--data-dir` picks 
 | `terminals/` | The files of open terminals |
 | `work/` | The folders that the agents of projects work in, with their worktrees |
 | `tools.sock` | Where agents reach their tools |
-| `backups/` | A daily copy of the database, for the last seven days |
+| `backups/` | A daily copy of the database, for the last seven days, and one from before the last update |
+| `versions/`, `current` | The programs of this version and the one before it |
 
 To go back to a backup, stop the server, delete `skipper.db`, `skipper.db-wal` and `skipper.db-shm`, and copy the backup to `skipper.db`. Apps notice and start over.
 
