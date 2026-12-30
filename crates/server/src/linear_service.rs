@@ -2,10 +2,11 @@
 
 use std::sync::Arc;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use skipper_protocol::{
-    CommandOutcome, Failure, FailureReason, FindTicketsQuery, LimitReached, QueryOutcome, Secret,
-    Service, ServiceId, ServiceState, Ticket, Tickets as FoundTickets, Timestamp,
+    Command, CommandCall, CommandOutcome, DeviceId, Failure, FailureReason, FindTicketsQuery,
+    LimitReached, QueryOutcome, Secret, Service, ServiceId, ServiceState, Ticket,
+    Tickets as FoundTickets, Timestamp,
 };
 use tokio::sync::Mutex;
 use tracing::error;
@@ -84,9 +85,8 @@ pub struct LinearService {
     keys: Keys,
     endpoint: String,
     syncer: Syncer<SavedTickets>,
-    /// Held while the key changes, so that two changes do not mix. What waits for the
-    /// Keychain holds it itself, because it goes on when an app hangs up.
-    changing: Arc<Mutex<()>>,
+    /// Held by the one command that may change the key now.
+    changing: Mutex<()>,
 }
 
 impl LinearService {
@@ -97,7 +97,7 @@ impl LinearService {
             store,
             keys,
             endpoint,
-            changing: Arc::default(),
+            changing: Mutex::new(()),
         }
     }
 
@@ -131,8 +131,41 @@ impl LinearService {
         }
     }
 
+    /// Connects or disconnects, once for each command. It must not be cancelled halfway,
+    /// because what waits for the Keychain goes on anyway.
+    pub async fn run_command(
+        &self,
+        device: &DeviceId,
+        call: &CommandCall,
+    ) -> Result<CommandOutcome> {
+        let _changing = self.changing.lock().await;
+        let (is_paired, earlier) = self
+            .store
+            .read(|tx| Ok((tx.is_paired(device)?, tx.earlier_outcome(device, &call.id)?)))?;
+        if !is_paired {
+            return Ok(failed(
+                FailureReason::WrongState,
+                "This device was removed.",
+            ));
+        }
+        if let Some(outcome) = earlier {
+            return Ok(outcome);
+        }
+        let outcome = match &call.command {
+            Command::ConnectLinear(connect) => self.connect(&connect.api_key).await?,
+            Command::DisconnectLinear => self.disconnect().await?,
+            _ => bail!("this command is not about Linear"),
+        };
+        self.store.write(|tx| {
+            if tx.is_paired(device)? {
+                tx.remember_outcome(device, &call.id, &outcome)?;
+            }
+            Ok(())
+        })?;
+        Ok(outcome)
+    }
+
     pub async fn connect(&self, key: &Secret) -> Result<CommandOutcome> {
-        let changing = self.changing.clone().lock_owned().await;
         let Some(key) = Key::new(&key.0) else {
             return Ok(failed(FailureReason::Invalid, "That is not a Linear key."));
         };
@@ -147,19 +180,16 @@ impl LinearService {
         let keys = self.keys.clone();
         let saved = account.clone();
         // The Keychain can ask the user first.
-        let save = move || keys.save(&key, &saved).map(|()| changing);
-        let _changing = tokio::task::spawn_blocking(save).await??;
+        tokio::task::spawn_blocking(move || keys.save(&key, &saved)).await??;
         let tickets = &self.syncer.tickets;
         tickets.show(ServiceState::Connected, Some(&account))?;
         self.syncer.wake.notify_one();
         Ok(CommandOutcome::Done)
     }
 
-    pub async fn disconnect(&self) -> Result<CommandOutcome> {
-        let changing = self.changing.clone().lock_owned().await;
+    async fn disconnect(&self) -> Result<CommandOutcome> {
         let keys = self.keys.clone();
-        let remove = move || keys.remove().map(|()| changing);
-        let _changing = tokio::task::spawn_blocking(remove).await??;
+        tokio::task::spawn_blocking(move || keys.remove()).await??;
         self.syncer.tickets.show(ServiceState::SignedOut, None)?;
         self.syncer.wake.notify_one();
         Ok(CommandOutcome::Done)

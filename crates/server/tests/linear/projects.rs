@@ -329,6 +329,45 @@ async fn the_last_command_about_linear_wins() {
 }
 
 #[tokio::test]
+async fn a_command_that_is_sent_again_does_not_run_again() {
+    let mut setting = Setting::new().await;
+    let mut again = setting
+        .server
+        .connect(&setting.device, App::default())
+        .await;
+    let other = setting.server.pair().await;
+    let mut other = setting.server.connect(&other, App::default()).await;
+    let connect = CommandCall {
+        id: CommandId("1".into()),
+        command: Command::ConnectLinear(ConnectLinear {
+            api_key: Secret(KEY.into()),
+        }),
+    };
+    let disconnect = CommandCall {
+        id: CommandId("2".into()),
+        command: Command::DisconnectLinear,
+    };
+    setting.stand_in.trouble(&[Trouble::Slow]);
+    // While the first still waits for Linear, another app disconnects, and the first one
+    // sends its command again.
+    for (client, call) in [
+        (&mut setting.client, connect.clone()),
+        (&mut other, disconnect),
+        (&mut again, connect),
+    ] {
+        client.wire.send(&ClientMessage::Command(call)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    again.until(|app| !app.results.is_empty()).await;
+    assert_eq!(
+        again.app.results[&CommandId("1".into())],
+        CommandOutcome::Done
+    );
+    let status = setting.server.command_line(&["linear", "status"]);
+    assert_eq!(status.unwrap().trim(), "Not connected");
+}
+
+#[tokio::test]
 async fn a_removed_device_cannot_change_the_connection() {
     let mut setting = Setting::connected().await;
     let remove = ["remove-device", &setting.device.id.0];

@@ -17,7 +17,6 @@ use tokio_tungstenite::tungstenite::{Bytes, Message};
 use tracing::{error, info};
 
 use crate::access::random_text;
-use crate::chats::failed;
 use crate::listener::Socket;
 use crate::runner::Server;
 use crate::store::Tx;
@@ -317,19 +316,22 @@ impl SignedIn {
             let device = self.device.clone();
             let (done, linear_done) = oneshot::channel::<()>();
             let earlier = self.linear_done.replace(linear_done);
-            self.slow.spawn(async move {
+            let id = call.id.clone();
+            // Like other commands, it is finished even if the app hangs up.
+            let running = tokio::spawn(async move {
                 let _done = done;
                 if let Some(earlier) = earlier {
                     let _ = earlier.await;
                 }
-                let outcome = linear_command(&server, &device, &call).await;
-                ServerMessage::CommandResult(CommandResult {
-                    id: call.id,
-                    outcome: outcome.unwrap_or_else(|error| {
-                        error!("a command failed: {error:#}");
-                        CommandOutcome::Failed(internal_failure())
-                    }),
-                })
+                server.linear.run_command(&device, &call).await
+            });
+            self.slow.spawn(async move {
+                let outcome = running.await.map_err(Into::into).flatten();
+                let outcome = outcome.unwrap_or_else(|error| {
+                    error!("a command failed: {error:#}");
+                    CommandOutcome::Failed(internal_failure())
+                });
+                ServerMessage::CommandResult(CommandResult { id, outcome })
             });
             return Ok(Ok(()));
         }
@@ -444,35 +446,4 @@ fn internal_failure() -> Failure {
         reason: FailureReason::Internal,
         message: "Something went wrong in the server.".into(),
     }
-}
-
-/// Runs a command that waits for Linear, once, like the others.
-async fn linear_command(
-    server: &Server,
-    device: &DeviceId,
-    call: &CommandCall,
-) -> Result<CommandOutcome> {
-    let (is_paired, earlier) = server
-        .store
-        .read(|tx| Ok((tx.is_paired(device)?, tx.earlier_outcome(device, &call.id)?)))?;
-    if !is_paired {
-        return Ok(failed(
-            FailureReason::WrongState,
-            "This device was removed.",
-        ));
-    }
-    if let Some(outcome) = earlier {
-        return Ok(outcome);
-    }
-    let outcome = match &call.command {
-        Command::ConnectLinear(connect) => server.linear.connect(&connect.api_key).await?,
-        _ => server.linear.disconnect().await?,
-    };
-    server.store.write(|tx| {
-        if tx.is_paired(device)? {
-            tx.remember_outcome(device, &call.id, &outcome)?;
-        }
-        Ok(())
-    })?;
-    Ok(outcome)
 }
