@@ -86,6 +86,21 @@ An agent asks for a worktree, and the server makes it inside the task's folder, 
 
 When the task is done or closed and its agents are quiet, the server removes the worktree. If files are not committed or commits are not pushed, it is `kept` instead, with the reason, and checked again every five minutes. Nothing is ever forced. Files that git ignores do go, and the branch stays in the repository.
 
+### Setup commands
+
+A repository can have a command that prepares each new worktree, such as `pnpm install`. Only the user sets it, in the app. It is in `setup.rs`.
+
+- It runs in the new worktree with the user's own shell, as if they had typed it, but with nobody to answer questions. `CI` is `true`.
+- `$SKIPPER_REPOSITORY` is the user's own checkout, for files that are not in git: `cp "$SKIPPER_REPOSITORY/.env" .`
+- A holder runs it, so it goes on when the server restarts. It is stopped after an hour, or when the task is over.
+- `create_worktree` waits up to 45 seconds for it, because Codex gives up after a minute. After that, or if the command fails, the agent gets the folder and is told how things are.
+
+A repository can suggest a command in the file `.skipper/setup`. Anyone who can change the repository can change that file, so Skipper only shows it. It runs once the user has taken it over, and later changes to the file do not matter. A suggestion with invisible letters is not shown.
+
+### Web pages
+
+`web_pages.rs` finds the web pages that agents have running, such as a site in development. It looks at the ports that the agents' own processes listen on, and asks each new one for a page once in a while until it gets one, for about a minute. Only what answers with a page or sends the browser on to one is shown.
+
 ### Tools for agents
 
 Agents in a project get a few tools from Skipper, in `agent_tools.rs`: create, start and list tasks, get a worktree, report progress and register a pull request. The agent starts `skipper-server tools` for them, which speaks the Model Context Protocol and passes each call to the server through `tools.sock`.
@@ -111,7 +126,7 @@ A terminal has a holder of its own too, started as `skipper-server hold-terminal
 
 A worktree is not removed while a terminal is open in it.
 
-Tickets, plan limits, merging, automatic fixes, switching agents, reading changes and search are still being built. Their commands fail with `unsupported`.
+Plan limits, automatic fixes, switching agents, reading changes and search are still being built. Their commands fail with `unsupported`.
 
 ## Files
 
@@ -141,6 +156,10 @@ About once a minute it asks GitHub whether a pull request or its checks changed.
 Some changes do not show in the free requests, such as a comment that is resolved. So it also reads in full every minute while there are open comments or GitHub is still deciding, and otherwise every ten minutes.
 
 A pull request is ready to merge when GitHub allows it, all checks have passed, also those that are not required, no review stands in the way and no comments are open. Skipper merges only on the user's command, and only the commit the user saw. It refuses when the pull request is not ready, because GitHub lets administrators merge past its rules. If the server is stopped before it could merge, it does so within two minutes of the command or not at all.
+
+An agent with a shell can merge a pull request by itself with `gh`, whatever it was told. So when one turns out to be merged and Skipper did not do it, the user is told, with the account that did. That can also have been the user on GitHub's website.
+
+What GitHub itself refuses, no agent can do. About once an hour Skipper looks whether the main branch of each repository needs someone's approval, and whether this account can pass that rule. When GitHub does not show all of it, the answer is `unknown`.
 
 To see what Skipper makes of a real one:
 

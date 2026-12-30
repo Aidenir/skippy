@@ -70,6 +70,11 @@ impl DataDir {
         self.0.join("service.json")
     }
 
+    /// Where the setup command of a worktree is held.
+    pub fn setup(&self, worktree: &str) -> PathBuf {
+        self.0.join("agents").join(format!("setup-{worktree}"))
+    }
+
     pub fn path(&self) -> &Path {
         &self.0
     }
