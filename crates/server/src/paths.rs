@@ -42,6 +42,35 @@ impl DataDir {
         self.0.join("backups")
     }
 
+    /// The programs of this version and the one before it.
+    pub fn versions(&self) -> PathBuf {
+        self.0.join("versions")
+    }
+
+    /// Points to the version in use.
+    pub fn current(&self) -> PathBuf {
+        self.0.join("current")
+    }
+
+    /// Exists while it is undecided whether a new version stays.
+    pub fn switch(&self) -> PathBuf {
+        self.0.join("switch.json")
+    }
+
+    /// What a new version says about its start.
+    pub fn verdict(&self) -> PathBuf {
+        self.0.join("verdict.json")
+    }
+
+    /// What the server is started with in the background.
+    pub fn service(&self) -> PathBuf {
+        self.0.join("service.json")
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
     /// Who is connected to Linear. It holds no secret.
     pub fn linear_account(&self) -> PathBuf {
         self.0.join("linear-account.json")

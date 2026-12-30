@@ -117,6 +117,19 @@ impl TestServer {
         }
     }
 
+    /// The server that runs in the background on this machine. Nobody here stops it.
+    pub fn installed() -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let data = std::env::home_dir().unwrap().join(".skipper");
+        std::os::unix::fs::symlink(data, folder.path().join("data")).unwrap();
+        Self {
+            folder,
+            process: None,
+            delay_ms: 0,
+            environment: None,
+        }
+    }
+
     pub fn data_dir(&self) -> std::path::PathBuf {
         self.folder.path().join("data")
     }
@@ -266,6 +279,7 @@ impl TestServer {
             wire,
             app,
             commands: 0,
+            server_version: welcome.server_version,
         };
         client.until(|app| app.caught_up).await;
         client
@@ -577,6 +591,7 @@ pub struct Client {
     pub wire: Wire,
     pub app: App,
     commands: u32,
+    pub server_version: String,
 }
 
 impl Client {

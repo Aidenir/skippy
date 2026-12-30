@@ -1,0 +1,39 @@
+name: Updates on a Mac
+
+# Only for what makes an update on a Mac different. The rest is tested on Linux.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: &paths
+      - .github/workflows/updates-mac.yml
+      - apps/mac/Info.plist
+      - apps/mac/Package.swift
+      - apps/mac/Sources/Skipper/BuiltInServer.swift
+      - apps/mac/Sources/Skipper/Updates.swift
+      - apps/mac/scripts/build-app.sh
+      - apps/mac/scripts/sign-app.sh
+      - crates/server/src/background.rs
+      - crates/server/src/install.rs
+      - release/*.sh
+      - scripts/test-update-mac.sh
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mac:
+    name: Update an installed app
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/test-update-mac.sh
