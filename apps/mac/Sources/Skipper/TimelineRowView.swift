@@ -29,6 +29,10 @@ struct TimelineRowView: View, Equatable {
             ) {
                 ForEach(rows) { TimelineRowView(row: $0) }
             }
+        case .earlierSubagent(_, let rows):
+            Fold(title: "A subagent that started earlier", symbol: "person.2") {
+                ForEach(rows) { TimelineRowView(row: $0) }
+            }
         case .shell(_, let shell):
             Fold(title: shell.command, symbol: "terminal", status: shell.status) {
                 CodeView(text: shell.output.isEmpty ? "No output yet" : shell.output)

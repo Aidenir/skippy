@@ -126,3 +126,17 @@ private func timeline(_ items: [Item], hasMore: Bool = false) -> Timeline {
     chat.update(turn)
     #expect(chat.rows.last == .stopped(turn, end))
 }
+
+@Test func aSubagentShowsWithoutTheItemThatStartedIt() {
+    let chat = timeline(
+        [
+            item("5", at: 5, under: "1", tool(.search)), item("6", at: 6, wrote("Hi")),
+            item("7", at: 7, under: "1", wrote("Found it")),
+        ], hasMore: true)
+    #expect(chat.rows.map(\.id) == ["1", "6"])
+    guard case .earlierSubagent(_, let inner) = chat.rows.first else {
+        Issue.record("The subagent is missing")
+        return
+    }
+    #expect(inner.map(\.id) == ["5", "7"])
+}

@@ -107,6 +107,7 @@ struct MainView: View {
                 PanelView(node: model.preferences.layout(for: chat.id), session: session, chat: chat)
                     .padding(8)
                     .id(chat.id)
+                    .onAppear { model.keepDestination() }
             } else {
                 emptyState(session)
             }

@@ -118,8 +118,10 @@ extension AppModel {
             message: "It leaves the sidebar. You find it again under All chats.",
             button: "Archive"
         ) { [weak self] in
-            self?.perform(.archiveChat(ArchiveChat(chatId: chat.id, archived: true)))
-            self?.destination = nil
+            guard let self else { return }
+            perform(.archiveChat(ArchiveChat(chatId: chat.id, archived: true)))
+            let next = session?.overview.chatsByActivity.first { $0.id != chat.id }
+            destination = next.map { .chat($0.id) } ?? .allChats
         }
     }
 

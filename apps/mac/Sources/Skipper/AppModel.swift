@@ -68,6 +68,12 @@ final class AppModel {
         session?.overview.chatsByActivity.first.map { .chat($0.id) }
     }
 
+    /// Stays with the chat on screen, also when another one becomes the most recent.
+    func keepDestination() {
+        guard let selectedServerId, destinations[selectedServerId] == nil else { return }
+        destinations[selectedServerId] = firstChat
+    }
+
     /// The chat on screen.
     var chat: Chat? {
         guard case .chat(let id) = destination else { return nil }

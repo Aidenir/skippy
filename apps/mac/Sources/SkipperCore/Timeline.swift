@@ -95,6 +95,8 @@ public enum TimelineRow: Equatable, Identifiable, Sendable {
     /// Tool calls and thoughts in a row, folded into one line.
     case activity([Item])
     case subagent(Item, Subagent, [TimelineRow])
+    /// What a subagent did, when the item that started it is not loaded.
+    case earlierSubagent(ItemId, [TimelineRow])
     case shell(Item, BackgroundShell)
     case notice(Item, Notice)
     case answered(Request, Answer)
@@ -107,6 +109,7 @@ public enum TimelineRow: Equatable, Identifiable, Sendable {
             .shell(let item, _), .notice(let item, _):
             item.id
         case .activity(let items): items[0].id
+        case .earlierSubagent(let id, _): id
         case .answered(let request, _): request.id
         case .stopped(let turn, _): turn.id
         }
@@ -116,9 +119,17 @@ public enum TimelineRow: Equatable, Identifiable, Sendable {
 extension Timeline {
     /// The items as rows. Plans are left out, because they show beside the chat.
     public var rows: [TimelineRow] {
-        Self.rows(
-            under: nil, in: Dictionary(grouping: items, by: \.parentId), followedBy: extraRows,
-            depth: 0)
+        let children = Dictionary(grouping: items, by: \.parentId)
+        let loaded = Set(items.map(\.id))
+        var seen: Set<ItemId> = []
+        let missingParents = items.compactMap(\.parentId).filter {
+            !loaded.contains($0) && seen.insert($0).inserted
+        }
+        // They started before everything that is loaded, so they come first.
+        return missingParents.map { parent in
+            .earlierSubagent(
+                parent, Self.rows(under: parent, in: children, followedBy: [:], depth: 1))
+        } + Self.rows(under: nil, in: children, followedBy: extraRows, depth: 0)
     }
 
     /// Answers and early ends have no position of their own, so each follows an item.
