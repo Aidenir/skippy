@@ -127,3 +127,43 @@ fn claude_code_runs_unchanged_on_the_users_plan() {
         assert!(!launch.environment.contains_key(key));
     }
 }
+
+fn asked_title(command: &str) -> String {
+    let request = json!({ "type": "control_request", "request_id": "1", "request": {
+        "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "t",
+        "input": { "command": command },
+    }});
+    let events = read(&mut Value::Null, &[request]);
+    match events.last() {
+        Some(AgentEvent::Asked {
+            content: RequestContent::Permission(permission),
+            ..
+        }) => permission.title.clone(),
+        other => panic!("expected a permission, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_permission_shows_the_command_as_it_will_run() {
+    // On one plain line, the second command would look like a part of the comment.
+    assert_eq!(
+        asked_title("echo fine # note\nrm notes.txt"),
+        "echo fine # note ↵ rm notes.txt"
+    );
+    assert_eq!(asked_title("echo 'a   b'"), "echo 'a   b'");
+    // Characters that hide or reorder text are spelled out.
+    assert_eq!(
+        asked_title("echo a\u{202e}b\u{1b}[2K\rc"),
+        "echo a\\u{202e}b\\u{1b}[2K\\rc"
+    );
+}
+
+#[test]
+fn a_relative_program_is_found_from_every_folder() {
+    let driver = ClaudeDriver {
+        program: Some("./bin/claude".into()),
+    };
+    let expected = std::env::current_dir().unwrap().join("bin/claude");
+    let program = driver.launch("/work", None).program;
+    assert_eq!(std::path::Path::new(&program), expected);
+}

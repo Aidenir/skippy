@@ -38,7 +38,28 @@ pub fn title(tool: &str, input: &Value, folder: &str) -> String {
             None => tool.to_owned(),
         },
     };
-    title.split_whitespace().collect::<Vec<_>>().join(" ")
+    on_one_line(&title)
+}
+
+/// Shows line breaks, and everything else that could make a command look like a
+/// different one. The text is not changed in any other way.
+pub fn on_one_line(text: &str) -> String {
+    let mut line = String::with_capacity(text.len());
+    for letter in text.trim().chars() {
+        match letter {
+            '\n' => line.push_str(" ↵ "),
+            // Invisible characters, and those that change the direction of the text.
+            '\u{ad}'
+            | '\u{61c}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{feff}' => line.extend(letter.escape_unicode()),
+            _ if letter.is_control() => line.extend(letter.escape_debug()),
+            _ => line.push(letter),
+        }
+    }
+    line
 }
 
 fn short_path<'a>(path: &'a str, folder: &str) -> &'a str {

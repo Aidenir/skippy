@@ -2,7 +2,7 @@
 //! in to, unchanged, and never sees or handles that login.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
@@ -39,7 +39,7 @@ impl ClaudeDriver {
     /// Searched for at every start, so that installing Claude Code needs no restart.
     fn program(&self) -> PathBuf {
         if let Some(program) = &self.program {
-            return program.clone();
+            return absolute(program);
         }
         let path = std::env::var_os("PATH").unwrap_or_default();
         // A server that a service manager started has a short PATH.
@@ -53,6 +53,7 @@ impl ClaudeDriver {
             .chain(usual)
             .map(|folder| folder.join("claude"))
             .find(|program| program.is_file())
+            .map(|program| absolute(&program))
             .unwrap_or_else(|| "claude".into())
     }
 
@@ -69,6 +70,12 @@ impl ClaudeDriver {
         let version = text.split_whitespace().next();
         Ok(version.context("it did not give its version")?.to_owned())
     }
+}
+
+/// Claude starts in the chat's folder, where a relative path would mean something else.
+/// Links stay as they are, because an update of Claude Code changes where they lead.
+fn absolute(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
 }
 
 fn line(input: &Value) -> String {

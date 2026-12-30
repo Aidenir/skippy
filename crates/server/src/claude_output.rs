@@ -411,7 +411,10 @@ impl State {
             return;
         }
         let tool = self.tools.get(call);
-        let command = tool.map_or(description, |tool| tool.call.title.clone());
+        let input = tool.and_then(|tool| tool.call.input_json.as_deref());
+        let input: Option<Value> = input.and_then(|input| serde_json::from_str(input).ok());
+        let command = input.and_then(|input| input["command"].as_str().map(str::to_owned));
+        let command = command.unwrap_or(description);
         events.push(AgentEvent::Item {
             key: format!("shell-{task}"),
             parent: tool.and_then(|tool| tool.parent.clone()),
@@ -598,7 +601,8 @@ fn options(rules: &[Value]) -> Vec<PermissionOption> {
         }
     }
     if !covered.is_empty() {
-        let label = format!("Always allow in this chat: {}", covered.join(", "));
+        let covered = tools::on_one_line(&covered.join(", "));
+        let label = format!("Always allow in this chat: {covered}");
         options.push(option(ALLOW_IN_CHAT, label, PermissionKind::AllowAlways));
     }
     options.push(option(DENY, "Deny".into(), PermissionKind::RejectOnce));
