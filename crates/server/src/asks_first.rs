@@ -85,24 +85,13 @@ pub fn protect(data: &Path) {
 
 /// What to do with this command, which would run in `folder`.
 pub fn check_command(command: &str, folder: &Path) -> Verdict {
-    let place = Place::new(folder);
-    // Most commands end here, and one that cannot be taken apart only waits if it could
-    // be one of these at all.
-    let is_about_skipper = command.contains("skipper")
-        || command.contains("..")
-        || data_folders().any(|data| command.contains(&*data.to_string_lossy()))
-        || place.is_in_data();
-    if mentioned(command).is_none() && !is_about_skipper && !command.contains("rm") {
-        return Verdict::Go;
-    }
     let script = Script {
         text: command,
         whole: command,
         depth: 0,
         is_carried: false,
     };
-    let mut place = place;
-    let mut verdict = script.check(&mut place);
+    let mut verdict = script.check(&mut Place::new(folder));
     // These send `gh` to another repository, or git to another folder.
     let names = ["GH_REPO", "GH_HOST"];
     let elsewhere = names
@@ -142,17 +131,50 @@ fn opens_shell_at(command: &str, depth: u32) -> bool {
     found.unwrap_or_default().iter().any(|simple| {
         let words = without_wrappers(&simple.words);
         let Some((first, arguments)) = words.split_first() else {
-            return false;
+            // `sudo -i`
+            let mut options = simple.words.iter().map(|word| word.text.as_str());
+            return options.next() == Some("sudo") && options.any(|option| option != "-v");
         };
-        if !SHELLS.contains(&program(first)) {
+        let name = program(first);
+        // These open one unless they get a command.
+        if ["su", "script"].contains(&name) {
+            return !simple.is_fed && script_of(arguments).is_none();
+        }
+        if !SHELLS.contains(&name) {
             return false;
         }
         match script_of(arguments) {
             Some(script) => opens_shell_at(&script.text, depth + 1),
             // Otherwise it runs a file, or what it reads.
-            None => !simple.is_fed && arguments.iter().all(|word| word.text.starts_with('-')),
+            None => !simple.is_fed && !runs_a_file(arguments),
         }
     })
+}
+
+/// Whether a shell with these arguments gets the name of a script.
+fn runs_a_file(arguments: &[Word]) -> bool {
+    let with_value = [
+        "-O",
+        "+O",
+        "-o",
+        "+o",
+        "--rcfile",
+        "--init-file",
+        "--emulate",
+    ];
+    let mut arguments = arguments.iter();
+    while let Some(word) = arguments.next() {
+        let text = word.text.as_str();
+        if with_value.contains(&text) {
+            arguments.next();
+        } else if text.starts_with('-') && !text.starts_with("--") && text.contains('s') {
+            // It reads commands, and the rest are their arguments.
+            return false;
+        } else if !text.starts_with(['-', '+']) {
+            return true;
+        }
+    }
+    false
 }
 
 /// What follows `-c`.
@@ -589,6 +611,8 @@ fn without_wrappers(mut words: &[Word]) -> &[Word] {
         ("builtin", &[]),
         ("exec", &["-a"]),
         ("nohup", &[]),
+        ("setsid", &[]),
+        ("doas", &["-u", "-C"]),
         ("time", &["-f", "-o"]),
         ("nice", &["-n"]),
         ("timeout", &["-k", "-s"]),
@@ -1225,7 +1249,18 @@ impl Script<'_> {
                 .strip_prefix('-')
                 .filter(|_| is_short)
                 .unwrap_or_default();
-            if client.method.contains(&name) {
+            let is_method = client.method.contains(&name) || name.starts_with("--req");
+            // There are many of these, and curl also takes the start of a name.
+            let is_body = ["--da", "--fo", "--js", "--upl", "--post", "--body"]
+                .iter()
+                .any(|start| name.starts_with(start));
+            // `http` and `xh` send `name=value`.
+            let is_field = !text.starts_with('-')
+                && !text.contains("://")
+                && !text.contains(char::is_whitespace)
+                && text.contains('=');
+            sends |= is_body || is_field;
+            if is_method {
                 method = value.or(next).map(str::to_uppercase);
             } else if let Some((_, value)) = short.split_once('X') {
                 // `-XPUT`, or `-sX PUT`
@@ -1613,6 +1648,8 @@ mod tests {
                 "$GH pr merge 1",
                 "gh alias set m 'pr merge' && gh m 1",
                 "gh $'pr' $\"merge\" 1",
+                "curl --data-ascii '{\"base\":\"main\"}' https://api.github.com/repos/a/b/merges",
+                "http https://api.github.com/repos/a/b/merges base=main head=x",
             ],
         );
     }
@@ -1650,6 +1687,7 @@ mod tests {
                 "git config alias.p 'push origin main'; git push",
                 "git config remote.origin.push HEAD:main && git push",
                 "git -c remote.origin.push=HEAD:main push",
+                "git -c remote.origin.push=refs/heads/feature:refs/heads/main push origin",
                 "git remote set-url origin https://github.com/a/c.git && git push origin feature",
                 "B=main; if false; then B=feature; fi; git push origin $B",
                 "B=main; (B=feature); git push origin $B",
@@ -2049,6 +2087,9 @@ mod tests {
             "sh -c 'rm -fr ~/'",
             "rm -rf $UNKNOWN/",
             "rm -rf \"$UNKNOWN\"/*",
+            "r'm' -rf \"$HOME\"/*",
+            "r\\m -rf ~",
+            "A=r; ${A}m -rf /",
         ] {
             assert!(refused(command), "{command}");
         }
@@ -2076,12 +2117,22 @@ mod tests {
             "cd repo && bash -i",
             "ls | wc; sh",
             "sh -c 'cd a; bash'",
+            "bash -O extglob",
+            "bash --rcfile /dev/null",
+            "bash -s a",
+            "setsid bash",
+            "sudo -i",
+            "sudo su",
+            "script /dev/null",
         ] {
             assert!(opens_shell(command), "{command}");
         }
         for command in [
             "sh -c ls",
             "bash run.sh",
+            "bash -O extglob run.sh",
+            "bash -o pipefail -c ls",
+            "sudo ls",
             "ls | sh",
             "sh < a",
             "bash <<E\nls\nE",
