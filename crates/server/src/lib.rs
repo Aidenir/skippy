@@ -3,6 +3,9 @@
 pub mod access;
 pub mod agent_events;
 pub mod chats;
+pub mod claude_driver;
+mod claude_output;
+mod claude_tools;
 pub mod connection;
 pub mod driver;
 pub mod fake_driver;

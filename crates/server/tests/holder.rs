@@ -16,6 +16,7 @@ async fn start(folder: &Path, script: &str) -> (HolderFiles, Link) {
         program: "/bin/sh".into(),
         arguments: vec!["-c".into(), script.into()],
         environment: Default::default(),
+        without: Vec::new(),
         folder: "/".into(),
     };
     let started = holders.start(&files, &launch).unwrap();
