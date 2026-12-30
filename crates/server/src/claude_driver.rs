@@ -2,8 +2,7 @@
 //! in to, unchanged, and never sees or handles that login.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -12,7 +11,8 @@ use skipper_protocol::{
 };
 
 use crate::claude_output::{State, read};
-use crate::driver::{AgentEvent, Driver, Launch, ProjectStart, Start};
+use crate::driver::{AgentEvent, Driver, Launch, ProjectStart, RECOVERY_TEXT, Start};
+use crate::programs::{find_program, version_output};
 
 /// The version this driver was written for and is tested with.
 pub const TESTED_VERSION: &str = "2.1.358";
@@ -23,59 +23,28 @@ pub(crate) const DENY: &str = "deny";
 
 /// Marks the message that Skipper itself sends after Claude was cut off.
 const RECOVERY_MARK: &str = "5c1bbe50-";
-const RECOVERY_TEXT: &str = "You were interrupted because your process ended. Commands that were \
-    running have stopped. Check what was finished, and continue where you left off.";
 
 pub(crate) fn is_recovery(message: &str) -> bool {
     message.starts_with(RECOVERY_MARK)
 }
 
+#[derive(Clone)]
 pub struct ClaudeDriver {
     /// Where `claude` is, if it should not be searched for.
     pub program: Option<PathBuf>,
 }
 
 impl ClaudeDriver {
-    /// Searched for at every start, so that installing Claude Code needs no restart.
     fn program(&self) -> PathBuf {
-        if let Some(program) = &self.program {
-            return absolute(program);
-        }
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        // A server that a service manager started has a short PATH.
-        let home = std::env::home_dir().unwrap_or_default();
-        let usual = [
-            home.join(".local/bin"),
-            "/opt/homebrew/bin".into(),
-            "/usr/local/bin".into(),
-        ];
-        std::env::split_paths(&path)
-            .chain(usual)
-            .map(|folder| folder.join("claude"))
-            .find(|program| program.is_file())
-            .map(|program| absolute(&program))
-            .unwrap_or_else(|| "claude".into())
+        find_program("claude", self.program.as_deref())
     }
 
     /// The version of the installed Claude Code.
     pub async fn version(&self) -> Result<String> {
-        let output = tokio::process::Command::new(self.program())
-            .arg("--version")
-            .kill_on_drop(true)
-            .output();
-        let output = tokio::time::timeout(Duration::from_secs(20), output)
-            .await
-            .context("it did not answer")??;
-        let text = String::from_utf8_lossy(&output.stdout);
-        let version = text.split_whitespace().next();
+        let output = version_output(&self.program()).await?;
+        let version = output.split_whitespace().next();
         Ok(version.context("it did not give its version")?.to_owned())
     }
-}
-
-/// Claude starts in the chat's folder, where a relative path would mean something else.
-/// Links stay as they are, because an update of Claude Code changes where they lead.
-fn absolute(path: &Path) -> PathBuf {
-    std::path::absolute(path).unwrap_or_else(|_| path.to_owned())
 }
 
 /// What an agent in a project may do without asking, besides editing files in its folder.
@@ -208,7 +177,7 @@ impl Driver for ClaudeDriver {
         read(state, line)
     }
 
-    fn message(&self, id: &ItemId, text: &str) -> String {
+    fn message(&self, _state: &Value, id: &ItemId, text: &str) -> String {
         user_message(&id.0, text)
     }
 
@@ -263,7 +232,7 @@ impl Driver for ClaudeDriver {
         }))
     }
 
-    fn interrupt(&self) -> String {
+    fn interrupt(&self, _state: &Value) -> String {
         line(&json!({
             "type": "control_request",
             "request_id": uuid::Uuid::new_v4().to_string(),
@@ -271,7 +240,7 @@ impl Driver for ClaudeDriver {
         }))
     }
 
-    fn recover(&self) -> Option<String> {
+    fn recover(&self, _state: &Value) -> Option<String> {
         let id = uuid::Uuid::new_v4().to_string();
         let id = format!("{RECOVERY_MARK}{}", &id[RECOVERY_MARK.len()..]);
         Some(user_message(&id, RECOVERY_TEXT))

@@ -10,20 +10,23 @@ default-run = "skipper-server"
 
 [dependencies]
 anyhow = "1"
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys", "alloc"] }
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 getrandom = "0.4"
-nix = { version = "0.31", features = ["process", "signal"] }
+nix = { version = "0.31", features = ["hostname", "process", "signal", "user"] }
 p256 = { version = "0.14", features = ["ecdsa"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "system-proxy"] }
 rpassword = "8"
 rusqlite = { version = "0.44", features = ["bundled"] }
+semver = { version = "1", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 skipper-protocol = { path = "../protocol" }
+tempfile = "3"
 time = { version = "0.3", default-features = false, features = ["std", "parsing", "formatting", "macros"] }
 tokio = { version = "1", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
@@ -37,7 +40,6 @@ security-framework = "3"
 
 [dev-dependencies]
 apollo-compiler = "1"
-tempfile = "3"
 
 [lints]
 workspace = true

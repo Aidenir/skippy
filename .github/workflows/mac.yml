@@ -1,12 +1,12 @@
 name: Mac app
 
+# Macs are few, so a pull request only gets one when it changes the app or the messages.
 on:
   pull_request:
     paths:
       - apps/mac/**
       - swift/**
-      - crates/**
-      - Cargo.lock
+      - crates/protocol/**
       - .github/workflows/mac.yml
   push:
     branches: [main]
@@ -36,7 +36,7 @@ jobs:
           SKIPPER_SERVER: ${{ github.workspace }}/target/debug/skipper-server
       - run: apps/mac/scripts/build-app.sh
       - run: apps/mac/scripts/screenshots.sh
-      # Installs twice, because the second time updates a server that is running.
+      # Installs twice, because the second time finds a server that is running.
       - run: |
           apps/mac/scripts/install.sh
           sleep 5

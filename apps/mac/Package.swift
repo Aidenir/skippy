@@ -11,7 +11,8 @@ let package = Package(
         .executable(name: "Skipper", targets: ["Skipper"]),
     ],
     dependencies: [
-        .package(path: "../../swift/SkipperProtocol")
+        .package(path: "../../swift/SkipperProtocol"),
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.2"),
     ],
     targets: [
         // Connection, pairing and state. No user interface.
@@ -19,7 +20,15 @@ let package = Package(
         // A server that speaks the real protocol with an agent that only pretends.
         .target(name: "SkipperFake", dependencies: ["SkipperCore", skipperProtocol]),
         .executableTarget(
-            name: "Skipper", dependencies: ["SkipperCore", "SkipperFake", skipperProtocol]),
+            name: "Skipper",
+            dependencies: [
+                "SkipperCore", "SkipperFake", skipperProtocol,
+                .product(name: "Sparkle", package: "Sparkle"),
+            ],
+            // Where build-app.sh puts Sparkle.
+            linkerSettings: [
+                .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])
+            ]),
         // Runs against the server from crates/server when SKIPPER_SERVER says where it is.
         .testTarget(name: "RealServerTests", dependencies: ["SkipperCore", skipperProtocol]),
         .testTarget(name: "SkipperCoreTests", dependencies: ["SkipperCore", skipperProtocol]),

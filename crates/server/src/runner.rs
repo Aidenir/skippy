@@ -12,7 +12,7 @@ use tokio::sync::Notify;
 use tracing::{error, info};
 
 use crate::agent_events::Session;
-use crate::driver::{Driver, Drivers, Start};
+use crate::driver::{Driver, Drivers, Phase};
 use crate::holder::{FromHolder, HolderFiles, ToHolder};
 use crate::identity::write_private;
 use crate::linear_service::LinearService;
@@ -119,22 +119,15 @@ impl Server {
     }
 
     fn start_agent(&self, chat: &ChatId) -> Result<(Session, Option<Child>)> {
-        let settings = self
+        let chat = self
             .store
             .read(|tx| tx.chat(chat))?
             .context("the chat is missing")?;
-        let driver = self.drivers.get(&settings.agent_id)?;
+        let driver = self.drivers.get(&chat.agent_id)?;
         // Saved first. If the server dies here, the next one sees that nothing started.
-        let (session, start) = self.store.write(|tx| {
-            let (session, resume) = tx.create_session(chat, &*driver)?;
-            let program = &self.holders.program;
-            let start = Start {
-                folder: settings.folder.clone(),
-                resume,
-                project: tx.project_start(&settings, &session.id, program, &self.dir)?,
-            };
-            Ok((session, start))
-        })?;
+        let (session, start) = self
+            .store
+            .write(|tx| tx.create_session(&chat, &*driver, &self.holders.program, &self.dir))?;
         let files = self.files(&session);
         if let Some(project) = &start.project {
             create_private_dir(&files.0)?;
@@ -163,7 +156,8 @@ impl Server {
                 tx.hand_over_messages(session, driver)?;
                 Ok((
                     tx.inputs_after(&session.id, sent)?,
-                    tx.is_done_with_agent(&session.chat_id)?,
+                    driver.phase(&session.driver_state) == Phase::Broken
+                        || tx.is_done_with_agent(&session.chat_id)?,
                 ))
             })?;
             for input in inputs {
