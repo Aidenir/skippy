@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
+use skipper_protocol::{ProjectId, TaskId};
 
 /// Where a server keeps everything it stores. Only the user can read it.
 #[derive(Debug, Clone)]
@@ -16,6 +17,7 @@ impl DataDir {
         let path = path.canonicalize()?;
         create_private_dir(&path.join("agents"))?;
         create_private_dir(&path.join("backups"))?;
+        create_private_dir(&path.join("work"))?;
         Ok(Self(path))
     }
 
@@ -52,8 +54,27 @@ impl DataDir {
         self.0.join("linear-key")
     }
 
+    /// Where agents reach Skipper's tools.
+    pub fn tools_socket(&self) -> PathBuf {
+        self.0.join("tools.sock")
+    }
+
     pub fn agent(&self, session_id: &str) -> PathBuf {
         self.0.join("agents").join(session_id)
+    }
+
+    /// Where the project's own chat works.
+    pub fn project_chat(&self, project: &ProjectId) -> PathBuf {
+        self.project(project).join("chat")
+    }
+
+    /// Where a task's agents work. Its worktrees are inside.
+    pub fn task(&self, project: &ProjectId, task: &TaskId) -> PathBuf {
+        self.project(project).join(short(&task.0))
+    }
+
+    fn project(&self, project: &ProjectId) -> PathBuf {
+        self.0.join("work").join(short(&project.0))
     }
 
     /// Makes sure only one server uses this folder. The lock lasts as long as the file.
@@ -74,6 +95,11 @@ impl DataDir {
     pub fn is_locked(&self) -> Result<bool> {
         Ok(lock_file(&self.0.join("lock"))?.is_none())
     }
+}
+
+/// The random end of an id, because these paths show up in chats and terminals.
+fn short(id: &str) -> &str {
+    &id[id.len().saturating_sub(10)..]
 }
 
 pub fn create_private_dir(path: &Path) -> Result<()> {

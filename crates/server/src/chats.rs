@@ -6,20 +6,22 @@ use std::path::Path;
 use anyhow::Result;
 use rusqlite::params;
 use skipper_protocol::{
-    Answer, AnswerRequest, Chat, ChatCreated, ChatId, ChatItems, ChatStatus, Command, CommandCall,
-    CommandOutcome, CreateChat, Delivery, DeviceId, Devices, Failure, FailureReason, Item,
-    ItemContent, ItemId, MessageSaved, Query, QueryOutcome, RequestContent, RequestState,
+    AgentId, Answer, AnswerRequest, Chat, ChatCreated, ChatId, ChatItems, ChatStatus, Command,
+    CommandCall, CommandOutcome, CreateChat, Delivery, DeviceId, Devices, Failure, FailureReason,
+    Item, ItemContent, ItemId, MessageSaved, Query, QueryOutcome, RequestContent, RequestState,
     SendMessage, UserMessage,
 };
 
 use crate::driver::Drivers;
+use crate::paths::{DataDir, create_private_dir};
+use crate::projects::no_agent;
 use crate::store::{Tx, new_id};
 
 const MAX_ITEMS: u32 = 200;
 const MAX_TITLE_CHARS: usize = 80;
 const COMMAND_MEMORY_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
-fn failed(reason: FailureReason, message: &str) -> CommandOutcome {
+pub(crate) fn failed(reason: FailureReason, message: &str) -> CommandOutcome {
     CommandOutcome::Failed(Failure {
         reason,
         message: message.to_owned(),
@@ -38,8 +40,8 @@ fn no_chat() -> CommandOutcome {
     failed(FailureReason::NotFound, "That chat does not exist.")
 }
 
-/// The chat whose agent may now have something to do.
-pub type Affected = Option<ChatId>;
+/// The chats whose agents may now have something to do.
+pub type Affected = Vec<ChatId>;
 
 impl Tx<'_> {
     /// Runs a command once. Sent again, it returns the first outcome.
@@ -48,13 +50,14 @@ impl Tx<'_> {
         device: &DeviceId,
         call: &CommandCall,
         drivers: &Drivers,
+        dir: &DataDir,
     ) -> Result<(CommandOutcome, Affected)> {
         let earlier = self.one(
             "SELECT outcome FROM commands WHERE device_id = ?1 AND id = ?2",
             [&device.0, &call.id.0],
         )?;
         if let Some(outcome) = earlier {
-            return Ok((outcome, None));
+            return Ok((outcome, Vec::new()));
         }
         // Saved first, because removing a device also removes its commands.
         let outcome_json = |outcome: &CommandOutcome| serde_json::to_string(outcome);
@@ -67,7 +70,7 @@ impl Tx<'_> {
                 outcome_json(&CommandOutcome::Done)?
             ],
         )?;
-        let (outcome, affected) = self.execute(&call.command, drivers)?;
+        let (outcome, affected) = self.execute(&call.command, drivers, dir)?;
         self.run(
             "UPDATE commands SET outcome = ?3 WHERE device_id = ?1 AND id = ?2",
             params![device.0, call.id.0, outcome_json(&outcome)?],
@@ -83,29 +86,36 @@ impl Tx<'_> {
         Ok(())
     }
 
-    fn execute(&self, command: &Command, drivers: &Drivers) -> Result<(CommandOutcome, Affected)> {
+    fn execute(
+        &self,
+        command: &Command,
+        drivers: &Drivers,
+        dir: &DataDir,
+    ) -> Result<(CommandOutcome, Affected)> {
         match command {
-            Command::CreateChat(create) => Ok((self.create_chat(create, drivers)?, None)),
+            Command::CreateChat(create) => {
+                Ok((self.create_chat(create, drivers, dir)?, Vec::new()))
+            }
             Command::RenameChat(rename) => {
                 let title = short_title(&rename.title);
                 if title.is_empty() {
                     let outcome = failed(FailureReason::Invalid, "A title cannot be empty.");
-                    return Ok((outcome, None));
+                    return Ok((outcome, Vec::new()));
                 }
                 let outcome = self.edit_chat(&rename.chat_id, |chat| chat.title = title)?;
-                Ok((outcome, None))
+                Ok((outcome, Vec::new()))
             }
             Command::ArchiveChat(archive) => {
                 let outcome =
                     self.edit_chat(&archive.chat_id, |chat| chat.archived = archive.archived)?;
-                Ok((outcome, Some(archive.chat_id.clone())))
+                Ok((outcome, vec![archive.chat_id.clone()]))
             }
             Command::SendMessage(send) => {
-                Ok((self.save_message(send)?, Some(send.chat_id.clone())))
+                Ok((self.save_message(send)?, vec![send.chat_id.clone()]))
             }
             Command::Interrupt(interrupt) => {
                 let outcome = self.interrupt(&interrupt.chat_id, drivers)?;
-                Ok((outcome, Some(interrupt.chat_id.clone())))
+                Ok((outcome, vec![interrupt.chat_id.clone()]))
             }
             Command::AnswerRequest(answer) => self.answer_request(answer, drivers),
             Command::RemoveDevice(remove) => {
@@ -114,63 +124,96 @@ impl Tx<'_> {
                 } else {
                     failed(FailureReason::NotFound, "That device is not paired.")
                 };
-                Ok((outcome, None))
+                Ok((outcome, Vec::new()))
             }
-            Command::CreateProject(command) => Ok((self.create_project(command)?, None)),
-            Command::EditProject(command) => Ok((self.edit_project(command)?, None)),
-            Command::AddRepository(command) => Ok((self.add_repository(command)?, None)),
-            Command::RemoveRepository(command) => Ok((self.remove_repository(command)?, None)),
-            Command::TrustRepository(command) => Ok((self.trust_repository(command)?, None)),
-            Command::CreateTask(command) => Ok((self.create_task(command)?, None)),
-            Command::EditTask(command) => Ok((self.edit_task(command)?, None)),
-            Command::StartTask(command) => Ok((self.start_task(command)?, None)),
-            Command::CloseTask(command) => Ok((self.close_task(command)?, None)),
-            Command::RemoveWorktree(command) => Ok((self.remove_worktree(command)?, None)),
-            Command::AddPullRequest(command) => Ok((self.add_pull_request(command)?, None)),
-            Command::MergePullRequest(command) => Ok((self.merge_pull_request(command)?, None)),
-            Command::OpenTerminal(command) => Ok((self.open_terminal(command)?, None)),
-            Command::ResizeTerminal(command) => Ok((self.resize_terminal(command)?, None)),
-            Command::CloseTerminal(command) => Ok((self.close_terminal(command)?, None)),
+            Command::CreateProject(command) => {
+                Ok((self.create_project(command, drivers, dir)?, Vec::new()))
+            }
+            Command::EditProject(command) => self.edit_project(command, drivers),
+            Command::AddRepository(command) => Ok((self.add_repository(command)?, Vec::new())),
+            Command::RemoveRepository(command) => self.remove_repository(command),
+            Command::TrustRepository(command) => self.trust_repository(command),
+            Command::CreateTask(command) => Ok((self.create_task(command)?, Vec::new())),
+            Command::EditTask(command) => Ok((self.edit_task(command)?, Vec::new())),
+            Command::StartTask(command) => self.start_task(command, drivers, dir),
+            Command::CloseTask(command) => self.close_task(command),
+            Command::RemoveWorktree(command) => Ok((self.remove_worktree(command)?, Vec::new())),
+            Command::AddPullRequest(command) => Ok((self.add_pull_request(command)?, Vec::new())),
+            Command::MergePullRequest(command) => {
+                Ok((self.merge_pull_request(command)?, Vec::new()))
+            }
+            Command::OpenTerminal(command) => Ok((self.open_terminal(command)?, Vec::new())),
+            Command::ResizeTerminal(command) => Ok((self.resize_terminal(command)?, Vec::new())),
+            Command::CloseTerminal(command) => Ok((self.close_terminal(command)?, Vec::new())),
             Command::ConnectLinear(_) | Command::DisconnectLinear | Command::UpdateServer => {
-                Ok((not_yet(), None))
+                Ok((not_yet(), Vec::new()))
             }
         }
     }
 
-    fn create_chat(&self, create: &CreateChat, drivers: &Drivers) -> Result<CommandOutcome> {
-        if create.project_id.is_some() || create.task_id.is_some() {
-            return Ok(not_yet());
-        }
+    fn create_chat(
+        &self,
+        create: &CreateChat,
+        drivers: &Drivers,
+        dir: &DataDir,
+    ) -> Result<CommandOutcome> {
         if drivers.find(&create.agent_id).is_none() {
+            return Ok(no_agent());
+        }
+        let mut folder = create.folder.clone();
+        if let Some(task_id) = &create.task_id {
+            let task = self.task(task_id)?;
+            let task = task.filter(|task| Some(&task.project_id) == create.project_id.as_ref());
+            let Some(task) = task else {
+                return Ok(failed(
+                    FailureReason::NotFound,
+                    "That task does not exist in the project.",
+                ));
+            };
+            let path = dir.task(&task.project_id, &task.id);
+            create_private_dir(&path)?;
+            folder = path.to_string_lossy().into_owned();
+        } else if create.project_id.is_some() {
             return Ok(failed(
-                FailureReason::NotFound,
-                "This server does not have that agent.",
+                FailureReason::Invalid,
+                "A project has one chat of its own. Other chats belong to a task.",
             ));
         }
-        let folder = Path::new(&create.folder);
-        if !folder.is_absolute() || !folder.is_dir() {
+        let path = Path::new(&folder);
+        if !path.is_absolute() || !path.is_dir() {
             return Ok(failed(
                 FailureReason::Invalid,
                 "That folder does not exist on the server.",
             ));
         }
-        let chat = Chat {
+        let title = create.title.as_deref().map(short_title).unwrap_or_default();
+        let mut chat = self.new_chat(&title, &create.agent_id, &folder);
+        chat.project_id = create.project_id.clone();
+        chat.task_id = create.task_id.clone();
+        self.put_chat(&chat)?;
+        if let Some(task) = &chat.task_id {
+            self.refresh_task(task)?;
+        }
+        Ok(CommandOutcome::ChatCreated(ChatCreated {
+            chat_id: chat.id,
+        }))
+    }
+
+    /// A chat that is not saved yet, and belongs to no project.
+    pub(crate) fn new_chat(&self, title: &str, agent_id: &AgentId, folder: &str) -> Chat {
+        Chat {
             id: ChatId(new_id()),
             project_id: None,
             task_id: None,
-            title: create.title.as_deref().map(short_title).unwrap_or_default(),
-            agent_id: create.agent_id.clone(),
-            folder: create.folder.clone(),
+            title: title.to_owned(),
+            agent_id: agent_id.clone(),
+            folder: folder.to_owned(),
             status: ChatStatus::Idle,
             archived: false,
             context: None,
             created_at: self.now,
             updated_at: self.now,
-        };
-        self.put_chat(&chat)?;
-        Ok(CommandOutcome::ChatCreated(ChatCreated {
-            chat_id: chat.id,
-        }))
+        }
     }
 
     fn edit_chat(&self, id: &ChatId, edit: impl FnOnce(&mut Chat)) -> Result<CommandOutcome> {
@@ -183,12 +226,18 @@ impl Tx<'_> {
     }
 
     fn save_message(&self, send: &SendMessage) -> Result<CommandOutcome> {
-        let Some(mut chat) = self.chat(&send.chat_id)? else {
+        let Some(chat) = self.chat(&send.chat_id)? else {
             return Ok(no_chat());
         };
         if send.text.trim().is_empty() {
             return Ok(failed(FailureReason::Invalid, "The message is empty."));
         }
+        let item_id = self.add_user_message(chat, &send.text)?;
+        Ok(CommandOutcome::MessageSaved(MessageSaved { item_id }))
+    }
+
+    /// Saves a message for the chat's agent, which then has work to do.
+    pub(crate) fn add_user_message(&self, mut chat: Chat, text: &str) -> Result<ItemId> {
         let item = Item {
             id: ItemId(new_id()),
             chat_id: chat.id.clone(),
@@ -197,7 +246,7 @@ impl Tx<'_> {
             position: self.next_position(&chat.id)?,
             created_at: self.now,
             content: ItemContent::UserMessage(UserMessage {
-                text: send.text.clone(),
+                text: text.to_owned(),
                 delivery: Delivery::Waiting,
             }),
         };
@@ -209,15 +258,35 @@ impl Tx<'_> {
             [&chat.id.0],
         )?;
         if chat.title.is_empty() {
-            chat.title = short_title(&send.text);
+            chat.title = short_title(text);
+            self.name_project(&chat)?;
         }
         chat.archived = false;
         chat.updated_at = self.now;
         chat.status = self.chat_status(&chat.id)?;
         self.put_chat(&chat)?;
-        Ok(CommandOutcome::MessageSaved(MessageSaved {
-            item_id: item.id,
-        }))
+        if let Some(task) = &chat.task_id {
+            self.refresh_task(task)?;
+        }
+        if let Some(project) = &chat.project_id {
+            self.touch_project(project)?;
+        }
+        Ok(item.id)
+    }
+
+    /// A project without a title is called what its first message says.
+    fn name_project(&self, chat: &Chat) -> Result<()> {
+        let project = match &chat.project_id {
+            Some(id) => self.project(id)?,
+            None => None,
+        };
+        if let Some(mut project) = project
+            && project.title.is_empty()
+        {
+            project.title = chat.title.clone();
+            self.put_project(&project)?;
+        }
+        Ok(())
     }
 
     fn interrupt(&self, id: &ChatId, drivers: &Drivers) -> Result<CommandOutcome> {
@@ -249,18 +318,18 @@ impl Tx<'_> {
     ) -> Result<(CommandOutcome, Affected)> {
         let Some(mut request) = self.request(&command.request_id)? else {
             let outcome = failed(FailureReason::NotFound, "That request does not exist.");
-            return Ok((outcome, None));
+            return Ok((outcome, Vec::new()));
         };
         if request.state != RequestState::Open {
             let outcome = failed(FailureReason::WrongState, "That request is already closed.");
-            return Ok((outcome, None));
+            return Ok((outcome, Vec::new()));
         }
         if !fits(&request.content, &command.answer) {
             let outcome = failed(
                 FailureReason::Invalid,
                 "That answer does not fit the request.",
             );
-            return Ok((outcome, None));
+            return Ok((outcome, Vec::new()));
         }
         let (session, key) = self.request_source(&request.id)?;
         let driver = drivers.get(&session.agent_id)?;
@@ -274,7 +343,7 @@ impl Tx<'_> {
         request.state = RequestState::Answered(command.answer.clone());
         self.put_request(&request)?;
         self.refresh_status(&request.chat_id)?;
-        Ok((CommandOutcome::Done, Some(request.chat_id)))
+        Ok((CommandOutcome::Done, vec![request.chat_id]))
     }
 
     pub fn run_query(&self, device: &DeviceId, query: &Query) -> Result<QueryOutcome> {
@@ -306,7 +375,7 @@ impl Tx<'_> {
     }
 }
 
-fn short_title(text: &str) -> String {
+pub(crate) fn short_title(text: &str) -> String {
     let line = text.trim().lines().next().unwrap_or_default().trim();
     if line.chars().count() <= MAX_TITLE_CHARS {
         return line.to_owned();

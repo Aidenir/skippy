@@ -8,7 +8,7 @@ use skipper_protocol::{
     Agent, AgentAbilities, AgentId, Answer, ItemId, Notice, NoticeLevel, RequestContent,
 };
 
-use crate::driver::{AgentEvent, Driver, Launch};
+use crate::driver::{AgentEvent, Driver, Launch, Start};
 
 /// What the fake agent reads. It writes `AgentEvent`s.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -49,20 +49,20 @@ impl Driver for FakeDriver {
         }
     }
 
-    fn launch(&self, folder: &str, resume: Option<&str>) -> Launch {
+    fn launch(&self, start: &Start) -> Launch {
         let mut arguments = Vec::new();
         if self.steers {
             arguments.push("--steers".to_owned());
         }
-        if let Some(resume) = resume {
-            arguments.extend(["--resume".to_owned(), resume.to_owned()]);
+        if let Some(resume) = &start.resume {
+            arguments.extend(["--resume".to_owned(), resume.clone()]);
         }
         Launch {
             program: self.program.clone(),
             arguments,
             environment: BTreeMap::new(),
             without: Vec::new(),
-            folder: folder.to_owned(),
+            folder: start.folder.clone(),
         }
     }
 

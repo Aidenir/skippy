@@ -304,17 +304,11 @@ async fn what_is_not_built_yet_says_so() {
     let server = TestServer::start(5);
     let device = server.pair().await;
     let mut client = server.connect(&device, App::default()).await;
-    let task_id = || TaskId("1".into());
     for command in [
-        Command::CreateProject(CreateProject {
-            title: None,
-            agent_id: AgentId("fake".into()),
-            ticket_id: None,
-            repository_folders: vec![],
-        }),
-        Command::StartTask(StartTask {
-            task_id: task_id(),
-            agent_id: None,
+        Command::OpenTerminal(OpenTerminal {
+            place: TerminalPlace::Folder("/".into()),
+            columns: 80,
+            rows: 24,
         }),
         Command::ConnectLinear(ConnectLinear {
             api_key: Secret("example".into()),

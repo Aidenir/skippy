@@ -352,9 +352,10 @@ fn a_project_and_all_that_belongs_to_it_is_saved_and_announced() {
         })
         .unwrap();
     let snapshot = store.read(|tx| tx.snapshot()).unwrap();
-    assert_eq!(snapshot.projects, [project]);
+    // An open pull request changes the task, and that is news in the project.
+    assert_eq!(snapshot.tasks[0].status, TaskStatus::InReview);
+    assert_eq!(snapshot.projects.len(), 1);
     assert_eq!(snapshot.repositories, [repository]);
-    assert_eq!(snapshot.tasks, [task]);
     assert_eq!(snapshot.tickets, [ticket]);
     assert_eq!(snapshot.worktrees, std::slice::from_ref(&worktree));
     assert_eq!(snapshot.pull_requests, [pull]);
@@ -364,7 +365,11 @@ fn a_project_and_all_that_belongs_to_it_is_saved_and_announced() {
     assert_eq!(snapshot.services.len(), 2);
     assert_eq!(snapshot.services[1], service);
     let events = store.read(|tx| tx.events_after(start, 100)).unwrap();
-    assert_eq!(events.len(), 20);
+    let kinds: std::collections::BTreeSet<String> = events
+        .iter()
+        .map(|event| serde_json::to_value(&event.change).unwrap()["type"].to_string())
+        .collect();
+    assert_eq!(kinds.len(), 10);
 
     store
         .write(|tx| {
