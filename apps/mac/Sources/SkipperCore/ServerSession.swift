@@ -46,6 +46,8 @@ public final class ServerSession {
     public let server: SavedServer
     public private(set) var status = Status.connecting
     public private(set) var agents: [Agent] = []
+    /// Missing until the first connection.
+    public private(set) var serverVersion: String?
     public private(set) var overview = Overview()
     public private(set) var outgoing: [OutgoingMessage] = []
 
@@ -146,6 +148,7 @@ public final class ServerSession {
             hello, fingerprint: fingerprint, deviceId: server.deviceId, key: server.key)
         try Task.checkCancellation()
         agents = welcome.agents
+        serverVersion = welcome.serverVersion
         self.transport = transport
         transport.send(.subscribe(Subscribe(after: cursor)))
         // The server ignores the ones it already did, because they keep their ids.
@@ -263,29 +266,32 @@ public final class ServerSession {
                 holder.timeline?.addOlder(page)
             }
         case .failed(let failure): holder.failure = failure.message
-        case .devices, .tickets: break
+        default: break
         }
     }
 
-    // MARK: Tickets
+    // MARK: Questions
 
     private static let notConnected = Failure(reason: .wrongState, message: "Not connected.")
 
-    /// Looks for tickets in Linear. Empty text lists the user's own open ones.
-    public func findTickets(_ text: String) async -> Result<[Ticket], SearchFailure> {
-        let outcome: QueryOutcome = await withCheckedContinuation { continuation in
+    /// Asks the server something, and waits for the answer.
+    func ask(_ query: Query) async -> QueryOutcome {
+        await withCheckedContinuation { continuation in
             guard let transport else {
                 return continuation.resume(returning: .failed(Self.notConnected))
             }
             let id = UUID().uuidString
             searches[id] = { continuation.resume(returning: $0) }
-            let query = Query.findTickets(FindTicketsQuery(text: text, limit: 20))
             transport.send(.query(QueryCall(id: id, query: query)))
         }
-        switch outcome {
+    }
+
+    /// Looks for tickets in Linear. Empty text lists the user's own open ones.
+    public func findTickets(_ text: String) async -> Result<[Ticket], SearchFailure> {
+        switch await ask(.findTickets(FindTicketsQuery(text: text, limit: 20))) {
         case .tickets(let found): return .success(found.tickets)
         case .failed(let failure): return .failure(SearchFailure(message: failure.message))
-        case .chatItems, .devices: return .success([])
+        default: return .success([])
         }
     }
 

@@ -49,6 +49,7 @@ public actor FakeServer {
     var pullRequests: [PullRequestId: PullRequest] = [:]
     var planLimits: [PlanLimits] = []
     var services: [ServiceId: Service] = [:]
+    var settings = ServerSettings(startFolder: nil, defaultAgentId: nil)
     /// What the fake Linear has. A ticket moves to `tickets` when a project uses it.
     var linear: [Ticket] = []
     private var work: [ChatId: Task<Void, Never>] = [:]
@@ -176,7 +177,8 @@ public actor FakeServer {
                         repositories: Array(repositories.values), tasks: Array(tasks.values),
                         tickets: Array(tickets.values),
                         pullRequests: Array(pullRequests.values), worktrees: [], terminals: [],
-                        planLimits: planLimits, services: Array(services.values))))
+                        planLimits: planLimits, services: Array(services.values),
+                        settings: settings)))
         }
         send(.caughtUp)
     }
@@ -208,6 +210,7 @@ public actor FakeServer {
                             isThisDevice: paired.device.id == deviceId)
                     }))
         case .findTickets(let query): return findTickets(query.text)
+        case .findFolders(let query): return findFolders(query)
         }
     }
 
@@ -220,14 +223,18 @@ public actor FakeServer {
     private func run(_ command: Command) -> CommandOutcome {
         switch command {
         case .createChat(let create):
-            guard create.folder.hasPrefix("/") else {
+            guard let folder = create.folder ?? settings.startFolder else {
+                return .failed(Failure(reason: .invalid, message: "Choose a start folder first."))
+            }
+            guard folder.hasPrefix("/") else {
                 return .failed(
                     Failure(reason: .invalid, message: "The folder has to start with a slash."))
             }
             let id = addChat(
                 title: create.title ?? "New chat", agentId: create.agentId,
-                folder: create.folder)
+                folder: folder)
             return .chatCreated(ChatCreated(chatId: id))
+        case .editSettings(let edit): return editSettings(edit)
         case .createProject(let create): return createProject(create)
         case .editProject(let edit): return editProject(edit)
         case .addRepository(let add): return addRepository(add)

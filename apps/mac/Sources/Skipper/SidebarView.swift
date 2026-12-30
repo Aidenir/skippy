@@ -33,6 +33,12 @@ struct SidebarView: View {
             }
             work
             if !session.usage.isEmpty { UsageMeters(usage: session.usage) }
+            RowButton(action: { model.openSettings(.general) }) {
+                symbol("gearshape")
+                Text("Settings")
+                Spacer()
+                Text("⌘,").font(.system(size: 12)).foregroundStyle(Theme.muted)
+            }
         }
         .font(.system(size: 13))
         .padding(.horizontal, 12)

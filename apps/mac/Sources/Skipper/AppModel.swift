@@ -12,8 +12,6 @@ enum Destination: Hashable {
     case needsYou
     case allProjects
     case allChats
-    /// Linear and GitHub.
-    case connections
 }
 
 enum Sheet: Identifiable, Equatable {
@@ -58,6 +56,9 @@ final class AppModel {
     var confirmation: Confirmation?
     /// Something went wrong that belongs to no other place.
     var alert: String?
+    var settingsPage = SettingsPage.general
+    /// Set for a moment when something other than a view wants the settings window.
+    var wantsSettings = false
     var showsSidebar = true
     var showsChatSidebar = true
     var drafts: [ChatId: String] = [:]
@@ -138,6 +139,7 @@ final class AppModel {
                 try? await Task.sleep(for: .milliseconds(100))
             }
             AppAction(rawValue: name)?.run(in: self)
+            if let page = SettingsPage(rawValue: name) { openSettings(page) }
         }
     }
 
@@ -150,6 +152,11 @@ final class AppModel {
         sessions.append(session)
         if selectedServerId == nil { selectedServerId = server.id }
         session.start()
+    }
+
+    func openSettings(_ page: SettingsPage) {
+        settingsPage = page
+        wantsSettings = true
     }
 
     func select(_ server: SavedServer) {
@@ -250,7 +257,7 @@ final class AppModel {
     }
 
     /// Returns what went wrong, if anything.
-    func createChat(agentId: AgentId, folder: String, message: String) async -> String? {
+    func createChat(agentId: AgentId, folder: String?, message: String) async -> String? {
         guard let session else { return nil }
         let create = CreateChat(
             agentId: agentId, folder: folder, title: nil, projectId: nil, taskId: nil)

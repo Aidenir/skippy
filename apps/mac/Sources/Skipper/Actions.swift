@@ -133,7 +133,7 @@ enum AppAction: String, CaseIterable, Identifiable {
             }
         case .showAllProjects: model.destination = .allProjects
         case .showAllChats: model.destination = .allChats
-        case .connections: model.destination = .connections
+        case .connections: model.openSettings(.connections)
         case .toggleSidebar: model.showsSidebar.toggle()
         case .toggleChatSidebar: model.showsChatSidebar.toggle()
         case .addServer: model.pairing = PairingDraft()
@@ -207,8 +207,11 @@ extension AppModel {
     }
 
     fileprivate func confirmRemoveServer() {
-        guard let session else { return }
-        confirmation = Confirmation(
+        confirmation = session.map(removal(of:))
+    }
+
+    func removal(of session: ServerSession) -> Confirmation {
+        Confirmation(
             title: "Remove “\(session.server.name)” from this Mac?",
             message: "Its projects and chats stay on the server. To get back in, pair it again.",
             button: "Remove"

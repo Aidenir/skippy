@@ -16,6 +16,10 @@ struct NewWorkView: View {
     @State private var ticket: Ticket?
     @State private var folders: [String] = []
     @State private var folder = ""
+    @State private var changesFolder = false
+    @State private var keepsFolder = true
+    /// Return chooses a folder then, instead of starting.
+    @State private var isChoosingFolder = false
     @State private var message = ""
     @State private var failure: String?
     @State private var isCreating = false
@@ -31,7 +35,7 @@ struct NewWorkView: View {
                 TicketPicker(ticket: $ticket)
                 repositories
             } else {
-                folderField("Folder on the server", known: chatFolders) { folder = $0 }
+                place
             }
             VStack(alignment: .leading, spacing: 6) {
                 FieldLabel(
@@ -57,16 +61,49 @@ struct NewWorkView: View {
         .frame(width: 520)
         .background(Theme.card)
         .onAppear {
-            if model.chat?.projectId == nil { folder = model.chat?.folder ?? "" }
-            agentId = model.chat?.agentId ?? model.session?.agents.first?.id ?? ""
+            agentId = model.session?.defaultAgentId ?? ""
         }
         // The folder field means something else for each kind.
         .onChange(of: kind) { folder = "" }
     }
 
+    /// Where a quick chat starts. It is asked for once, and then only on request.
+    @ViewBuilder private var place: some View {
+        if let startFolder, !changesFolder {
+            HStack(spacing: 8) {
+                Image(systemName: "folder").foregroundStyle(Theme.muted)
+                Text("Starts in \(startFolder)").lineLimit(1).truncationMode(.head)
+                Spacer(minLength: 8)
+                Button("Change") { changesFolder = true }.buttonStyle(.link)
+            }
+            .font(.system(size: 13))
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                FieldLabel(
+                    text: startFolder == nil
+                        ? "Start folder for all new chats. You choose it once, and can change it in Settings."
+                        : "Folder on the server")
+                folderField { _ in }
+                if startFolder != nil {
+                    Toggle("Use it for all new chats", isOn: $keepsFolder)
+                }
+            }
+        }
+    }
+
+    private var startFolder: String? { model.session?.overview.settings.startFolder }
+
     private var repositories: some View {
         VStack(alignment: .leading, spacing: 8) {
-            folderField("Repositories it works in", known: repositoryFolders) { add($0) }
+            VStack(alignment: .leading, spacing: 6) {
+                FieldLabel(text: "Repositories it works in")
+                HStack(alignment: .top) {
+                    folderField { add($0) }
+                    Button("Add") { add(folder) }
+                        .buttonStyle(SecondaryButton())
+                        .disabled(cleaned(folder).isEmpty)
+                }
+            }
             ForEach(folders, id: \.self) { path in
                 HStack(spacing: 8) {
                     Image(systemName: "folder").foregroundStyle(Theme.muted)
@@ -79,40 +116,12 @@ struct NewWorkView: View {
         }
     }
 
-    private func folderField(
-        _ label: String, known: [String], choose: @escaping (String) -> Void
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            FieldLabel(text: label)
-            HStack {
-                TextField("/path/to/the/repository", text: $folder).modifier(FieldBox())
-                if kind == .project {
-                    Button("Add") { add(folder) }
-                        .buttonStyle(SecondaryButton())
-                        .disabled(cleaned(folder).isEmpty)
-                }
-                if !known.isEmpty {
-                    Menu("Recent") {
-                        ForEach(known.prefix(10), id: \.self) { path in
-                            Button(path) { choose(path) }
-                        }
-                    }
-                    .fixedSize()
-                }
-            }
+    @ViewBuilder private func folderField(choose: @escaping (String) -> Void) -> some View {
+        if let session = model.session {
+            FolderField(
+                session: session, text: $folder, repositoriesOnly: kind == .project,
+                isChoosing: $isChoosingFolder, choose: choose)
         }
-    }
-
-    /// Folders that other quick chats work in, most recent first.
-    private var chatFolders: [String] {
-        var seen: Set<String> = []
-        return (model.session?.overview.quickChats ?? []).map(\.folder)
-            .filter { seen.insert($0).inserted }
-    }
-
-    private var repositoryFolders: [String] {
-        (model.session?.overview.repositories.values.map(\.folder) ?? []).sorted()
-            .filter { !folders.contains($0) }
     }
 
     private func add(_ path: String) {
@@ -126,9 +135,29 @@ struct NewWorkView: View {
     }
 
     private var canCreate: Bool {
-        guard !isCreating, !agentId.isEmpty else { return false }
+        guard !isCreating, !isChoosingFolder, !agentId.isEmpty else { return false }
         return kind == .project
-            ? ticket != nil || !cleaned(message).isEmpty : !cleaned(folder).isEmpty
+            ? ticket != nil || !cleaned(message).isEmpty
+            : !asksForFolder || !cleaned(folder).isEmpty
+    }
+
+    private var asksForFolder: Bool { startFolder == nil || changesFolder }
+
+    /// Returns what went wrong, if anything.
+    private func createChat() async -> String? {
+        var place: String?
+        if asksForFolder {
+            let path = cleaned(folder)
+            if startFolder == nil || keepsFolder {
+                let edit = EditSettings(startFolder: path, defaultAgentId: nil)
+                if case .failed(let problem)? = await model.session?.perform(.editSettings(edit)) {
+                    return problem.message
+                }
+            } else {
+                place = path
+            }
+        }
+        return await model.createChat(agentId: agentId, folder: place, message: cleaned(message))
     }
 
     private func create() {
@@ -144,8 +173,7 @@ struct NewWorkView: View {
                             title: nil, agentId: agentId, ticketId: ticket?.id,
                             repositoryFolders: folders), message: firstMessage)
                 case .chat:
-                    await model.createChat(
-                        agentId: agentId, folder: cleaned(folder), message: cleaned(message))
+                    await createChat()
                 }
             isCreating = false
             if failure == nil { dismiss() }
@@ -164,7 +192,6 @@ struct NewWorkView: View {
 private struct TicketPicker: View {
     @Binding var ticket: Ticket?
     @Environment(AppModel.self) private var model
-    @Environment(\.dismiss) private var dismiss
     @State private var search = ""
     @State private var found: [Ticket] = []
     @State private var failure: String?
@@ -192,8 +219,7 @@ private struct TicketPicker: View {
                 HStack(spacing: 8) {
                     Text("Linear is not connected.").foregroundStyle(Theme.muted)
                     Button("Connect it") {
-                        model.destination = .connections
-                        dismiss()
+                        model.openSettings(.connections)
                     }
                     .buttonStyle(.link)
                 }

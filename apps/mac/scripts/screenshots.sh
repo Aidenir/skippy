@@ -22,5 +22,8 @@ shoot chat --example
 shoot tasks --example --run=toggleTasks
 shoot needs-you --example --run=showNeedsYou
 shoot new-project --example --run=newProject
+shoot new-chat --example --run=newChat
+shoot settings --example --run=general
 shoot connections --example --run=connections
+shoot server-settings --example --run=server
 shoot pairing --example --pairing

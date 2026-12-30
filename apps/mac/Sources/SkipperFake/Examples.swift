@@ -44,6 +44,7 @@ extension FakeServer {
         addSearch(folder: "/work/search", updatedAt: now - 1_200_000)
         addMain(folder: folder)
         planLimits = Self.limits(at: now)
+        settings = ServerSettings(startFolder: "/work", defaultAgentId: nil)
     }
 
     private func addQuestion(folder: String, updatedAt: Timestamp) {

@@ -87,10 +87,11 @@ struct TasksView: View {
                     row(repository)
                 }
             }
-            HStack(spacing: 8) {
-                TextField("Folder on the server, such as /Users/you/website", text: $folder)
-                    .modifier(FieldBox())
-                    .onSubmit(addRepository)
+            HStack(alignment: .top, spacing: 8) {
+                FolderField(
+                    session: session, text: $folder, prompt: "Add a repository",
+                    repositoriesOnly: true
+                ) { _ in addRepository() }
                 Button("Add", action: addRepository)
                     .buttonStyle(SecondaryButton())
                     .disabled(folder.isEmpty)

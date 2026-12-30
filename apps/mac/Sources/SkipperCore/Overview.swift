@@ -14,6 +14,7 @@ public struct Overview: Sendable, Equatable {
     public private(set) var worktrees: [WorktreeId: Worktree] = [:]
     public private(set) var planLimits: [AgentId: PlanLimits] = [:]
     public private(set) var services: [ServiceId: Service] = [:]
+    public private(set) var settings = ServerSettings(startFolder: nil, defaultAgentId: nil)
 
     public init() {}
 
@@ -34,6 +35,7 @@ public struct Overview: Sendable, Equatable {
         worktrees = byId(snapshot.worktrees, \.id)
         planLimits = byId(snapshot.planLimits, \.agentId)
         services = byId(snapshot.services, \.id)
+        settings = snapshot.settings
     }
 
     /// Items and their text belong to a `Timeline` instead.
@@ -52,6 +54,7 @@ public struct Overview: Sendable, Equatable {
             worktrees[worktree.id] = worktree.state == .removed ? nil : worktree
         case .planLimits(let limits): planLimits[limits.agentId] = limits
         case .service(let service): services[service.id] = service
+        case .settings(let settings): self.settings = settings
         case .item, .textAppended, .terminal: break
         }
     }
