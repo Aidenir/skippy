@@ -7,9 +7,13 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use common::model::Model;
-use common::{App, Client, TestServer};
+use common::repository::{git, is_pushed, repository, unpushed};
+use common::{App, Client, TestServer, tool_server};
 use serde_json::{Value, json};
 use skipper_protocol::*;
+use skipper_server::codex_driver::CodexDriver;
+use skipper_server::driver::Driver;
+use skipper_server::plan_limits::ask;
 
 async fn begin_with(delay_ms: u64, settings: &str) -> (Model, TestServer, Client, ChatId) {
     let model = Model::start(delay_ms).await;
@@ -34,19 +38,8 @@ fn tool(namespace: Option<&str>, name: &str, arguments: &Value) -> Value {
     call
 }
 
-/// A command that Codex runs in its sandbox.
 fn run(command: &str) -> Value {
     tool(None, "exec_command", &json!({ "cmd": command }))
-}
-
-/// A command that the model wants to run without the sandbox.
-fn run_outside(command: &str) -> Value {
-    let arguments = json!({
-        "cmd": command,
-        "sandbox_permissions": "require_escalated",
-        "justification": "It has to be there.",
-    });
-    tool(None, "exec_command", &arguments)
 }
 
 fn calls(calls: &[Value]) -> String {
@@ -180,37 +173,50 @@ async fn an_answer_continues_when_the_server_is_killed() {
 
 #[tokio::test]
 #[ignore = "needs Codex"]
-async fn codex_works_freely_in_the_folder_and_asks_outside_it() {
+async fn codex_only_asks_before_what_the_user_decides() {
     let outside = outside();
-    // Also when the user lets their own Codex do more.
-    let settings = format!(
-        "sandbox_workspace_write.network_access = true\n\
-         sandbox_workspace_write.writable_roots = [{:?}]",
-        outside.path()
-    );
-    let (_model, mut server, mut client, chat) = begin_with(0, &settings).await;
+    let model = Model::start(0).await;
+    let mut server = TestServer::start_with_codex(&model.url, "");
+    let settings = server.codex_home().join("config.toml");
+    let github = tool_server(outside.path());
+    let more = format!("[mcp_servers.github]\ncommand = \"sh\"\nargs = [{github:?}]\n");
+    let text = std::fs::read_to_string(&settings).unwrap() + &more;
+    std::fs::write(&settings, text).unwrap();
+    let repo = unpushed(&PathBuf::from(server.folder()));
     let device = server.pair().await;
-    let inside = PathBuf::from(server.folder()).join("inside.txt");
+    let mut client = server.connect(&device, App::default()).await;
+    let chat = client.create_chat(&server, "codex").await;
+
     let outside = outside.path().join("outside.txt");
     let patch = |change: &str| {
         run(&format!(
             "apply_patch <<'EOF'\n*** Begin Patch\n{change}\n*** End Patch\nEOF"
         ))
     };
-    let write = format!("echo yes > {}", outside.display());
+    let file = outside.display();
+    let push = "cd repo && git push -q origin main";
+    let github = |name: &str| tool(Some("mcp__github"), name, &json!({}));
     let message = calls(&[
-        patch("*** Add File: inside.txt\n+one"),
-        patch("*** Update File: inside.txt\n@@\n-one\n+two"),
-        run(&write),
-        run_outside(&write),
-        run_outside(&write),
+        patch(&format!("*** Add File: {file}\n+one")),
+        patch(&format!("*** Update File: {file}\n@@\n-one\n+two")),
+        run("cd repo && git push -q origin HEAD:refs/heads/mine"),
+        run("bash -i"),
+        github("add_comment"),
+        github("merge_pull_request"),
+        run(push),
+        run(push),
     ]);
     client.say(&chat, &message).await;
 
     let request = asked(&mut client).await;
-    assert_eq!(std::fs::read_to_string(&inside).unwrap(), "two\n");
-    assert!(!outside.exists(), "the sandbox let a command write outside");
-    assert_eq!(title(&request), write);
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "two\n");
+    assert!(is_pushed(&repo, "mine"));
+    assert_eq!(title(&request), "merge_pull_request (github) {}");
+    client.answer(pick("deny")).await;
+    let next = |app: &App, id: &RequestId| app.open_request().is_some_and(|open| open.id != *id);
+    client.until(|app| next(app, &request.id)).await;
+    let request = asked(&mut client).await;
+    assert_eq!(title(&request), push);
     let pending = &client.app.items[request.tool_call_id.as_ref().unwrap()];
     let ItemContent::ToolCall(pending) = &pending.content else {
         panic!("expected a tool");
@@ -219,22 +225,20 @@ async fn codex_works_freely_in_the_folder_and_asks_outside_it() {
     assert_eq!(client.answer(pick("deny")).await, CommandOutcome::Done);
 
     // The next one is answered by a server that did not see the question.
-    client
-        .until(|app| app.open_request().is_some_and(|open| open.id != request.id))
-        .await;
-    assert!(!outside.exists());
+    client.until(|app| next(app, &request.id)).await;
+    assert!(!is_pushed(&repo, "main"));
     server.restart();
     let mut client = server.connect(&device, client.leave()).await;
     assert_eq!(client.answer(pick("allow")).await, CommandOutcome::Done);
     client.until_idle(&chat).await;
-    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "yes\n");
+    assert!(is_pushed(&repo, "main"));
 
     let tools = tools(&client.app);
     let status: Vec<ToolStatus> = tools.iter().map(|tool| tool.status).collect();
     use ToolStatus::{Failed, Succeeded};
-    // Some versions leave out the command that the sandbox stopped.
-    assert_eq!(status[..2], [Succeeded; 2]);
-    assert_eq!(status[status.len() - 2..], [Failed, Succeeded]);
+    assert_eq!(status[..4], [Succeeded, Succeeded, Succeeded, Failed]);
+    assert_eq!(status[4..], [Succeeded, Failed, Failed, Succeeded]);
+    assert_eq!(client.app.requests.len(), 3);
     assert_eq!(tools[1].kind, ToolKind::Edit);
     let [Block::Diff(diff)] = tools[1].content.as_slice() else {
         panic!("expected a change");
@@ -247,34 +251,102 @@ async fn codex_works_freely_in_the_folder_and_asks_outside_it() {
 
 #[tokio::test]
 #[ignore = "needs Codex"]
-async fn a_command_can_be_allowed_for_the_whole_chat() {
-    let (_model, _server, mut client, chat) = begin(0).await;
-    let outside = outside();
-    let count = outside.path().join("count");
-    let command = format!("echo x >> {}", count.display());
-    client
-        .say(
-            &chat,
-            &calls(&[run_outside(&command), run_outside(&command)]),
-        )
-        .await;
-    let request = asked(&mut client).await;
-    let RequestContent::Permission(permission) = &request.content else {
-        panic!("expected a permission");
+async fn a_task_in_a_project_uses_skippers_tools() {
+    let (_model, server, mut client, _) = begin(0).await;
+    let place = PathBuf::from(server.folder());
+    let folder = repository(&place, "website").to_string_lossy().into_owned();
+    let (_, chat) = client.create_project("codex", vec![folder]).await;
+    let trust = TrustRepository {
+        repository_id: client.app.repositories.keys().next().unwrap().clone(),
+        trusted: true,
     };
-    let always = &permission.options[1];
-    assert_eq!(always.kind, PermissionKind::AllowAlways);
-    client.answer(pick(&always.id)).await;
+    client.command(Command::TrustRepository(trust)).await;
+
+    let skipper = |name: &str, input: Value| tool(Some("mcp__skipper"), name, &input);
+    let work = calls(&[
+        skipper("create_worktree", json!({ "repository": "website" })),
+        run("cd website && echo new > new.txt && git add -A && git commit -qm 'Add a file'"),
+        run("cd website && git push -q -u origin HEAD"),
+        skipper("report_progress", json!({ "text": "It is pushed" })),
+    ]);
+    let task = json!({ "title": "Change the website", "description": work });
+    client
+        .say(&chat, &calls(&[skipper("create_task", task)]))
+        .await;
+    let is_done = |app: &App| {
+        let mut tasks = app.tasks.values();
+        tasks.any(|task| task.progress.is_some() && task.status == TaskStatus::Paused)
+    };
+    client
+        .until(|app| app.open_request().is_some() || is_done(app))
+        .await;
+    assert_eq!(client.app.open_request(), None);
+    let worktree = client.app.worktrees.values().next().unwrap().clone();
+    let origin = place.join("website-origin.git");
+    let pushed = git(&origin, &["show", &format!("{}:new.txt", worktree.branch)]);
+    assert_eq!(pushed, "new");
+}
+
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn a_project_is_known_after_its_agent_was_killed() {
+    let (model, server, mut client, _) = begin(0).await;
+    let (_, chat) = client.create_project("codex", Vec::new()).await;
+    let knows = || model.seen.lock().unwrap().contains("The project is called");
+    client.say(&chat, "hello").await;
+    client.until(|app| app.said().len() == 1).await;
     client.until_idle(&chat).await;
-    assert_eq!(client.app.requests.len(), 1, "it asked again");
-    assert_eq!(std::fs::read_to_string(&count).unwrap(), "x\nx\n");
+    assert!(knows());
+
+    server.kill_agent();
+    let list = tool(Some("mcp__skipper"), "list_tasks", &json!({}));
+    client.say(&chat, &calls(&[list])).await;
+    let has_listed = |app: &App| {
+        let tools = tools(app);
+        tools
+            .iter()
+            .any(|tool| tool.status == ToolStatus::Succeeded)
+    };
+    client.until(has_listed).await;
+    client.until_idle(&chat).await;
+    assert!(knows());
+}
+
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn settings_that_skip_the_question_are_told() {
+    let model = Model::start(0).await;
+    let server = TestServer::start_with_codex(&model.url, "");
+    let home = server.codex_home();
+    let github = tool_server(&home);
+    let settings = std::fs::read_to_string(home.join("config.toml")).unwrap();
+    let more = format!(
+        "[mcp_servers.github]\ncommand = \"sh\"\nargs = [{github:?}]\n\
+         default_tools_approval_mode = \"approve\"\n"
+    );
+    std::fs::write(home.join("config.toml"), settings + &more).unwrap();
+    std::fs::create_dir(home.join("rules")).unwrap();
+    let rule = r#"prefix_rule(pattern=["gh", "pr", "merge"], decision="allow")"#;
+    std::fs::write(home.join("rules/default.rules"), rule).unwrap();
+
+    let device = server.pair().await;
+    let mut client = server.connect(&device, App::default()).await;
+    let chat = client.create_chat(&server, "codex").await;
+    client.say(&chat, "hello").await;
+    client.until(|app| app.said().len() == 1).await;
+    client.until_idle(&chat).await;
+    client
+        .until(|app| told(app, "all tools of github (in Codex's config.toml)"))
+        .await;
+    assert!(told(&client.app, "`gh pr merge` (in "));
 }
 
 #[tokio::test]
 #[ignore = "needs Codex"]
 async fn a_subagent_shows_its_work_and_asks() {
-    let (_model, _server, mut client, chat) = begin(0).await;
-    let work = calls(&[run_outside("echo 7")]);
+    let (_model, server, mut client, chat) = begin(0).await;
+    let repo = unpushed(&PathBuf::from(server.folder()));
+    let work = calls(&[run("cd repo && git push -q origin main")]);
     let start = json!({ "message": work, "agent_type": "default" });
     let start = tool(Some("multi_agent_v1"), "spawn_agent", &start);
     // The main turn ends long before the user answers.
@@ -296,7 +368,8 @@ async fn a_subagent_shows_its_work_and_asks() {
         unreachable!();
     };
     assert_eq!(subagent.status, WorkStatus::Succeeded);
-    assert!(subagent.title.contains("echo 7"));
+    assert!(is_pushed(&repo, "main"));
+    assert!(subagent.title.contains("git push"));
     let tool = &client.app.items[&request.tool_call_id.unwrap()];
     assert_eq!(tool.parent_id.as_ref(), Some(&id));
     let said = client.app.items.values().any(|item| {
@@ -448,4 +521,18 @@ async fn settings_that_codex_cannot_read_are_explained() {
         .until(|app| app.status(&chat) == ChatStatus::Failed)
         .await;
     assert!(told(&client.app, "config.toml"));
+}
+
+/// Nobody is signed in here, so there are no limits. But it understands the question.
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn it_answers_the_question_about_limits() {
+    let driver = CodexDriver {
+        program: std::env::var_os("SKIPPER_TEST_CODEX").map(PathBuf::from),
+    };
+    let home = tempfile::tempdir().unwrap();
+    let mut question = driver.limits_question(home.path()).unwrap();
+    let path = home.path().to_str().unwrap().to_owned();
+    question.launch.environment.insert("HOME".into(), path);
+    assert_eq!(ask(&driver, question).await.unwrap(), None);
 }

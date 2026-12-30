@@ -515,10 +515,6 @@ impl Tx<'_> {
         let key = self.create_tools_key(session)?;
         Ok(Some(ProjectStart {
             instructions,
-            readable: repositories
-                .into_iter()
-                .map(|repository| repository.folder)
-                .collect(),
             tools: ToolServer {
                 program: program.to_string_lossy().into_owned(),
                 arguments: vec![
