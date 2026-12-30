@@ -36,14 +36,21 @@ use tokio_tungstenite::tungstenite::Message;
 
 pub const PATIENCE: Duration = Duration::from_secs(30);
 
+struct GitHub {
+    /// Where `gh` finds its login.
+    config: std::path::PathBuf,
+    /// What the server is told.
+    options: &'static [&'static str],
+}
+
 pub struct TestServer {
     folder: TempDir,
     process: Option<Child>,
     delay_ms: u32,
     /// Replaces the environment of the server and its agents.
     environment: Option<Vec<(String, String)>>,
-    /// Where `gh` finds its login. Without it there is none.
-    github: Option<std::path::PathBuf>,
+    /// Without it `gh` has no login.
+    github: Option<GitHub>,
 }
 
 impl TestServer {
@@ -137,8 +144,25 @@ impl TestServer {
 
     /// With the stand-in for GitHub that has its configuration here.
     pub fn start_with_github(config: &std::path::Path) -> Self {
-        let mut server = Self::start(5);
-        server.github = Some(config.to_owned());
+        Self::start_with(GitHub {
+            config: config.to_owned(),
+            options: &["--github-host", "github.localhost", "--github-seconds", "1"],
+        })
+    }
+
+    /// With the logins of the user who runs the tests.
+    pub fn start_with_real_github() -> Self {
+        let config = std::env::var_os("GH_CONFIG_DIR").map(std::path::PathBuf::from);
+        let usual = || std::env::home_dir().unwrap().join(".config/gh");
+        Self::start_with(GitHub {
+            config: config.unwrap_or_else(usual),
+            options: &[],
+        })
+    }
+
+    fn start_with(github: GitHub) -> Self {
+        let mut server = Self::prepare(5, None);
+        server.github = Some(github);
         server.restart();
         server
     }
@@ -172,8 +196,8 @@ impl TestServer {
             }
         }
         self.keep_logins_apart(&mut program);
-        if self.github.is_some() {
-            program.args(["--github-host", "github.localhost", "--github-seconds", "1"]);
+        if let Some(github) = &self.github {
+            program.args(github.options);
         }
         let process = program
             .arg("--data-dir")
@@ -242,7 +266,8 @@ impl TestServer {
     /// The user's own login must not reach the tests.
     fn keep_logins_apart(&self, program: &mut Program) {
         let no_login = self.folder.path().join("gh");
-        program.env("GH_CONFIG_DIR", self.github.as_ref().unwrap_or(&no_login));
+        let config = self.github.as_ref().map(|github| &github.config);
+        program.env("GH_CONFIG_DIR", config.unwrap_or(&no_login));
         for name in ["GH_TOKEN", "GITHUB_TOKEN"] {
             program.env_remove(name);
         }

@@ -276,3 +276,87 @@ async fn stays_with_one_account_until_the_user_changes_it() {
     set.until_status(TaskStatus::Done).await;
     assert_eq!(set.github.state().accounts, only("other"));
 }
+
+/// Follows a real pull request until it is merged, and says what it sees. It merges it
+/// as soon as nothing stands in the way, so use a repository that is only for tests.
+#[tokio::test]
+#[ignore = "merges a real pull request"]
+async fn follows_and_merges_a_real_pull_request() {
+    let variable = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
+    let name = variable("SKIPPER_TEST_REPOSITORY");
+    let branch = variable("SKIPPER_TEST_BRANCH");
+    let server = TestServer::start_with_real_github();
+    let device = server.pair().await;
+    if let Ok(account) = std::env::var("SKIPPER_TEST_ACCOUNT") {
+        let used = server.command_line(&["github-account", &account]);
+        println!("account: {}", used.expect("gh is not signed in to it"));
+    }
+    let mut client = server.connect(&device, App::default()).await;
+    let folder = repository(Path::new(&server.folder()), "app");
+    let url = format!("git@github.com:{name}.git");
+    git(&folder, &["remote", "set-url", "origin", &url]);
+    let folder = folder.to_string_lossy().into_owned();
+    let (project, chat) = client.create_project("fake", vec![folder.clone()]).await;
+    let create = Command::CreateTask(CreateTask {
+        project_id: project.clone(),
+        parent_id: None,
+        title: "Try it on GitHub".into(),
+        description: String::new(),
+        ticket_id: None,
+    });
+    let CommandOutcome::TaskCreated(TaskCreated { task_id }) = client.command(create).await else {
+        panic!("there is no task");
+    };
+    let store = Store::open(&server.data_dir().join("skipper.db")).unwrap();
+    let worktree = Worktree {
+        id: WorktreeId("one".into()),
+        project_id: project,
+        task_id: Some(task_id.clone()),
+        repository_id: client.app.repositories.keys().next().unwrap().clone(),
+        folder,
+        branch,
+        state: WorktreeState::Ready,
+        created_at: 0,
+    };
+    store.write(|tx| tx.put_worktree(&worktree)).unwrap();
+
+    let start = std::time::Instant::now();
+    let mut last = String::new();
+    let mut asked = false;
+    while client.app.tasks[&task_id].status != TaskStatus::Done {
+        assert!(start.elapsed().as_secs() < 30 * 60, "it took too long");
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        // The answer brings the news with it.
+        client.stored(&chat).await;
+        let status = client.app.tasks[&task_id].status;
+        let Some(pull) = client.app.pull_requests.values().next().cloned() else {
+            continue;
+        };
+        let details = pull.details.as_ref();
+        let seen = format!(
+            "{status:?}, {:?}, blockers {:?}, merge {:?}, problem {:?}",
+            details.map(|details| details.state),
+            details.map(|details| &details.blockers),
+            pull.merge,
+            pull.problem,
+        );
+        if seen != last {
+            println!("{:4} s: {seen}", start.elapsed().as_secs());
+            last = seen;
+        }
+        if let Some(details) = details
+            && details.blockers.is_empty()
+            && details.state == PullRequestState::Open
+            && !asked
+        {
+            asked = true;
+            let merge = Command::MergePullRequest(MergePullRequest {
+                pull_request_id: pull.id.clone(),
+                commit: details.commit.clone(),
+                method: details.merge_methods[0],
+            });
+            assert_eq!(client.command(merge).await, CommandOutcome::Done);
+        }
+    }
+    println!("{:4} s: the task is done", start.elapsed().as_secs());
+}
