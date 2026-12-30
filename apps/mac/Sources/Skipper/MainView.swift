@@ -145,7 +145,6 @@ struct MainView: View {
         case .chat, nil:
             if let chat = model.chat {
                 PanelView(layout: model.layout(of: chat), session: session, chat: chat)
-                    .padding(8)
                     .id(chat.id)
                     .onAppear { model.keepDestination() }
             } else {

@@ -16,7 +16,7 @@ struct PanelView: View {
             PanelTree(node: root, path: [], session: session, chat: chat, drag: drag)
                 .overlay(alignment: .topLeading) {
                     if let area = drag.area {
-                        RoundedRectangle(cornerRadius: 10)
+                        Rectangle()
                             .fill(Theme.blue.opacity(0.18))
                             .strokeBorder(Theme.blue, lineWidth: 1.5)
                             .frame(
@@ -80,7 +80,8 @@ private struct PanelTree: View {
     let chat: Chat
     let drag: PanelDrag
 
-    private static let gap = 8.0
+    /// Panels fill the window, with only a line between them.
+    private static let gap = 1.0
 
     var body: some View {
         switch node {
@@ -108,7 +109,10 @@ private struct PanelTree: View {
                                 chat: chat
                             )
                             .frame(
-                                width: isRow ? Self.gap : nil, height: isRow ? nil : Self.gap)
+                                width: isRow ? Self.gap : nil, height: isRow ? nil : Self.gap
+                            )
+                            // The part that can be dragged is wider than the line.
+                            .zIndex(1)
                         }
                     }
                 }
@@ -117,7 +121,7 @@ private struct PanelTree: View {
     }
 }
 
-/// The space between two panels, which can be dragged.
+/// The line between two panels, which can be dragged.
 private struct SplitLine: View {
     let axis: PanelNode.Axis
     let path: [Int]
@@ -130,11 +134,15 @@ private struct SplitLine: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
+        Rectangle().fill(Theme.line).overlay { handle }
+    }
+
+    private var handle: some View {
         let isRow = axis == .horizontal
-        Rectangle()
-            .fill(isHovered || start != nil ? Theme.strongLine : .clear)
-            .frame(width: isRow ? 2 : nil, height: isRow ? nil : 2)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        return Rectangle()
+            .fill(isHovered || start != nil ? Theme.muted : .clear)
+            .frame(width: isRow ? 3 : nil, height: isRow ? nil : 3)
+            .frame(width: isRow ? 9 : nil, height: isRow ? nil : 9)
             .contentShape(.rect)
             .onHover { isInside in
                 isHovered = isInside
@@ -184,16 +192,16 @@ private struct TabGroup: View {
     private var front: PanelContent? {
         contents.indices.contains(selected) ? contents[selected] : nil
     }
-    /// Only worth showing when there is more than one panel.
+    private var isAlone: Bool { model.layout(of: chat).panels.count < 2 }
+    /// The keyboard works in this panel. Its front tab stands out from those of the others.
     private var isFocused: Bool {
-        guard let focused = model.focusedPanels[chat.id] else { return false }
-        return contents.contains(focused) && model.layout(of: chat).panels.count > 1
+        isAlone || contents.contains(model.focusedPanels[chat.id] ?? .chat)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            // A chat alone needs no tab to choose it. The other tabs also close what they show.
-            if contents != [.chat] { tabs }
+            // A chat that is all there is needs no tab.
+            if contents != [.chat] || !isAlone { tabs }
             if contents.indices.contains(selected) {
                 switch contents[selected] {
                 case .chat: ChatView(session: session, chat: chat)
@@ -212,12 +220,7 @@ private struct TabGroup: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Theme.panel)
-        .clipShape(.rect(cornerRadius: 10))
-        .overlay(
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(isFocused ? Theme.strongLine : Theme.line)
-                .allowsHitTesting(false)
-        )
+        .clipped()
         .background {
             PanelProbe(content: front) {
                 if let front { model.focusedPanels[chat.id] = front }
@@ -233,6 +236,7 @@ private struct TabGroup: View {
                         PanelTab(
                             title: title(content),
                             isSelected: contents.firstIndex(of: content) == selected,
+                            isFocused: isFocused,
                             isEdited: isEdited(content),
                             close: closing(content)
                         ) {
@@ -261,6 +265,8 @@ private struct TabGroup: View {
             }
         }
         .font(.system(size: 13))
+        .frame(height: 38)
+        .background(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
         .background(Theme.sidebar)
     }
 
@@ -301,6 +307,8 @@ private struct TabGroup: View {
 private struct PanelTab: View {
     let title: String
     let isSelected: Bool
+    /// The keyboard works in its panel.
+    let isFocused: Bool
     /// It has changes that are not saved.
     let isEdited: Bool
     /// Nil for a chat, which stays.
@@ -329,8 +337,12 @@ private struct PanelTab: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 38)
+        .foregroundStyle(isSelected && isFocused ? Theme.text : Theme.muted)
         .overlay(alignment: .bottom) {
-            Rectangle().fill(isSelected ? Theme.text : .clear).frame(height: 1)
+            if isSelected {
+                Rectangle().fill(isFocused ? Theme.text : Theme.strongLine)
+                    .frame(height: isFocused ? 2 : 1)
+            }
         }
     }
 }
