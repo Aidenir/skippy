@@ -68,7 +68,7 @@ extension FakeServer {
         let chat = chats.values.first { $0.projectId != nil && $0.folder == folder }
         let terminal = Terminal(
             id: UUID().uuidString, projectId: projectId ?? chat?.projectId,
-            taskId: projectId == nil ? chat?.taskId : nil, title: "", folder: folder,
+            taskId: projectId == nil ? chat?.taskId : nil, title: "zsh", folder: folder,
             columns: columns, rows: rows, state: .running, createdAt: now)
         terminals[terminal.id] = FakeTerminal(terminal)
         publish(.terminal(terminal))

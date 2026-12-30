@@ -10,9 +10,12 @@ struct FileListPanel: View {
     let chat: Chat
     @Environment(AppModel.self) private var model
 
+    /// Skipper names the folders it makes after long numbers, which say nothing to a person.
+    private var owner: Project? { model.session?.overview.project(of: chat) }
+
     var body: some View {
         VStack(spacing: 0) {
-            PanelBar(title: files.folder) {
+            PanelBar(title: owner?.name ?? files.folder, help: files.folder) {
                 Button("Read the folder again", systemImage: "arrow.clockwise") {
                     Task { await files.reload() }
                 }
@@ -189,13 +192,14 @@ private struct KeepsUp: ViewModifier {
 /// The line on top of a panel.
 private struct PanelBar<Buttons: View>: View {
     let title: String
+    var help: String?
     @ViewBuilder let buttons: Buttons
 
     var body: some View {
         HStack(spacing: 10) {
             Text(title)
                 .font(.system(size: 12)).foregroundStyle(Theme.muted)
-                .lineLimit(1).truncationMode(.head).help(title)
+                .lineLimit(1).truncationMode(.head).help(help ?? title)
                 .textSelection(.enabled)
             Spacer(minLength: 8)
             buttons

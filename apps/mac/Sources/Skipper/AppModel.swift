@@ -149,11 +149,11 @@ final class AppModel {
     /// Runs the actions named in `--run=name`, for taking pictures. The name is not a word of
     /// its own, because macOS would take that for a file to open, and show no window.
     private func runActions(in arguments: [String]) async {
+        for _ in 0..<50 where session?.status != .online {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
         for argument in arguments where argument.hasPrefix("--run=") {
             let name = String(argument.dropFirst("--run=".count))
-            for _ in 0..<50 where session?.status != .online {
-                try? await Task.sleep(for: .milliseconds(100))
-            }
             AppAction(rawValue: name)?.run(in: self)
             if let page = SettingsPage(rawValue: name) { openSettings(page) }
         }
