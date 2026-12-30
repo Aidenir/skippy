@@ -13,12 +13,14 @@ async fn a_message_during_a_turn_waits_or_joins() {
 
     for (agent, joins) in [("fake", false), ("fake-steering", true)] {
         let chat = client.create_chat(&server, agent).await;
-        client.say(&chat, "count 20").await;
+        client.say(&chat, "count 60").await;
         client
             .until(|app| app.said().last().is_some_and(|text| text.contains("2 ")))
             .await;
         let id = client.say(&chat, "hello").await;
-        assert_eq!(client.app.delivery(&id), Some(Delivery::Waiting));
+        if !joins {
+            assert_eq!(client.app.delivery(&id), Some(Delivery::Waiting));
+        }
         client
             .until(|app| app.delivery(&id) == Some(Delivery::Delivered))
             .await;

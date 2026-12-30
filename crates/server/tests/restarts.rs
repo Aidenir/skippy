@@ -13,35 +13,47 @@ fn numbers(to: u32) -> String {
 /// running, and the app ends up with every word once.
 #[tokio::test]
 async fn an_answer_continues_when_the_server_is_killed() {
-    let mut server = TestServer::start(40);
+    let mut server = TestServer::start(20);
     let device = server.pair().await;
     let mut client = server.connect(&device, App::default()).await;
     let chat = client.create_chat(&server, "fake").await;
-    client.say(&chat, "count 60").await;
+    // Far more than there is time for, so that a slow machine cannot reach the end.
+    client.say(&chat, "count 100000").await;
 
-    for number in [5, 20, 35] {
-        let word = format!(" {number} ");
-        client
-            .until(|app| app.said().iter().any(|text| text.contains(&word)))
-            .await;
+    let mut seen = 0;
+    for _ in 0..3 {
+        // New words have to arrive after each restart, not only the missed ones.
+        client.until(|app| words(app) > seen + 10).await;
         server.kill();
         let app = client.leave();
-        assert!(!app.said()[0].contains(" 60 "), "killed too late");
+        seen = words(&app);
         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
         server.restart();
         client = server.connect(&device, app).await;
         assert_eq!(client.app.snapshots, 1, "the app had to start over");
+        seen = seen.max(words(&client.app));
     }
+    client.until(|app| words(app) > seen + 10).await;
+    let interrupt = Command::Interrupt(Interrupt {
+        chat_id: chat.clone(),
+    });
+    assert_eq!(client.command(interrupt).await, CommandOutcome::Done);
     client.until_idle(&chat).await;
 
-    let expected = [numbers(60), "Done. I remember 1 messages.".to_owned()];
-    assert_eq!(client.app.said(), expected);
+    let count = words(&client.app);
+    assert_eq!(client.app.said(), [numbers(count)]);
     // It was the same agent and the same turn all along.
     assert_eq!(client.app.turns_started_by(), [TurnStart::Message]);
     assert_eq!(client.app.notices(), 0);
 
     let seen: Vec<Item> = client.app.in_order().into_iter().cloned().collect();
     assert_eq!(client.stored_items(&chat).await, seen);
+}
+
+/// How many numbers the agent has said.
+fn words(app: &App) -> u32 {
+    let said = app.said().join("");
+    said.split_whitespace().count() as u32
 }
 
 #[tokio::test]
