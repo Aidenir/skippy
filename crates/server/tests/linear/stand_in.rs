@@ -30,6 +30,8 @@ pub enum Trouble {
     Answer(u16, &'static str, Option<u64>),
     /// Answers as usual, but after a while.
     Slow,
+    /// Wants no requests for an hour, and says so after a while.
+    SlowLimit,
     /// Something between Skipper and Linear answers instead.
     OtherPage,
 }
@@ -180,12 +182,13 @@ impl StandIn {
         let mut stream = BufReader::new(stream);
         while let Some((key, body)) = read_request(&mut stream).await {
             let trouble = self.world().troubles.pop_front();
-            if trouble == Some(Trouble::Slow) {
+            if matches!(trouble, Some(Trouble::Slow | Trouble::SlowLimit)) {
                 tokio::time::sleep(Duration::from_millis(300)).await;
             }
             let (status, wait, answer) = match trouble {
                 Some(Trouble::HangUp) => return,
                 Some(Trouble::Answer(status, code, wait)) => (status, wait, refusal(code, code)),
+                Some(Trouble::SlowLimit) => (429, Some(3600), refusal("RATELIMITED", "Wait")),
                 Some(Trouble::OtherPage) => (200, None, "<html>Sign in</html>".into()),
                 Some(Trouble::Slow) | None => {
                     let (status, answer) = self.answer(&key, &body);

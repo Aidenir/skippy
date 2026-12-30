@@ -131,6 +131,8 @@ pub struct Syncer<T> {
     /// Notified when there is something to read or write, or a new key.
     pub wake: Notify,
     link: Mutex<Option<Link>>,
+    /// Held while the connection is shown, so that an old one never follows a new one.
+    showing: std::sync::Mutex<()>,
 }
 
 /// What the loop remembers. Losing it with a restart only costs a few requests.
@@ -161,6 +163,7 @@ impl<T: Tickets> Syncer<T> {
             pace,
             wake: Notify::new(),
             link: Mutex::new(None),
+            showing: std::sync::Mutex::new(()),
         }
     }
 
@@ -180,6 +183,14 @@ impl<T: Tickets> Syncer<T> {
         Ok(link.clone())
     }
 
+    /// Shows another account, or none. The keys have to be changed already.
+    pub fn account_changed(&self, connection: Connection) -> Result<()> {
+        let _showing = self.showing.lock().unwrap();
+        self.tickets.connection(connection)?;
+        self.wake.notify_one();
+        Ok(())
+    }
+
     /// Runs until it is dropped.
     pub async fn run(&self) {
         let mut memory = Memory::default();
@@ -195,21 +206,47 @@ impl<T: Tickets> Syncer<T> {
             let since_read = memory.last_read.map(|last| last.elapsed());
             let pause = self.pace.pause(&connection, since_read);
             let is_waiting = matches!(connection, Connection::Waiting { .. });
-            if let Err(error) = self.show(&mut memory, connection) {
-                error!("Linear: {error:#}");
+            match self.show(&mut memory, connection) {
+                Ok(true) => {}
+                // What was read is about an account that is no longer connected.
+                Ok(false) => continue,
+                Err(error) => error!("Linear: {error:#}"),
             }
             if is_waiting {
-                // Something new to write is no reason to ask sooner.
-                tokio::time::sleep(pause).await;
+                self.wait_or_change(pause, memory.account.as_ref()).await;
             } else {
                 let _ = tokio::time::timeout(pause, self.wake.notified()).await;
             }
         }
     }
 
-    fn show(&self, memory: &mut Memory, connection: Connection) -> Result<()> {
+    /// Ends early only for another account. Something new to write is no reason to ask
+    /// Linear sooner.
+    async fn wait_or_change(&self, pause: Duration, account: Option<&Account>) {
+        let until = Instant::now() + pause;
+        loop {
+            let left = until.saturating_duration_since(Instant::now());
+            // Another program can change the account too, and wakes nobody.
+            let look_again = left.min(self.pace.read);
+            let _ = tokio::time::timeout(look_again, self.wake.notified()).await;
+            let is_same = match self.keys.account() {
+                Ok(now) => now.as_ref() == account,
+                Err(_) => true,
+            };
+            if Instant::now() >= until || !is_same {
+                return;
+            }
+        }
+    }
+
+    /// Returns whether this is still the account that is connected.
+    fn show(&self, memory: &mut Memory, connection: Connection) -> Result<bool> {
+        let _showing = self.showing.lock().unwrap();
+        if self.keys.account()? != memory.account {
+            return Ok(false);
+        }
         if memory.shown.as_ref() == Some(&connection) {
-            return Ok(());
+            return Ok(true);
         }
         match &connection {
             Connection::NotConnected => info!("not connected to Linear"),
@@ -219,7 +256,7 @@ impl<T: Tickets> Syncer<T> {
         }
         self.tickets.connection(connection.clone())?;
         memory.shown = Some(connection);
-        Ok(())
+        Ok(true)
     }
 
     /// Writes and reads what is due. Errors are only those of this machine.

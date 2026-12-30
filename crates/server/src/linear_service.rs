@@ -181,17 +181,15 @@ impl LinearService {
         let saved = account.clone();
         // The Keychain can ask the user first.
         tokio::task::spawn_blocking(move || keys.save(&key, &saved)).await??;
-        let tickets = &self.syncer.tickets;
-        tickets.show(ServiceState::Connected, Some(&account))?;
-        self.syncer.wake.notify_one();
+        self.syncer
+            .account_changed(Connection::Connected(account))?;
         Ok(CommandOutcome::Done)
     }
 
     async fn disconnect(&self) -> Result<CommandOutcome> {
         let keys = self.keys.clone();
         tokio::task::spawn_blocking(move || keys.remove()).await??;
-        self.syncer.tickets.show(ServiceState::SignedOut, None)?;
-        self.syncer.wake.notify_one();
+        self.syncer.account_changed(Connection::NotConnected)?;
         Ok(CommandOutcome::Done)
     }
 

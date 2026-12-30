@@ -398,6 +398,45 @@ async fn the_last_command_about_linear_wins() {
 }
 
 #[tokio::test]
+async fn an_answer_for_an_old_connection_changes_nothing() {
+    let mut setting = Setting::connected().await;
+    let stand_in = setting.stand_in.clone();
+    stand_in.add("one", None);
+    stand_in.add("two", None);
+    setting.project_from("one").await;
+    setting.task("one").await;
+
+    stand_in.trouble(&[Trouble::SlowLimit]);
+    setting.project_from("two").await;
+    soon(|| stand_in.world().troubles.is_empty()).await;
+    let outcome = setting.client.command(Command::DisconnectLinear).await;
+    assert_eq!(outcome, CommandOutcome::Done);
+    // Only now Linear answers.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(matches!(setting.find("x").await, QueryOutcome::Failed(_)));
+    assert_eq!(setting.linear().state, ServiceState::SignedOut);
+
+    // The hour was for the old connection.
+    assert_eq!(setting.connect(KEY).await, CommandOutcome::Done);
+    setting.task("two").await;
+}
+
+#[tokio::test]
+async fn a_new_connection_does_not_wait_for_the_old_one() {
+    let mut setting = Setting::connected().await;
+    setting.stand_in.add("one", None);
+    setting.stand_in.trouble(&[Trouble::SlowLimit]);
+    setting.project_from("one").await;
+    let is_limited = |app: &App| {
+        let linear = app.service(ServiceId::Linear).unwrap();
+        matches!(linear.state, ServiceState::LimitReached(_))
+    };
+    setting.client.until(is_limited).await;
+    assert_eq!(setting.connect(KEY).await, CommandOutcome::Done);
+    setting.task("one").await;
+}
+
+#[tokio::test]
 async fn a_command_that_is_sent_again_does_not_run_again() {
     let mut setting = Setting::new().await;
     let mut again = setting
