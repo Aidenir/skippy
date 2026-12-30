@@ -38,10 +38,19 @@ public actor FakeServer {
     private var seq: UInt64 = 0
     private var position: UInt64 = 0
 
-    private var chats: [ChatId: Chat] = [:]
+    private(set) var chats: [ChatId: Chat] = [:]
     private var items: [ChatId: [Item]] = [:]
     private var turns: [TurnId: Turn] = [:]
     private var requests: [RequestId: Request] = [:]
+    var projects: [ProjectId: Project] = [:]
+    var repositories: [RepositoryId: Repository] = [:]
+    var tasks: [TaskId: ProjectTask] = [:]
+    var tickets: [TicketId: Ticket] = [:]
+    var pullRequests: [PullRequestId: PullRequest] = [:]
+    var planLimits: [PlanLimits] = []
+    var services: [ServiceId: Service] = [:]
+    /// What the fake Linear has. A ticket moves to `tickets` when a project uses it.
+    var linear: [Ticket] = []
     private var work: [ChatId: Task<Void, Never>] = [:]
 
     public static let agents = [
@@ -163,8 +172,11 @@ public actor FakeServer {
                         cursor: Cursor(logId: logId, seq: seq), chats: Array(chats.values),
                         runningTurns: turns.values.filter { $0.end == nil },
                         openRequests: requests.values.filter { $0.state == .open },
-                        projects: [], repositories: [], tasks: [], tickets: [], pullRequests: [],
-                        worktrees: [], terminals: [], planLimits: [], services: [])))
+                        projects: Array(projects.values),
+                        repositories: Array(repositories.values), tasks: Array(tasks.values),
+                        tickets: Array(tickets.values),
+                        pullRequests: Array(pullRequests.values), worktrees: [], terminals: [],
+                        planLimits: planLimits, services: Array(services.values))))
         }
         send(.caughtUp)
     }
@@ -195,14 +207,14 @@ public actor FakeServer {
                             pairedAt: paired.device.pairedAt, lastUsedAt: nil,
                             isThisDevice: paired.device.id == deviceId)
                     }))
-        case .findTickets: return .failed(Self.notYet)
+        case .findTickets(let query): return findTickets(query.text)
         }
     }
 
     // MARK: Commands
 
     private static let noChat = Failure(reason: .notFound, message: "That chat does not exist.")
-    private static let notYet = Failure(
+    static let notYet = Failure(
         reason: .unsupported, message: "The example server cannot do that yet.")
 
     private func run(_ command: Command) -> CommandOutcome {
@@ -216,16 +228,30 @@ public actor FakeServer {
                 title: create.title ?? "New chat", agentId: create.agentId,
                 folder: create.folder)
             return .chatCreated(ChatCreated(chatId: id))
+        case .createProject(let create): return createProject(create)
+        case .editProject(let edit): return editProject(edit)
+        case .addRepository(let add): return addRepository(add)
+        case .removeRepository(let remove): return removeRepository(remove)
+        case .trustRepository(let trust): return decide(trust)
+        case .createTask(let create): return createTask(create)
+        case .editTask(let edit): return editTask(edit)
+        case .startTask(let start): return startTask(start)
+        case .closeTask(let close): return closeTask(close)
+        case .mergePullRequest(let merge): return mergePullRequest(merge)
+        case .connectLinear, .disconnectLinear:
+            let isConnected = command != .disconnectLinear
+            set(
+                Service(
+                    id: .linear, state: isConnected ? .connected : .signedOut,
+                    account: isConnected ? "you@example.com" : nil))
+            return .done
         case .renameChat(let rename):
             return change(rename.chatId) { $0.with(title: rename.title) }
         case .archiveChat(let archive):
             return change(archive.chatId) { $0.with(archived: archive.archived) }
         case .sendMessage(let message):
             guard chats[message.chatId] != nil else { return .failed(Self.noChat) }
-            let item = addItem(
-                to: message.chatId, turnId: nil,
-                .userMessage(UserMessage(text: message.text, delivery: .waiting)))
-            startWorking(in: message.chatId)
+            let item = send(message.text, to: message.chatId)
             return .messageSaved(MessageSaved(itemId: item.id))
         case .interrupt(let interrupt):
             let running = turns.values.first { $0.chatId == interrupt.chatId && $0.end == nil }
@@ -249,10 +275,7 @@ public actor FakeServer {
                 return .failed(Failure(reason: .wrongState, message: "That was already answered."))
             }
             set(request.with(state: .answered(answer.answer)))
-            let stillOpen = requests.values.contains {
-                $0.chatId == request.chatId && $0.state == .open
-            }
-            if !stillOpen { resume(in: request.chatId, after: answer.answer) }
+            if !hasOpenRequest(request.chatId) { resume(in: request.chatId, after: answer.answer) }
             return .done
         case .removeDevice(let remove):
             guard devices.removeValue(forKey: remove.deviceId) != nil else {
@@ -266,6 +289,18 @@ public actor FakeServer {
         }
     }
 
+    func hasOpenRequest(_ chatId: ChatId) -> Bool {
+        requests.values.contains { $0.chatId == chatId && $0.state == .open }
+    }
+
+    func send(_ text: String, to chatId: ChatId) -> Item {
+        let item = addItem(
+            to: chatId, turnId: nil,
+            .userMessage(UserMessage(text: text, delivery: .waiting)))
+        startWorking(in: chatId)
+        return item
+    }
+
     private func change(_ id: ChatId, _ edit: (Chat) -> Chat) -> CommandOutcome {
         guard let chat = chats[id] else { return .failed(Self.noChat) }
         set(edit(chat))
@@ -275,7 +310,8 @@ public actor FakeServer {
     // MARK: The agent
 
     /// Takes the oldest waiting message, unless a turn is running already.
-    private func startWorking(in chatId: ChatId) {
+    func startWorking(in chatId: ChatId) {
+        guard !isWaitingForTrust(chatId) else { return setStatus(.needsYou, of: chatId) }
         guard !turns.values.contains(where: { $0.chatId == chatId && $0.end == nil }),
             let next = items[chatId]?.first(where: { item in
                 if case .userMessage(let message) = item.content {
@@ -348,6 +384,7 @@ public actor FakeServer {
         work[turn.chatId] = nil
         end(turn, .finished)
         setStatus(.idle, of: turn.chatId)
+        finishedWork(in: turn.chatId)
         startWorking(in: turn.chatId)
     }
 
@@ -355,7 +392,7 @@ public actor FakeServer {
 
     var now: Timestamp { Timestamp(Date()) }
 
-    private func publish(_ change: Change) {
+    func publish(_ change: Change) {
         seq += 1
         let event = Event(seq: seq, at: now, change: change)
         log.append(event)
@@ -364,9 +401,10 @@ public actor FakeServer {
         }
     }
 
-    private func set(_ chat: Chat) {
+    func set(_ chat: Chat) {
         chats[chat.id] = chat
         publish(.chat(chat))
+        if let taskId = chat.taskId { refresh(taskId) }
     }
 
     private func set(_ item: Item) {
@@ -390,11 +428,11 @@ public actor FakeServer {
         publish(.textAppended(TextAppended(chatId: item.chatId, itemId: item.id, text: text)))
     }
 
-    private func setStatus(_ status: ChatStatus, of chatId: ChatId) {
+    func setStatus(_ status: ChatStatus, of chatId: ChatId) {
         if let chat = chats[chatId] { set(chat.with(status: status)) }
     }
 
-    private func end(_ turn: Turn, _ reason: TurnEndReason) {
+    func end(_ turn: Turn, _ reason: TurnEndReason) {
         let ended = turn.ended(TurnEnd(reason: reason, at: now, message: nil))
         turns[turn.id] = ended
         publish(.turn(ended))
@@ -404,14 +442,14 @@ public actor FakeServer {
 
     @discardableResult
     func addChat(
-        title: String, agentId: AgentId, folder: String, updatedAt: Timestamp? = nil,
-        context: ContextUsage? = nil
+        title: String, agentId: AgentId, folder: String, projectId: ProjectId? = nil,
+        taskId: TaskId? = nil, updatedAt: Timestamp? = nil, context: ContextUsage? = nil
     ) -> ChatId {
         let id = UUID().uuidString
         items[id] = []
         set(
             Chat(
-                id: id, projectId: nil, taskId: nil, title: title, agentId: agentId,
+                id: id, projectId: projectId, taskId: taskId, title: title, agentId: agentId,
                 folder: folder, status: .idle, archived: false, context: context,
                 createdAt: updatedAt ?? now,
                 updatedAt: updatedAt ?? now))
@@ -453,13 +491,14 @@ public actor FakeServer {
 }
 
 extension Chat {
-    fileprivate func with(
+    func with(
         title: String? = nil, status: ChatStatus? = nil, archived: Bool? = nil
     ) -> Chat {
         Chat(
             id: id, projectId: projectId, taskId: taskId, title: title ?? self.title,
             agentId: agentId, folder: folder, status: status ?? self.status,
-            archived: archived ?? self.archived, context: context, createdAt: createdAt, updatedAt: updatedAt)
+            archived: archived ?? self.archived,
+            context: context, createdAt: createdAt, updatedAt: updatedAt)
     }
 }
 

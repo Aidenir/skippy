@@ -2,20 +2,22 @@ import SkipperCore
 import SkipperProtocol
 import SwiftUI
 
-/// The left sidebar: which server, what needs an answer, the chats and the plan limits.
+/// The left sidebar: which server, what needs an answer, the projects and chats, and the limits.
 struct SidebarView: View {
     let session: ServerSession
     @Environment(AppModel.self) private var model
+
+    private static let quickChatCount = 3
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             ServerSwitcher(session: session)
             VStack(spacing: 1) {
-                RowButton(action: { AppAction.newChat.run(in: model) }) {
+                RowButton(action: { AppAction.newProject.run(in: model) }) {
                     symbol("plus")
-                    Text("New chat")
+                    Text("New project or chat")
                 }
-                .disabled(!AppAction.newChat.isEnabled(in: model))
+                .disabled(!AppAction.newProject.isEnabled(in: model))
                 RowButton(
                     isSelected: model.destination == .needsYou,
                     action: { model.destination = .needsYou }
@@ -23,14 +25,14 @@ struct SidebarView: View {
                     symbol("tray")
                     Text("Needs you")
                     Spacer()
-                    if !session.overview.openRequests.isEmpty {
-                        Text("\(session.overview.openRequests.count)")
-                            .font(.system(size: 12, weight: .semibold))
+                    let waiting = session.overview.needsYou.count
+                    if waiting > 0 {
+                        Text("\(waiting)").font(.system(size: 12, weight: .semibold))
                     }
                 }
             }
-            chats
-            if !session.extras.usage.isEmpty { UsageMeters(usage: session.extras.usage) }
+            work
+            if !session.usage.isEmpty { UsageMeters(usage: session.usage) }
         }
         .font(.system(size: 13))
         .padding(.horizontal, 12)
@@ -38,48 +40,134 @@ struct SidebarView: View {
         .background(Theme.sidebar)
     }
 
-    private var chats: some View {
-        let all = session.overview.chatsByActivity
-        let pinned = all.filter { model.preferences.pinned.contains($0.id) }
-        let active = all.filter {
-            !model.preferences.pinned.contains($0.id) && $0.isActive(now: .now)
-        }
+    private var work: some View {
+        let overview = session.overview
+        let projects = overview.projectsByActivity
+        let active = projects.filter { !$0.pinned && overview.isActive($0, now: .now) }
+        let chats = overview.quickChats
+        let pinnedChats = chats.filter { model.preferences.pinned.contains($0.id) }
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                section("Pinned", pinned)
-                section("Active", active)
-                RowButton(
-                    isSelected: model.destination == .allChats,
-                    action: { model.destination = .allChats }
-                ) {
-                    symbol("bubble.left")
-                    Text("All chats")
-                    Spacer()
-                    Text("\(session.overview.chats.count)").font(.system(size: 12))
+                let pinned = projects.filter(\.pinned)
+                if !pinned.isEmpty || !pinnedChats.isEmpty {
+                    section("Pinned") {
+                        ForEach(pinned, id: \.id) { ProjectRow(project: $0, session: session) }
+                        ForEach(pinnedChats, id: \.id) { ChatRow(chat: $0) }
+                    }
                 }
-                .foregroundStyle(Theme.muted)
+                section("Active") {
+                    ForEach(active, id: \.id) { ProjectRow(project: $0, session: session) }
+                    all("All projects", "square.stack", .allProjects, overview.projects.count)
+                }
+                section("Quick chats") {
+                    ForEach(recent(chats), id: \.id) { ChatRow(chat: $0) }
+                    all("All chats", "bubble.left", .allChats, overview.chats.count)
+                }
             }
         }
         .scrollIndicators(.automatic)
         .frame(maxHeight: .infinity)
     }
 
-    @ViewBuilder private func section(_ title: String, _ chats: [Chat]) -> some View {
-        if !chats.isEmpty {
-            VStack(alignment: .leading, spacing: 5) {
-                Text(title)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.muted)
-                    .accessibilityAddTraits(.isHeader)
-                VStack(spacing: 1) {
-                    ForEach(chats, id: \.id) { ChatRow(chat: $0) }
-                }
-            }
+    /// The last few, and any other that is busy or needs an answer.
+    private func recent(_ chats: [Chat]) -> [Chat] {
+        let others = chats.filter { !model.preferences.pinned.contains($0.id) }
+        let latest = Set(others.prefix(Self.quickChatCount).map(\.id))
+        return others.filter {
+            latest.contains($0.id) && $0.isActive(now: .now) || $0.status != .idle
         }
+    }
+
+    private func section(
+        _ title: String, @ViewBuilder rows: () -> some View
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.muted)
+                .accessibilityAddTraits(.isHeader)
+            VStack(spacing: 1) { rows() }
+        }
+    }
+
+    private func all(
+        _ title: String, _ name: String, _ destination: Destination, _ count: Int
+    ) -> some View {
+        RowButton(
+            isSelected: model.destination == destination,
+            action: { model.destination = destination }
+        ) {
+            symbol(name)
+            Text(title)
+            Spacer()
+            Text("\(count)").font(.system(size: 12))
+        }
+        .foregroundStyle(Theme.muted)
     }
 
     private func symbol(_ name: String) -> some View {
         Image(systemName: name).foregroundStyle(Theme.muted).frame(width: 16)
+    }
+}
+
+/// A project, with its tasks below it while it is open.
+private struct ProjectRow: View {
+    let project: Project
+    let session: ServerSession
+    @Environment(AppModel.self) private var model
+
+    private static let taskCount = 6
+
+    private var isSelected: Bool { model.project?.id == project.id }
+
+    private var isOpen: Bool {
+        isSelected || model.chat?.projectId == project.id
+    }
+
+    var body: some View {
+        RowButton(
+            isSelected: isSelected, action: { model.destination = .chat(project.chatId) }
+        ) {
+            Text(project.name)
+                .fontWeight(isOpen ? .semibold : .regular)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            if let status = session.overview.status(of: project) {
+                StatusIcon(mark: StatusMark(status))
+            }
+        }
+        .contextMenu {
+            Button("Show all tasks") { model.destination = .tasks(project.id) }
+            Divider()
+            Button(project.pinned ? "Unpin" : "Pin") { model.togglePin(project) }
+            Button("Rename…") { model.sheet = .renameProject(project) }
+            Button("Archive…") { model.confirmArchive(project) }
+        }
+        if isOpen { tasks }
+    }
+
+    @ViewBuilder private var tasks: some View {
+        let all = session.overview.tasks(in: project.id)
+        let unfinished = all.filter { $0.status != .done && $0.status != .canceled }
+        ForEach(unfinished.prefix(Self.taskCount), id: \.id) { task in
+            RowButton(isSelected: model.chat?.taskId == task.id, action: { model.open(task) }) {
+                StatusIcon(mark: StatusMark(task.status), size: 12)
+                Text(task.title).lineLimit(1)
+            }
+            .font(.system(size: 12))
+            .padding(.leading, 10)
+        }
+        if !all.isEmpty {
+            RowButton(
+                isSelected: model.destination == .tasks(project.id),
+                action: { model.destination = .tasks(project.id) }
+            ) {
+                Text("All \(count(all.count, "task", "tasks"))")
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(Theme.muted)
+            .padding(.leading, 10)
+        }
     }
 }
 
@@ -91,7 +179,7 @@ private struct ChatRow: View {
 
     var body: some View {
         RowButton(isSelected: isSelected, action: { model.destination = .chat(chat.id) }) {
-            Text(chat.title)
+            Text(chat.name)
                 .fontWeight(isSelected ? .semibold : .regular)
                 .lineLimit(1)
             Spacer(minLength: 0)
@@ -140,6 +228,13 @@ private struct ServerSwitcher: View {
                 Image(systemName: "plus").foregroundStyle(Theme.muted).frame(width: 16)
                 Text("Add a server")
             }
+            RowButton(action: {
+                isOpen = false
+                AppAction.connections.run(in: model)
+            }) {
+                Image(systemName: "link").foregroundStyle(Theme.muted).frame(width: 16)
+                Text("Linear and GitHub")
+            }
         }
         .font(.system(size: 13))
         .foregroundStyle(Theme.text)
@@ -173,7 +268,7 @@ private struct ServerSwitcher: View {
     private func state(of session: ServerSession) -> String {
         switch session.status {
         case .online:
-            switch session.overview.openRequests.count {
+            switch session.overview.needsYou.count {
             case 0: ""
             case 1: "1 needs you"
             case let count: "\(count) need you"

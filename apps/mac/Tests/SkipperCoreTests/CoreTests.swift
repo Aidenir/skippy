@@ -91,9 +91,27 @@ import Testing
     #expect(limit.used == 1)
     #expect(limit.elapsed(at: now) == 0.75)
     #expect(limit.elapsed(at: now + 7200) == 1)
+    #expect(AgentUsage.Limit(used: 0.5, resetsAt: nil, period: 60).elapsed(at: now) == nil)
     #expect(shortDuration(2 * 86400 + 3700) == "2d 1h")
     #expect(shortDuration(84 * 60) == "1h 24m")
     #expect(shortDuration(-5) == "0m")
+}
+
+@Test func theMeterShowsLimitsThatCoverEverything() {
+    func limit(_ kind: PlanLimitKind, _ scope: String?, _ used: Double) -> PlanLimit {
+        PlanLimit(
+            kind: kind, scope: scope, usedPercent: used, resetsAt: 1_800_000_000_000,
+            periodMinutes: 300)
+    }
+    let usage = AgentUsage(
+        PlanLimits(
+            agentId: "claude",
+            limits: [limit(.weekly, "One model", 90), limit(.weekly, nil, 40)],
+            usesPaidExtra: true, readAt: 0), name: "Claude")
+    #expect(usage.week?.used == 0.4)
+    #expect(usage.week?.period == 5 * 3600)
+    #expect(usage.session == nil)
+    #expect(usage.usesPaidExtra)
 }
 
 @Test func panelsShareTheSpace() throws {

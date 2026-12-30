@@ -11,7 +11,7 @@ struct RequestCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if showsChat, let chat = model.session?.overview.chats[request.chatId] {
-                Button(chat.title) { model.destination = .chat(chat.id) }
+                Button(model.session?.overview.name(of: chat) ?? chat.name) { model.destination = .chat(chat.id) }
                     .buttonStyle(.link)
                     .font(.system(size: 12))
             }

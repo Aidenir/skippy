@@ -5,12 +5,13 @@ import SwiftUI
 ///
 /// Menus and shortcuts read this list, and so will the command palette.
 enum AppAction: String, CaseIterable, Identifiable {
-    case newChat, renameChat, pinChat, archiveChat, stopAgent
-    case showNeedsYou, showAllChats, toggleSidebar, toggleChatSidebar
-    case addServer, nextServer, openExample, removeServer
+    case newProject, newChat, newTask, rename, pin, archive, stopAgent
+    case showNeedsYou, toggleTasks, showAllProjects, showAllChats
+    case toggleSidebar, toggleChatSidebar
+    case connections, addServer, nextServer, openExample, removeServer
 
     enum Menu: String, CaseIterable, Identifiable {
-        case chat = "Chat"
+        case work = "Work"
         case view = "View"
         case server = "Server"
 
@@ -21,36 +22,48 @@ enum AppAction: String, CaseIterable, Identifiable {
 
     var menu: Menu {
         switch self {
-        case .newChat, .renameChat, .pinChat, .archiveChat, .stopAgent: .chat
-        case .showNeedsYou, .showAllChats, .toggleSidebar, .toggleChatSidebar: .view
-        case .addServer, .nextServer, .openExample, .removeServer: .server
+        case .newProject, .newChat, .newTask, .rename, .pin, .archive, .stopAgent: .work
+        case .showNeedsYou, .toggleTasks, .showAllProjects, .showAllChats, .toggleSidebar,
+            .toggleChatSidebar:
+            .view
+        case .connections, .addServer, .nextServer, .openExample, .removeServer: .server
         }
     }
 
     var shortcut: KeyboardShortcut? {
         switch self {
-        case .newChat: KeyboardShortcut("n")
+        case .newProject: KeyboardShortcut("n")
+        case .newChat: KeyboardShortcut("n", modifiers: [.command, .shift])
+        case .newTask: KeyboardShortcut("n", modifiers: [.command, .option])
         case .stopAgent: KeyboardShortcut(".")
         case .showNeedsYou: KeyboardShortcut("0")
+        case .toggleTasks: KeyboardShortcut("t", modifiers: [.command, .shift])
+        case .showAllProjects: KeyboardShortcut("p", modifiers: [.command, .shift])
         case .showAllChats: KeyboardShortcut("o", modifiers: [.command, .shift])
         case .toggleSidebar: KeyboardShortcut("s", modifiers: [.command, .control])
         case .toggleChatSidebar: KeyboardShortcut("t", modifiers: [.command, .control])
         case .nextServer: KeyboardShortcut("`", modifiers: [.command, .control])
-        case .renameChat, .pinChat, .archiveChat, .addServer, .openExample, .removeServer: nil
+        case .rename, .pin, .archive, .connections, .addServer, .openExample, .removeServer: nil
         }
     }
 
     @MainActor func title(in model: AppModel) -> String {
         switch self {
+        case .newProject: "New Project…"
         case .newChat: "New Chat…"
-        case .renameChat: "Rename Chat…"
-        case .pinChat: isPinned(in: model) ? "Unpin Chat" : "Pin Chat"
-        case .archiveChat: "Archive Chat…"
+        case .newTask: "New Task…"
+        case .rename: "Rename \(kind(in: model))…"
+        case .pin: "\(isPinned(in: model) ? "Unpin" : "Pin") \(kind(in: model))"
+        case .archive: "Archive \(kind(in: model))…"
         case .stopAgent: "Stop Agent…"
         case .showNeedsYou: "Show Needs You"
+        case .toggleTasks: model.showsTasks ? "Show Project Chat" : "Show All Tasks"
+        case .showAllProjects: "Show All Projects"
         case .showAllChats: "Show All Chats"
         case .toggleSidebar: model.showsSidebar ? "Hide Sidebar" : "Show Sidebar"
-        case .toggleChatSidebar: model.showsChatSidebar ? "Hide Tasks" : "Show Tasks"
+        case .toggleChatSidebar:
+            model.showsChatSidebar ? "Hide Chat Details" : "Show Chat Details"
+        case .connections: "Linear and GitHub…"
         case .addServer: "Add Server…"
         case .nextServer: "Next Server"
         case .openExample: "Open Example Server"
@@ -59,19 +72,28 @@ enum AppAction: String, CaseIterable, Identifiable {
     }
 
     @MainActor private func isPinned(in model: AppModel) -> Bool {
-        model.chat.map { model.preferences.pinned.contains($0.id) } ?? false
+        if let project = model.project { return project.pinned }
+        return model.chat.map { model.preferences.pinned.contains($0.id) } ?? false
+    }
+
+    /// A project's own chat and task list stand for the whole project.
+    @MainActor private func kind(in model: AppModel) -> String {
+        model.project == nil ? "Chat" : "Project"
     }
 
     @MainActor func isEnabled(in model: AppModel) -> Bool {
         if model.pairing != nil { return self == .openExample }
         let isOnline = model.session?.status == .online
         return switch self {
-        case .newChat: isOnline
-        case .renameChat, .archiveChat: isOnline && model.chat != nil
-        case .pinChat: model.chat != nil
+        case .newProject, .newChat: isOnline
+        case .newTask: isOnline && model.project != nil
+        case .rename, .archive: isOnline && (model.project != nil || model.chat != nil)
+        case .pin: model.project.map { _ in isOnline } ?? (model.chat?.projectId == nil && model.chat != nil)
+        case .toggleTasks: model.project != nil
         case .stopAgent: isOnline && model.canStop
         case .nextServer: model.sessions.count > 1
-        case .showNeedsYou, .showAllChats, .removeServer: model.session != nil
+        case .showNeedsYou, .showAllProjects, .showAllChats, .connections, .removeServer:
+            model.session != nil
         case .toggleSidebar, .toggleChatSidebar, .addServer, .openExample: true
         }
     }
@@ -79,13 +101,32 @@ enum AppAction: String, CaseIterable, Identifiable {
     @MainActor func run(in model: AppModel) {
         guard isEnabled(in: model) else { return }
         switch self {
+        case .newProject: model.sheet = .newProject
         case .newChat: model.sheet = .newChat
-        case .renameChat: model.sheet = model.chat.map { .rename($0) }
-        case .pinChat: if let chat = model.chat { model.preferences.togglePin(chat.id) }
-        case .archiveChat: if let chat = model.chat { model.confirmArchive(chat) }
+        case .newTask: model.sheet = model.project.map { .newTask($0) }
+        case .rename:
+            model.sheet = model.project.map { .renameProject($0) } ?? model.chat.map { .rename($0) }
+        case .pin:
+            if let project = model.project {
+                model.togglePin(project)
+            } else if let chat = model.chat {
+                model.preferences.togglePin(chat.id)
+            }
+        case .archive:
+            if let project = model.project {
+                model.confirmArchive(project)
+            } else if let chat = model.chat {
+                model.confirmArchive(chat)
+            }
         case .stopAgent: if let chat = model.chat { model.confirmStop(chat) }
         case .showNeedsYou: model.destination = .needsYou
+        case .toggleTasks:
+            if let project = model.project {
+                model.destination = model.showsTasks ? .chat(project.chatId) : .tasks(project.id)
+            }
+        case .showAllProjects: model.destination = .allProjects
         case .showAllChats: model.destination = .allChats
+        case .connections: model.destination = .connections
         case .toggleSidebar: model.showsSidebar.toggle()
         case .toggleChatSidebar: model.showsChatSidebar.toggle()
         case .addServer: model.pairing = PairingDraft()
@@ -97,6 +138,38 @@ enum AppAction: String, CaseIterable, Identifiable {
 }
 
 extension AppModel {
+    var showsTasks: Bool {
+        if case .tasks = destination { true } else { false }
+    }
+
+    func togglePin(_ project: Project) {
+        perform(
+            .editProject(
+                EditProject(
+                    projectId: project.id, title: nil, agentId: nil, pinned: !project.pinned,
+                    archived: nil)))
+    }
+
+    func setArchived(_ project: Project, _ archived: Bool) {
+        perform(
+            .editProject(
+                EditProject(
+                    projectId: project.id, title: nil, agentId: nil, pinned: nil,
+                    archived: archived)))
+    }
+
+    func confirmArchive(_ project: Project) {
+        confirmation = Confirmation(
+            title: "Archive “\(project.name)”?",
+            message: "It leaves the sidebar with all its chats. You find it again under All projects.",
+            button: "Archive"
+        ) { [weak self] in
+            guard let self else { return }
+            if self.project?.id == project.id { destination = .allProjects }
+            setArchived(project, true)
+        }
+    }
+
     /// A turn is running, by an agent that can be stopped.
     var canStop: Bool {
         guard let session, let chat, let turn = session.overview.runningTurn(in: chat.id)
@@ -114,7 +187,7 @@ extension AppModel {
 
     fileprivate func confirmArchive(_ chat: Chat) {
         confirmation = Confirmation(
-            title: "Archive “\(chat.title)”?",
+            title: "Archive “\(chat.name)”?",
             message: "It leaves the sidebar. You find it again under All chats.",
             button: "Archive"
         ) { [weak self] in
@@ -139,7 +212,7 @@ struct ActionMenus: Commands {
     let model: AppModel
 
     var body: some Commands {
-        CommandGroup(replacing: .newItem) { buttons(for: .chat) }
+        CommandGroup(replacing: .newItem) { buttons(for: .work) }
         CommandGroup(replacing: .sidebar) { buttons(for: .view) }
         CommandMenu(AppAction.Menu.server.rawValue) { buttons(for: .server) }
     }

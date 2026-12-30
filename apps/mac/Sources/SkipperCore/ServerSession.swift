@@ -20,6 +20,11 @@ public struct OutgoingMessage: Identifiable, Equatable, Sendable {
     public internal(set) var failure: String?
 }
 
+/// Why a search gave nothing, in words for the user.
+public struct SearchFailure: Error, Equatable {
+    public let message: String
+}
+
 /// Stays connected to one server and keeps up with it.
 @MainActor @Observable
 public final class ServerSession {
@@ -41,8 +46,6 @@ public final class ServerSession {
     public private(set) var agents: [Agent] = []
     public private(set) var overview = Overview()
     public private(set) var outgoing: [OutgoingMessage] = []
-    /// Things the protocol does not carry yet. Only the example server fills these in.
-    public var extras = Extras()
 
     @ObservationIgnored private let connect: TransportFactory
     @ObservationIgnored private var task: Task<Void, Never>?
@@ -53,6 +56,7 @@ public final class ServerSession {
     @ObservationIgnored private var openChats: Set<ChatId> = []
     @ObservationIgnored private var commands: [PendingCommand] = []
     @ObservationIgnored private var queries: [QueryId: ChatItemsQuery] = [:]
+    @ObservationIgnored private var searches: [QueryId: (QueryOutcome) -> Void] = [:]
 
     private struct PendingCommand {
         let call: CommandCall
@@ -76,7 +80,7 @@ public final class ServerSession {
         task = nil
         transport?.close()
         for command in commands {
-            command.finish(.failed(Failure(reason: .wrongState, message: "Not connected.")))
+            command.finish(.failed(Self.notConnected))
         }
         commands = []
     }
@@ -152,6 +156,9 @@ public final class ServerSession {
     private func disconnected() {
         transport = nil
         queries = [:]
+        let waiting = searches.values
+        searches = [:]
+        for finish in waiting { finish(.failed(Self.notConnected)) }
         for timeline in timelines.values { timeline.isLoading = false }
     }
 
@@ -165,6 +172,7 @@ public final class ServerSession {
         case .commandResult(let result): finish(result)
         case .queryResult(let result): finish(result)
         case .refused(let refused): throw ConnectError.refused(refused.reason)
+        // The app does not show terminals yet.
         case .terminalDetached: break
         case .hello, .paired, .welcome: throw ConnectError.unexpectedMessage
         }
@@ -174,29 +182,29 @@ public final class ServerSession {
 
     private func replaceEverything(with snapshot: Snapshot) {
         cursor = snapshot.cursor
-        overview.replace(with: snapshot)
+        overview = Overview(snapshot)
         for timeline in timelines.values { timeline.timeline?.isStale = true }
     }
 
     private func apply(_ event: Event) {
         guard let cursor, event.seq > cursor.seq else { return }
         self.cursor = Cursor(logId: cursor.logId, seq: event.seq)
+        overview.apply(event.change)
         switch event.change {
-        case .chat(let chat): overview.update(chat)
-        case .turn(let turn):
-            overview.update(turn)
-            timelines[turn.chatId]?.timeline?.update(turn)
-        case .request(let request):
-            overview.update(request)
-            timelines[request.chatId]?.timeline?.update(request)
+        case .turn(let turn): timelines[turn.chatId]?.timeline?.update(turn)
+        case .request(let request): timelines[request.chatId]?.timeline?.update(request)
         case .item(let item):
             timelines[item.chatId]?.timeline?.update(item)
             outgoing.removeAll { $0.itemId == item.id }
         case .textAppended(let change): timelines[change.chatId]?.timeline?.append(change)
-        // The app does not show these yet.
-        case .project, .repository, .task, .ticket, .pullRequest, .worktree, .terminal,
-            .planLimits, .service:
-            break
+        default: break
+        }
+    }
+
+    /// The plan limits of this server's agents, in the order the server lists the agents.
+    public var usage: [AgentUsage] {
+        agents.compactMap { agent in
+            overview.planLimits[agent.id].map { AgentUsage($0, name: agent.name) }
         }
     }
 
@@ -239,6 +247,7 @@ public final class ServerSession {
     }
 
     private func finish(_ result: QueryResult) {
+        if let search = searches.removeValue(forKey: result.id) { return search(result.outcome) }
         guard let query = queries.removeValue(forKey: result.id) else { return }
         let holder = self.timeline(for: query.chatId)
         holder.isLoading = false
@@ -253,6 +262,28 @@ public final class ServerSession {
             }
         case .failed(let failure): holder.failure = failure.message
         case .devices, .tickets: break
+        }
+    }
+
+    // MARK: Tickets
+
+    private static let notConnected = Failure(reason: .wrongState, message: "Not connected.")
+
+    /// Looks for tickets in Linear. Empty text lists the user's own open ones.
+    public func findTickets(_ text: String) async -> Result<[Ticket], SearchFailure> {
+        let outcome: QueryOutcome = await withCheckedContinuation { continuation in
+            guard let transport else {
+                return continuation.resume(returning: .failed(Self.notConnected))
+            }
+            let id = UUID().uuidString
+            searches[id] = { continuation.resume(returning: $0) }
+            let query = Query.findTickets(FindTicketsQuery(text: text, limit: 20))
+            transport.send(.query(QueryCall(id: id, query: query)))
+        }
+        switch outcome {
+        case .tickets(let found): return .success(found.tickets)
+        case .failed(let failure): return .failure(SearchFailure(message: failure.message))
+        case .chatItems, .devices: return .success([])
         }
     }
 

@@ -6,17 +6,16 @@ import SkipperProtocol
 public struct ExampleServer: Sendable {
     public let server: FakeServer
     public let saved: SavedServer
-    public let extras: Extras
 
-    public static func make() async throws -> ExampleServer {
-        let server = FakeServer(name: "Example server", fingerprint: "example")
-        let extras = await server.addExamples()
+    public static func make(pace: Duration = .milliseconds(60)) async throws -> ExampleServer {
+        let server = FakeServer(name: "Example server", fingerprint: "example", pace: pace)
+        await server.addExamples()
         let key = DeviceKey.makeSoftware()
         let deviceId = try await server.addDevice(key)
         let saved = SavedServer(
             name: server.name, address: "in this app", fingerprint: server.fingerprint,
             deviceId: deviceId, key: key)
-        return ExampleServer(server: server, saved: saved, extras: extras)
+        return ExampleServer(server: server, saved: saved)
     }
 
     public var connect: TransportFactory {
@@ -25,15 +24,16 @@ public struct ExampleServer: Sendable {
 }
 
 extension FakeServer {
-    /// Fills in made-up chats, and returns the tasks and limits that go with them.
-    @discardableResult
-    public func addExamples() -> Extras {
+    /// Fills in made-up projects, chats and limits.
+    public func addExamples() {
         let day: UInt64 = 24 * 60 * 60 * 1000
         let folder = "/work/shop"
 
         addChat(
             title: "Rename the image cache", agentId: "codex", folder: "/work/images",
             updatedAt: now - 40 * day)
+        addLinear()
+        addOtherProjects(day: day)
         addChat(
             title: "Regex for postcodes", agentId: "claude", folder: folder,
             updatedAt: now - 3 * day)
@@ -42,9 +42,8 @@ extension FakeServer {
             updatedAt: now - day)
         addQuestion(folder: folder, updatedAt: now - 7_200_000)
         addSearch(folder: "/work/search", updatedAt: now - 1_200_000)
-        let main = addMain(folder: folder)
-
-        return Extras(tasks: [main: Self.tasks], usage: Self.usage(at: Date()))
+        addMain(folder: folder)
+        planLimits = Self.limits(at: now)
     }
 
     private func addQuestion(folder: String, updatedAt: Timestamp) {
@@ -80,10 +79,108 @@ extension FakeServer {
             tool("Measure 50 searches", .execute, status: .running))
     }
 
-    private func addMain(folder: String) -> ChatId {
-        let chat = addChat(
-            title: "Gift cards", agentId: "claude", folder: folder, updatedAt: now,
+    /// Tickets that a project can start from.
+    private func addLinear() {
+        set(Service(id: .linear, state: .connected, account: "you@example.com"))
+        set(Service(id: .gitHub, state: .connected, account: "you"))
+        func ticket(
+            _ number: Int, _ title: String, _ state: String, _ kind: TicketStateKind,
+            under parent: Int? = nil, assignee: String? = "You"
+        ) {
+            linear.append(
+                Ticket(
+                    id: "ticket-\(number)", key: "SHOP-\(number)", title: title,
+                    url: "https://linear.app/example/issue/SHOP-\(number)",
+                    state: TicketState(name: state, kind: kind),
+                    parentId: parent.map { "ticket-\($0)" }, assignee: assignee,
+                    isMine: assignee == "You", archived: false, updatedAt: now))
+        }
+        ticket(40, "Sell gift cards", "In Progress", .started)
+        ticket(41, "Keep a balance per card", "In Review", .started, under: 40)
+        ticket(42, "Pay with a gift card", "In Review", .started, under: 40)
+        ticket(43, "Show the balance in the account", "In Progress", .started, under: 40)
+        ticket(44, "Email the card to the recipient", "Todo", .unstarted, under: 40)
+        ticket(52, "Refunds back to a gift card", "Backlog", .backlog, assignee: nil)
+        ticket(60, "Let people follow a product", "Todo", .unstarted)
+        ticket(61, "Follow button on the product page", "Todo", .unstarted, under: 60)
+        ticket(62, "Email when it is back in stock", "Todo", .unstarted, under: 60)
+    }
+
+    private func addOtherProjects(day: UInt64) {
+        let docs = repository(at: "/work/docs")
+        let sizes = addProject(
+            title: "Size guide", agentId: "claude", repositoryIds: [docs], updatedAt: now - day)
+        addTask("Collect the sizes of every brand", in: sizes)
+        addProject(
+            title: "Dependency updates", agentId: "codex",
+            repositoryIds: [repository(at: "/work/shop", trust: .trusted)],
+            updatedAt: now - 2 * day)
+    }
+
+    private func addTasks(to projectId: ProjectId) {
+        func start(_ taskId: TaskId, with agentId: AgentId, isWorking: Bool = false) {
+            guard let task = tasks[taskId] else { return }
+            let chat = addChat(
+                title: task.title, agentId: agentId, folder: "/work/tasks/\(taskId)",
+                projectId: projectId, taskId: taskId, updatedAt: now - 600_000)
+            let turn = startTurn(in: chat, by: .message)
+            addItem(to: chat, turnId: turn.id, said(task.title))
+            if isWorking {
+                addItem(
+                    to: chat, turnId: turn.id, tool("Run the tests", .execute, status: .running))
+            } else {
+                addItem(to: chat, turnId: turn.id, wrote("Done, and the pull request is open."))
+                end(turn, .finished)
+                setStatus(.idle, of: chat)
+            }
+        }
+        func open(
+            _ number: UInt32, for taskId: TaskId, checks: [CheckStatus],
+            blockers: [MergeBlocker] = [], state: PullRequestState = .open
+        ) {
+            guard let task = tasks[taskId],
+                let shop = repositories[repository(at: "/work/shop")]
+            else { return }
+            let names = ["Tests", "Types", "Browser tests"]
+            addPullRequest(
+                number: number, for: task, in: shop,
+                checks: zip(names, checks).map {
+                    Check(name: $0, status: $1, url: nil, required: true)
+                }, blockers: blockers, state: state)
+        }
+        let balance = addTask("Keep a balance per card", in: projectId, ticketId: "ticket-41")
+        start(balance, with: "codex")
+        open(31, for: balance, checks: [.passed, .passed, .passed])
+
+        let pay = addTask("Pay with a gift card", in: projectId, ticketId: "ticket-42")
+        start(pay, with: "claude")
+        open(
+            32, for: pay, checks: [.passed, .passed, .failed],
+            blockers: [.checksFailed, .reviewNeeded])
+
+        let show = addTask(
+            "Show the balance in the account", in: projectId, ticketId: "ticket-43",
+            progress: "writing tests")
+        start(show, with: "claude", isWorking: true)
+
+        addTask("Email the card to the recipient", in: projectId, ticketId: "ticket-44")
+
+        let help = addTask("Describe gift cards in the help", in: projectId)
+        start(help, with: "codex")
+        open(30, for: help, checks: [.passed], state: .merged)
+    }
+
+    private func addMain(folder: String) {
+        for ticket in linear.prefix(5) { set(ticket) }
+        let project = addProject(
+            title: "Gift cards", agentId: "claude",
+            repositoryIds: [
+                repository(at: folder, trust: .trusted),
+                repository(at: "/work/emails", trust: .trusted),
+            ], ticketId: "ticket-40", pinned: true,
             context: ContextUsage(usedTokens: 58_000, sizeTokens: 200_000, cost: nil))
+        addTasks(to: project)
+        guard let chat = projects[project]?.chatId else { return }
         let turn = startTurn(in: chat, by: .message)
         func add(_ content: ItemContent, under parent: Item? = nil) -> Item {
             addItem(to: chat, turnId: turn.id, parentId: parent?.id, content)
@@ -133,38 +230,26 @@ extension FakeServer {
                             kind: .allowAlways),
                         PermissionOption(id: "no", label: "Don’t allow", kind: .rejectOnce),
                     ])), in: turn)
-        return chat
     }
 
-    private static let tasks = [
-        TaskSummary(
-            id: "1", title: "Keep a balance per card", state: .readyToMerge, agentId: "codex",
-            detail: "#31, ready to merge"),
-        TaskSummary(
-            id: "2", title: "Pay with a gift card", state: .fixing, agentId: "claude",
-            detail: "#32, fixing 1 check"),
-        TaskSummary(
-            id: "3", title: "Show the balance in the account", state: .working,
-            agentId: "claude", detail: "writing tests"),
-        TaskSummary(
-            id: "4", title: "Email the card to the recipient", state: .waiting, agentId: nil,
-            detail: "Starts after #31"),
-        TaskSummary(
-            id: "5", title: "Describe gift cards in the help", state: .merged, agentId: "codex",
-            detail: "#30, merged"),
-    ]
-
-    private static func usage(at now: Date) -> [AgentUsage] {
-        let hour: TimeInterval = 3600
+    private static func limits(at now: Timestamp) -> [PlanLimits] {
+        func limit(
+            _ kind: PlanLimitKind, _ used: Double, resetsInHours hours: Double, of period: UInt32
+        ) -> PlanLimit {
+            PlanLimit(
+                kind: kind, scope: nil, usedPercent: used,
+                resetsAt: now + Timestamp(hours * 3_600_000), periodMinutes: period * 60)
+        }
         return [
-            AgentUsage(
-                agentId: "claude", name: "Claude",
-                week: .init(used: 0.68, resetsAt: now + 49.5 * hour, period: 168 * hour),
-                session: .init(used: 0.42, resetsAt: now + 1.41 * hour, period: 5 * hour)),
-            AgentUsage(
-                agentId: "codex", name: "Codex",
-                week: .init(used: 0.31, resetsAt: now + 110.5 * hour, period: 168 * hour),
-                session: nil),
+            PlanLimits(
+                agentId: "claude",
+                limits: [
+                    limit(.session, 42, resetsInHours: 1.41, of: 5),
+                    limit(.weekly, 68, resetsInHours: 49.5, of: 168),
+                ], usesPaidExtra: false, readAt: now),
+            PlanLimits(
+                agentId: "codex", limits: [limit(.weekly, 31, resetsInHours: 110.5, of: 168)],
+                usesPaidExtra: false, readAt: now),
         ]
     }
 
