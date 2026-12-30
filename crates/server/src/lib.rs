@@ -4,6 +4,7 @@ pub mod access;
 pub mod agent_events;
 pub mod agent_tools;
 pub mod asks_first;
+pub mod automatic_work;
 pub mod background;
 pub mod chats;
 pub mod claude_driver;

@@ -334,9 +334,7 @@ async fn run(
     ));
     server.resume_all()?;
     tokio::spawn(back_up_daily(server.clone()));
-    if reads_plan_limits {
-        tokio::spawn(plan_limits::watch(server.clone()));
-    }
+    tokio::spawn(plan_limits::watch(server.clone(), reads_plan_limits));
     tokio::spawn(look_after_worktrees(server.clone()));
     tokio::spawn(look_after_setups(server.clone()));
     tokio::spawn(look_after_web_pages(server.clone()));
