@@ -8,6 +8,8 @@ on:
       - .github/workflows/updates-linux.yml
       - Cargo.lock
       - crates/server/**
+      - release/install-linux.sh
+      - scripts/test-home-server.sh
       - scripts/test-update-linux.sh
   push:
     branches: [main]
@@ -30,8 +32,25 @@ jobs:
         with:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        # It hung until the end of the job once.
+        timeout-minutes: 3
+        continue-on-error: true
       # Without this, there is nobody signed in for systemd to run things for.
       - run: sudo loginctl enable-linger "$USER"
       - run: scripts/test-update-linux.sh
         env:
           XDG_RUNTIME_DIR: /run/user/1001
+
+  home-server:
+    name: Install on a clean Linux machine
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        # It hung until the end of the job once.
+        timeout-minutes: 3
+        continue-on-error: true
+      - run: scripts/test-home-server.sh
