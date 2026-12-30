@@ -44,6 +44,9 @@ pub struct PullRequestDetails {
     pub title: String,
     pub state: PullRequestState,
     pub draft: bool,
+    /// Who opened it, when it comes from a repository that the user cannot change. Skipper
+    /// does nothing by itself about such a pull request.
+    pub outsider: Option<String>,
     pub branch: String,
     pub target_branch: String,
     /// The hash of the latest commit.
@@ -113,6 +116,8 @@ pub enum MergeBlocker {
     OpenComments,
     Conflicts,
     BehindTarget,
+    /// It comes from a repository that the user cannot change.
+    FromOutside,
     /// Another rule on GitHub.
     OtherRule,
     /// GitHub is still working it out.
