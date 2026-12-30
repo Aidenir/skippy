@@ -275,6 +275,7 @@ fn pull_request_details() -> PullRequestDetails {
         title: "Add a form".into(),
         state: PullRequestState::Open,
         draft: false,
+        outsider: None,
         branch: "add-form".into(),
         target_branch: "main".into(),
         commit: "0123abcd".into(),

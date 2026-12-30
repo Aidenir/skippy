@@ -1252,6 +1252,7 @@
             "title": "Add a form",
             "state": "open",
             "draft": false,
+            "outsider": null,
             "branch": "add-form",
             "targetBranch": "main",
             "commit": "0123abcd",

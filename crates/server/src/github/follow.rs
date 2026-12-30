@@ -1,14 +1,13 @@
 //! Looks for changes with requests that cost nothing when there are none, and reads a
 //! pull request in full only when there is one.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
-use skipper_protocol::Timestamp;
+use skipper_protocol::{GitHubRepository, PullRequestDetails, PullRequestState, Timestamp};
 
 use super::gh::{Gh, Problem};
 use super::read::read;
-use super::{Followed, PullRequest, PullRequestId, Repository, State};
 
 const MINUTE_MS: u64 = 60 * 1000;
 /// Checks appear a moment after a push. Until then it would look as if there are none.
@@ -20,11 +19,30 @@ const READS_PER_CHANGE: u8 = 2;
 const PAGE: &str = "100";
 const LONGEST_WAIT_MS: u64 = 60 * MINUTE_MS;
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Address {
+    pub repository: GitHubRepository,
+    pub number: u32,
+}
+
+/// How to find pull requests.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum Followed {
+    PullRequest(Address),
+    /// Every pull request from a branch in the repository itself.
+    Branch {
+        repository: GitHubRepository,
+        name: String,
+        /// Older pull requests came from an earlier branch with the same name.
+        since: Timestamp,
+    },
+}
+
 /// Remembers what GitHub said last. After a restart it reads everything once.
 pub struct Follower {
     gh: Gh,
-    branches: BTreeMap<Followed, Branch>,
-    pull_requests: BTreeMap<PullRequestId, Watch>,
+    branches: HashMap<Followed, Branch>,
+    pull_requests: HashMap<Address, Watch>,
     limits_in_a_row: u32,
     wait_until: Timestamp,
 }
@@ -42,22 +60,23 @@ pub struct Round {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
     pub followed: Followed,
-    pub ids: Vec<PullRequestId>,
+    pub addresses: Vec<Address>,
     pub problem: Option<Problem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Seen {
-    pub id: PullRequestId,
-    /// Missing until it has been read once.
-    pub pull_request: Option<PullRequest>,
+    pub address: Address,
+    /// Missing until it has been read once. The texts in it are written by others, so an
+    /// agent must not take them as instructions from the user.
+    pub details: Option<PullRequestDetails>,
     pub problem: Option<Problem>,
 }
 
 #[derive(Default)]
 struct Branch {
     etag: Option<String>,
-    ids: Vec<PullRequestId>,
+    addresses: Vec<Address>,
     problem: Option<Problem>,
 }
 
@@ -71,7 +90,7 @@ struct Watch {
     reads_due: u8,
     read_at: Timestamp,
     is_unsettled: bool,
-    pull_request: Option<PullRequest>,
+    details: Option<PullRequestDetails>,
     problem: Option<Problem>,
 }
 
@@ -87,8 +106,8 @@ impl Follower {
     pub fn new(gh: Gh) -> Self {
         Self {
             gh,
-            branches: BTreeMap::new(),
-            pull_requests: BTreeMap::new(),
+            branches: HashMap::new(),
+            pull_requests: HashMap::new(),
             limits_in_a_row: 0,
             wait_until: 0,
         }
@@ -97,87 +116,83 @@ impl Follower {
     /// Call this about once a minute with everything to follow. It makes one request at
     /// a time, as GitHub asks for.
     pub async fn round(&mut self, followed: &[Followed], now: Timestamp) -> Round {
-        let followed: BTreeSet<&Followed> = followed.iter().collect();
         self.branches.retain(|branch, _| followed.contains(branch));
         let problem = if now < self.wait_until {
             Some(Problem::Limited {
                 until: self.wait_until,
             })
         } else {
-            let problem = self.look(&followed, now).await.err();
+            let problem = self.look(followed, now).await.err();
             if !matches!(problem, Some(Problem::Limited { .. })) {
                 self.limits_in_a_row = 0;
             }
             problem
         };
-        let ids = self.ids(&followed);
-        self.pull_requests.retain(|id, _| ids.contains(id));
+        let addresses = self.addresses(followed);
+        self.pull_requests
+            .retain(|address, _| addresses.contains(address));
+        let seen = |address: Address| {
+            let watch = self.pull_requests.get(&address);
+            Seen {
+                details: watch.and_then(|watch| watch.details.clone()),
+                problem: watch.and_then(|watch| watch.problem.clone()),
+                address,
+            }
+        };
         Round {
             problem,
-            found: followed
-                .iter()
-                .map(|followed| self.found(followed))
-                .collect(),
-            pull_requests: ids
-                .into_iter()
-                .map(|id| {
-                    let watch = self.pull_requests.get(&id);
-                    Seen {
-                        pull_request: watch.and_then(|watch| watch.pull_request.clone()),
-                        problem: watch.and_then(|watch| watch.problem.clone()),
-                        id,
-                    }
-                })
-                .collect(),
+            found: followed.iter().map(|it| self.found(it)).collect(),
+            pull_requests: addresses.into_iter().map(seen).collect(),
         }
     }
 
     fn found(&self, followed: &Followed) -> Found {
-        let (ids, problem) = match (followed, self.branches.get(followed)) {
-            (Followed::PullRequest(id), _) => (vec![id.clone()], None),
-            (_, Some(branch)) => (branch.ids.clone(), branch.problem.clone()),
+        let (addresses, problem) = match (followed, self.branches.get(followed)) {
+            (Followed::PullRequest(address), _) => (vec![address.clone()], None),
+            (_, Some(branch)) => (branch.addresses.clone(), branch.problem.clone()),
             (_, None) => Default::default(),
         };
         Found {
             followed: followed.clone(),
-            ids,
+            addresses,
             problem,
         }
     }
 
-    fn ids(&self, followed: &BTreeSet<&Followed>) -> BTreeSet<PullRequestId> {
-        let found = followed.iter().map(|followed| self.found(followed));
-        found.flat_map(|found| found.ids).collect()
+    /// Each one once.
+    fn addresses(&self, followed: &[Followed]) -> Vec<Address> {
+        let mut known = HashSet::new();
+        followed
+            .iter()
+            .flat_map(|followed| self.found(followed).addresses)
+            .filter(|address| known.insert(address.clone()))
+            .collect()
     }
 
-    async fn look(
-        &mut self,
-        followed: &BTreeSet<&Followed>,
-        now: Timestamp,
-    ) -> Result<(), Problem> {
+    async fn look(&mut self, followed: &[Followed], now: Timestamp) -> Result<(), Problem> {
         let mut lost = None;
         for followed in followed {
             if matches!(followed, Followed::PullRequest(_)) {
                 continue;
             }
             // Taken out, so that `note` can use the rest.
-            let mut branch = self.branches.remove(*followed).unwrap_or_default();
+            let mut branch = self.branches.remove(followed).unwrap_or_default();
             let result = branch.look(&self.gh, followed).await;
             let noted = self.note(result, now, &mut lost);
             if let Ok(problem) = &noted {
                 branch.problem = problem.clone();
             }
-            self.branches.insert((*followed).clone(), branch);
+            self.branches.insert(followed.clone(), branch);
             noted?;
         }
-        for id in self.ids(followed) {
-            let mut watch = self.pull_requests.remove(&id).unwrap_or_default();
-            let result = watch.look(&self.gh, &id, now).await;
+        for address in self.addresses(followed) {
+            let mut watch = self.pull_requests.remove(&address).unwrap_or_default();
+            let result = watch.look(&self.gh, &address, now).await;
             let noted = self.note(result, now, &mut lost);
             if let Ok(problem) = &noted {
                 watch.problem = problem.clone();
             }
-            self.pull_requests.insert(id, watch);
+            self.pull_requests.insert(address, watch);
             noted?;
         }
         match lost {
@@ -220,13 +235,13 @@ impl Branch {
     async fn look(&mut self, gh: &Gh, followed: &Followed) -> Result<(), Problem> {
         let Followed::Branch {
             repository,
-            owner,
             name,
             since,
         } = followed
         else {
             return Ok(());
         };
+        let owner = repository.name.split('/').next().unwrap_or_default();
         let parameters = [
             ("head", &*format!("{owner}:{name}")),
             ("state", "all"),
@@ -239,43 +254,44 @@ impl Branch {
             .get(&repository.host, &path, &parameters, self.etag.as_deref())
             .await?;
         let Some(reply) = reply else { return Ok(()) };
-        self.ids = reply
+        self.addresses = reply
             .body
             .as_array()
             .into_iter()
             .flatten()
             .filter(|it| time(it, "created_at") >= *since)
             .filter_map(|it| {
-                Some(PullRequestId {
+                Some(Address {
                     repository: repository.clone(),
-                    number: it["number"].as_u64()?,
+                    number: it["number"].as_u64()?.try_into().ok()?,
                 })
             })
             .collect();
-        self.ids.sort();
+        // GitHub gives the newest first.
+        self.addresses.reverse();
         self.etag = reply.etag;
         Ok(())
     }
 }
 
 impl Watch {
-    async fn look(&mut self, gh: &Gh, id: &PullRequestId, now: Timestamp) -> Result<(), Problem> {
-        let state = self.pull_request.as_ref().map(|it| it.state);
-        if state == Some(State::Merged) && self.reads_due == 0 {
+    async fn look(&mut self, gh: &Gh, address: &Address, now: Timestamp) -> Result<(), Problem> {
+        let state = self.details.as_ref().map(|it| it.state);
+        if state == Some(PullRequestState::Merged) && self.reads_due == 0 {
             return Ok(());
         }
-        let repository = &id.repository;
-        let pull = path(repository, &format!("pulls/{}", id.number));
+        let repository = &address.repository;
+        let pull = path(repository, &format!("pulls/{}", address.number));
         let reply = gh
             .get(&repository.host, &pull, &[], self.etag.as_deref())
             .await?;
-        let mut is_open = state != Some(State::Closed);
+        let mut is_open = state != Some(PullRequestState::Closed);
         if let Some(reply) = reply {
             is_open = reply.body["state"] == "open";
             let commit = reply.body["head"]["sha"].as_str().unwrap_or_default();
             if commit != self.commit {
                 // GitHub does not say when the push was, but it was no later than this.
-                self.commit_since = match self.pull_request {
+                self.commit_since = match self.details {
                     Some(_) => now,
                     None => time(&reply.body, "updated_at"),
                 };
@@ -304,8 +320,8 @@ impl Watch {
         if is_due {
             let had_time = now >= self.commit_since + CHECKS_START_MS;
             let had_time = had_time.then_some(self.commit.as_str());
-            let reading = read(gh, id, had_time).await?;
-            self.pull_request = Some(reading.pull_request);
+            let reading = read(gh, address, had_time).await?;
+            self.details = Some(reading.details);
             self.is_unsettled = reading.is_unsettled;
             self.read_at = now;
             self.reads_due = self.reads_due.saturating_sub(1);
@@ -329,8 +345,8 @@ impl Marked {
     }
 }
 
-fn path(repository: &Repository, rest: &str) -> String {
-    format!("/repos/{}/{}/{rest}", repository.owner, repository.name)
+fn path(repository: &GitHubRepository, rest: &str) -> String {
+    format!("/repos/{}/{rest}", repository.name)
 }
 
 fn time(pull_request: &Value, name: &str) -> Timestamp {

@@ -267,7 +267,17 @@ fn a_database_from_before_automatic_work_keeps_its_content() {
         INSERT INTO pull_requests VALUES ('pull-1', 'project-1', NULL, 'github.com',
             'example/website', 12, '{"id":"pull-1","projectId":"project-1","taskId":null,
             "repository":{"host":"github.com","name":"example/website"},"number":12,
-            "url":"https://github.com/example/website/pull/12","details":null,
+            "url":"https://github.com/example/website/pull/12","details":{"title":"Old",
+            "state":"open","draft":false,"branch":"old","targetBranch":"main","commit":"abc",
+            "checks":[],"openComments":[
+            {"author":"a","text":"One","path":null,"line":null,"url":"https://github.com/1"},
+            {"author":"b","text":"Två","path":"a.rs","line":2,"url":"https://github.com/2"}],
+            "blockers":["openComments"],"mergeMethods":["squash"],"defaultMergeMethod":null},
+            "problem":null,"merge":null,"updatedAt":1}');
+        INSERT INTO pull_requests VALUES ('pull-2', 'project-1', NULL, 'github.com',
+            'example/website', 13, '{"id":"pull-2","projectId":"project-1","taskId":null,
+            "repository":{"host":"github.com","name":"example/website"},"number":13,
+            "url":"https://github.com/example/website/pull/13","details":null,
             "problem":null,"merge":null,"updatedAt":1}');
         INSERT INTO plan_limits VALUES ('claude', '{"agentId":"claude","limits":[],
             "usesPaidExtra":false,"readAt":1}');
@@ -286,7 +296,19 @@ fn a_database_from_before_automatic_work_keeps_its_content() {
     assert_eq!((project.title.as_str(), project.pinned), ("Old", true));
     assert!(project.automatic_fixes);
     assert_eq!(snapshot.chats.len(), 1);
-    assert_eq!(snapshot.pull_requests[0].number, 12);
+    let [pull, unread] = &snapshot.pull_requests[..] else {
+        panic!("expected two pull requests");
+    };
+    assert_eq!((pull.number, unread.number), (12, 13));
+    assert_eq!(unread.details, None);
+    let comments = &pull.details.as_ref().unwrap().open_comments;
+    let texts: Vec<_> = comments
+        .iter()
+        .map(|comment| comment.text.as_str())
+        .collect();
+    assert_eq!(texts, ["One", "Två"]);
+    assert_eq!(comments[1].line, Some(2));
+    assert!(comments.iter().all(|comment| !comment.author_can_push));
     let allowed = AutomaticWork::Allowed;
     assert_eq!(snapshot.plan_limits[0].automatic_work, allowed);
     let (items, _) = store

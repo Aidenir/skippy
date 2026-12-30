@@ -34,6 +34,12 @@ UPDATE items SET value = json_set(value,
     '$.content.data.sender', 'user', '$.content.data.attachments', json('[]'))
     WHERE value ->> '$.content.type' = 'userMessage';
 UPDATE plan_limits SET value = json_set(value, '$.automaticWork', json('{"type":"allowed"}'));
+-- False means that it is not known. Skipper asks GitHub again anyway.
+UPDATE pull_requests SET value = json_set(value, '$.details.openComments', json((
+        SELECT json_group_array(json_set(comment.value, '$.authorCanPush', json('false')))
+        FROM json_each(pull_requests.value, '$.details.openComments') AS comment
+    )))
+    WHERE json_array_length(value, '$.details.openComments') > 0;
 
 -- The saved events have the old form, so clients start over with a snapshot.
 DELETE FROM events;
