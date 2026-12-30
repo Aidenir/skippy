@@ -80,12 +80,29 @@ pub struct Installer<'a> {
     pub patience: Duration,
     /// The service has new options, so the running version has to start again with them.
     pub new_options: bool,
+    /// From `wait_for_other_installer`, which comes before reading the old options.
+    pub only_one: File,
+}
+
+/// Keeps other installers waiting until the result is dropped.
+pub fn wait_for_other_installer(dir: &DataDir) -> Result<File> {
+    create_private_dir(&dir.versions())?;
+    let path = dir.versions().join("lock");
+    let deadline = Instant::now() + 2 * TRIAL_LIMIT;
+    loop {
+        if let Some(lock) = lock_file(&path)? {
+            return Ok(lock);
+        }
+        if Instant::now() >= deadline {
+            bail!("another update is still running");
+        }
+        std::thread::sleep(POLL);
+    }
 }
 
 impl Installer<'_> {
     /// Copies `program` into the data folder and runs it as the service from now on.
     pub fn install(&self, program: &Path, skip_failed: bool) -> Result<Outcome> {
-        let _only_one = self.wait_for_other_installer()?;
         self.recover()?;
 
         let version = version_of(program)?;
@@ -155,21 +172,6 @@ impl Installer<'_> {
 
     fn backup(&self) -> PathBuf {
         self.dir.backups().join("before-update.db")
-    }
-
-    fn wait_for_other_installer(&self) -> Result<File> {
-        create_private_dir(&self.dir.versions())?;
-        let path = self.dir.versions().join("lock");
-        let deadline = Instant::now() + 2 * TRIAL_LIMIT;
-        loop {
-            if let Some(lock) = lock_file(&path)? {
-                return Ok(lock);
-            }
-            if Instant::now() >= deadline {
-                bail!("another update is still running");
-            }
-            std::thread::sleep(POLL);
-        }
     }
 
     fn copy_program(&self, program: &Path, name: &str) -> Result<()> {
