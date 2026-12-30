@@ -4,13 +4,14 @@ mod common;
 
 use std::path::Path;
 
+use common::agent_tools::{call_tool, tools_key};
 use common::repository::{git, repository};
 use common::{App, Client, TestServer};
 use serde_json::{Value, json};
 use skipper_protocol::*;
 use skipper_server::agent_tools::{ToolCall, ToolResult};
 use skipper_server::plan_limits::LimitsAnswer;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::AsyncWriteExt;
 use tokio::net::UnixStream;
 
 struct Setting {
@@ -127,16 +128,8 @@ impl Setting {
         (task, created.chat_id)
     }
 
-    /// The key that the chat's running agent was given.
     fn key(&self, chat: &ChatId) -> String {
-        let store =
-            skipper_server::store::Store::open(&self.server.data_dir().join("skipper.db")).unwrap();
-        let session = store.read(|tx| tx.live_session(chat)).unwrap().unwrap();
-        let file = self.server.data_dir().join("agents").join(session.id);
-        let json = std::fs::read(file.join("tools.json")).unwrap();
-        let json: Value = serde_json::from_slice(&json).unwrap();
-        let key = &json["mcpServers"]["skipper"]["env"]["SKIPPER_TOOLS_KEY"];
-        key.as_str().unwrap().to_owned()
+        tools_key(&self.server, chat)
     }
 
     async fn tool(&mut self, key: &str, tool: &str, arguments: Value) -> ToolResult {
@@ -151,13 +144,7 @@ impl Setting {
     }
 
     async fn call(&self, call: &ToolCall) -> ToolResult {
-        let socket = self.server.data_dir().join("tools.sock");
-        let mut stream = UnixStream::connect(socket).await.unwrap();
-        let line = serde_json::to_string(call).unwrap() + "\n";
-        stream.write_all(line.as_bytes()).await.unwrap();
-        let mut answer = String::new();
-        BufReader::new(stream).read_line(&mut answer).await.unwrap();
-        serde_json::from_str(&answer).unwrap()
+        call_tool(&self.server, call).await
     }
 
     async fn close(&mut self, task: &TaskId, closed: Option<TaskClosure>) {

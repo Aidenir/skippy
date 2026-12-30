@@ -1520,6 +1520,11 @@ impl Script<'_> {
             .iter()
             .any(is_github)
             .then(|| self.request_act(arguments, simple, place, &WEB))?
+            // One of these can make many requests, also from a file.
+            .map(|act| Act {
+                always_asks: true,
+                ..act
+            })
     }
 
     fn request_act(
@@ -1595,7 +1600,13 @@ impl Script<'_> {
         let changes = changes || method.is_none() && sends;
         let mut words = arguments.iter().filter(|_| changes);
         words
+            .by_ref()
             .find_map(|word| path_act(word, arguments, place))
+            .map(|mut act| {
+                // Only one of them is the address.
+                act.always_asks |= words.any(|word| path_act(word, arguments, place).is_some());
+                act
+            })
             .or_else(|| {
                 // An address that is not known at all.
                 let is_open =
@@ -2140,7 +2151,6 @@ mod tests {
                 "git push -u origin HEAD:main",
                 &format!("gh api -X DELETE {rules}"),
                 &format!("gh api -X DELETE https://api.github.com/{rules}"),
-                &format!("curl -X DELETE https://api.github.com/{rules}"),
                 "gh pr merge 1 -R github.com/a/b",
                 "gh pr merge 1 -R https://github.com/a/b",
             ],
@@ -2167,6 +2177,8 @@ mod tests {
                 &format!("gh api --hostname evil.example -X DELETE {rules}"),
                 &format!("gh api --hostname=evil.example -X DELETE {rules}"),
                 &format!("gh api -X DELETE https://evil.example/api/v3/{rules}"),
+                &format!("gh api -q {rules} -X DELETE repos/c/d/branches/main/protection"),
+                &format!("curl -X DELETE https://api.github.com/{rules} --next -X DELETE x.y"),
                 &format!("curl -X DELETE https://evil.example/api/v3/{rules}"),
                 "gh api -X PATCH repos/a/b/git/refs/heads/main -F force=true",
                 "gh pr merge 1 -R evil.example/a/b",
