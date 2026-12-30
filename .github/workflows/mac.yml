@@ -38,3 +38,11 @@ jobs:
           path: |
             apps/mac/build/Skipper.zip
             apps/mac/build/screenshots
+      # Temporary, to look at the pictures from a machine that cannot download artifacts.
+      - run: |
+          cd apps/mac/build/screenshots
+          for file in *.png; do
+            sips -Z 1700 -s format jpeg -s formatOptions 70 "$file" --out "${file%.png}.jpg" > /dev/null
+            echo "PICTURE ${file%.png}"
+            base64 -b 4000 -i "${file%.png}.jpg" | sed 's/^/PIC:/'
+          done
