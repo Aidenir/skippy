@@ -11,12 +11,13 @@ use skipper_protocol::{
     Query, QueryCall, QueryOutcome, QueryResult, Refused, RefusedReason, ServerMessage, SignIn,
     TerminalDetached, TerminalFrame, Welcome,
 };
-use tokio::sync::OwnedSemaphorePermit;
+use tokio::sync::{OwnedSemaphorePermit, oneshot};
 use tokio::task::JoinSet;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 use tracing::{error, info};
 
 use crate::access::random_text;
+use crate::chats::failed;
 use crate::listener::Socket;
 use crate::runner::Server;
 use crate::store::Tx;
@@ -60,6 +61,7 @@ impl Connection {
             seen: None,
             subscribed: false,
             slow: JoinSet::new(),
+            linear_done: None,
         }
         .run()
         .await;
@@ -159,6 +161,8 @@ struct SignedIn {
     subscribed: bool,
     /// Results that take a while, because they wait for Linear.
     slow: JoinSet<ServerMessage>,
+    /// Closes when the last command about Linear is done. The next one waits for it.
+    linear_done: Option<oneshot::Receiver<()>>,
 }
 
 impl SignedIn {
@@ -194,7 +198,7 @@ impl SignedIn {
                 }
                 Some(result) = self.slow.join_next() => {
                     // The client sees what changed before it sees the result.
-                    if self.seen.is_some() && !self.send_new_events().await? {
+                    if !self.send_new_events().await? {
                         break Some(RefusedReason::DeviceRemoved);
                     }
                     self.connection.send(&result?).await?;
@@ -311,7 +315,13 @@ impl SignedIn {
             Command::ConnectLinear(_) | Command::DisconnectLinear
         ) {
             let device = self.device.clone();
+            let (done, linear_done) = oneshot::channel::<()>();
+            let earlier = self.linear_done.replace(linear_done);
             self.slow.spawn(async move {
+                let _done = done;
+                if let Some(earlier) = earlier {
+                    let _ = earlier.await;
+                }
                 let outcome = linear_command(&server, &device, &call).await;
                 ServerMessage::CommandResult(CommandResult {
                     id: call.id,
@@ -442,9 +452,15 @@ async fn linear_command(
     device: &DeviceId,
     call: &CommandCall,
 ) -> Result<CommandOutcome> {
-    let earlier = server
+    let (is_paired, earlier) = server
         .store
-        .read(|tx| tx.earlier_outcome(device, &call.id))?;
+        .read(|tx| Ok((tx.is_paired(device)?, tx.earlier_outcome(device, &call.id)?)))?;
+    if !is_paired {
+        return Ok(failed(
+            FailureReason::WrongState,
+            "This device was removed.",
+        ));
+    }
     if let Some(outcome) = earlier {
         return Ok(outcome);
     }

@@ -7,6 +7,7 @@ use skipper_protocol::{
     CommandOutcome, Failure, FailureReason, FindTicketsQuery, LimitReached, QueryOutcome, Secret,
     Service, ServiceId, ServiceState, Ticket, Tickets as FoundTickets, Timestamp,
 };
+use tokio::sync::Mutex;
 use tracing::error;
 
 use crate::chats::failed;
@@ -83,6 +84,8 @@ pub struct LinearService {
     keys: Keys,
     endpoint: String,
     syncer: Syncer<SavedTickets>,
+    /// Held while the key changes, so that two changes do not mix.
+    changing: Mutex<()>,
 }
 
 impl LinearService {
@@ -93,6 +96,7 @@ impl LinearService {
             store,
             keys,
             endpoint,
+            changing: Mutex::new(()),
         }
     }
 
@@ -127,6 +131,7 @@ impl LinearService {
     }
 
     pub async fn connect(&self, key: &Secret) -> Result<CommandOutcome> {
+        let _changing = self.changing.lock().await;
         let Some(key) = Key::new(&key.0) else {
             return Ok(failed(FailureReason::Invalid, "That is not a Linear key."));
         };
@@ -149,6 +154,7 @@ impl LinearService {
     }
 
     pub async fn disconnect(&self) -> Result<CommandOutcome> {
+        let _changing = self.changing.lock().await;
         let keys = self.keys.clone();
         tokio::task::spawn_blocking(move || keys.remove()).await??;
         self.syncer.tickets.show(ServiceState::SignedOut, None)?;

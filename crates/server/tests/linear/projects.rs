@@ -280,6 +280,76 @@ async fn a_second_project_can_use_the_same_ticket() {
 }
 
 #[tokio::test]
+async fn a_project_catches_up_when_it_comes_back_from_the_archive() {
+    let mut setting = Setting::new().await;
+    setting.stand_in.add("one", None);
+    // Not connected yet, so the ticket cannot be read.
+    let project = setting.project_from("one").await;
+    let archive = |archived| {
+        Command::EditProject(EditProject {
+            project_id: project.clone(),
+            title: None,
+            agent_id: None,
+            pinned: None,
+            archived: Some(archived),
+        })
+    };
+    setting.client.command(archive(true)).await;
+    assert_eq!(setting.connect(KEY).await, CommandOutcome::Done);
+    let is_read = |app: &App| app.tickets.contains_key(&id("one"));
+    setting.client.until(is_read).await;
+    assert!(setting.client.app.tasks.is_empty());
+
+    setting.client.command(archive(false)).await;
+    assert_eq!(setting.client.app.tasks.len(), 1);
+    assert_eq!(setting.client.app.projects[&project].title, "Title of one");
+}
+
+#[tokio::test]
+async fn the_last_command_about_linear_wins() {
+    let mut setting = Setting::new().await;
+    let connect = Command::ConnectLinear(ConnectLinear {
+        api_key: Secret(KEY.into()),
+    });
+    // Connecting has to ask Linear first, so it takes longer.
+    setting.stand_in.trouble(&[Trouble::Slow]);
+    for (name, command) in [("1", connect), ("2", Command::DisconnectLinear)] {
+        let call = CommandCall {
+            id: CommandId(name.into()),
+            command,
+        };
+        let wire = &mut setting.client.wire;
+        wire.send(&ClientMessage::Command(call)).await;
+    }
+    setting.client.until(|app| app.results.len() == 2).await;
+    let results = setting.client.app.results.values();
+    assert!(results.into_iter().all(|one| *one == CommandOutcome::Done));
+    let status = setting.server.command_line(&["linear", "status"]);
+    assert_eq!(status.unwrap().trim(), "Not connected");
+}
+
+#[tokio::test]
+async fn a_removed_device_cannot_change_the_connection() {
+    let mut setting = Setting::connected().await;
+    let remove = ["remove-device", &setting.device.id.0];
+    setting.server.command_line(&remove).unwrap();
+    // The server notices within a second, but the command must not work before that.
+    let call = CommandCall {
+        id: CommandId("late".into()),
+        command: Command::DisconnectLinear,
+    };
+    let wire = &mut setting.client.wire;
+    wire.send(&ClientMessage::Command(call)).await;
+    while let Some(message) = wire.receive().await {
+        if let ServerMessage::Refused(refused) = message {
+            assert_eq!(refused.reason, RefusedReason::DeviceRemoved);
+        }
+    }
+    let status = setting.server.command_line(&["linear", "status"]);
+    assert!(status.unwrap().starts_with("Connected"));
+}
+
+#[tokio::test]
 async fn a_lost_connection_only_delays() {
     let mut setting = Setting::connected().await;
     setting.stand_in.add("one", None);

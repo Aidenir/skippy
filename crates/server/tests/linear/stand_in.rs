@@ -3,6 +3,7 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use apollo_compiler::ast::Value as Literal;
 use apollo_compiler::executable::{Field, Selection, SelectionSet};
@@ -27,6 +28,8 @@ pub enum Trouble {
     HangUp,
     /// HTTP status, error code and `Retry-After`.
     Answer(u16, &'static str, Option<u64>),
+    /// Answers as usual, but after a while.
+    Slow,
     /// Something between Skipper and Linear answers instead.
     OtherPage,
 }
@@ -177,11 +180,14 @@ impl StandIn {
         let mut stream = BufReader::new(stream);
         while let Some((key, body)) = read_request(&mut stream).await {
             let trouble = self.world().troubles.pop_front();
+            if trouble == Some(Trouble::Slow) {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
             let (status, wait, answer) = match trouble {
                 Some(Trouble::HangUp) => return,
                 Some(Trouble::Answer(status, code, wait)) => (status, wait, refusal(code, code)),
                 Some(Trouble::OtherPage) => (200, None, "<html>Sign in</html>".into()),
-                None => {
+                Some(Trouble::Slow) | None => {
                     let (status, answer) = self.answer(&key, &body);
                     if self.loses_answer() {
                         return;

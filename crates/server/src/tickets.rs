@@ -165,11 +165,8 @@ impl Tx<'_> {
     }
 
     pub(crate) fn save_tickets(&self, changes: &Changes) -> Result<()> {
-        let mut new = BTreeSet::new();
         for known in &changes.changed {
-            if self.save_ticket(known)? {
-                new.insert(known.ticket.id.as_str());
-            }
+            self.save_ticket(known)?;
         }
         for id in &changes.gone {
             if let Some(mut link) = self.ticket_link(id)?
@@ -187,23 +184,20 @@ impl Tx<'_> {
             return Ok(());
         }
         for project in self.projects()? {
-            let ticket = project.ticket_id.as_ref();
-            let is_new = ticket.is_some_and(|id| new.contains(id.0.as_str()));
-            self.add_ticket_tasks(&project, is_new)?;
+            self.add_ticket_tasks(&project)?;
         }
         Ok(())
     }
 
-    /// Returns whether it is a new one. A copy that is older than the saved one is ignored.
-    pub(crate) fn save_ticket(&self, known: &Known) -> Result<bool> {
+    /// A copy that is older than the saved one is ignored.
+    pub(crate) fn save_ticket(&self, known: &Known) -> Result<()> {
         let id = &known.ticket.id;
         let old = self.ticket_link(id)?;
         if let Some(old) = &old
             && old.known.ticket.updated_at > known.ticket.updated_at
         {
-            return Ok(false);
+            return Ok(());
         }
-        let is_new = old.is_none();
         let (asked, pull_requests) = old
             .map(|old| (old.asked, old.pull_requests))
             .unwrap_or_default();
@@ -225,12 +219,12 @@ impl Tx<'_> {
         if is_news {
             self.put_ticket(&ticket, &body)?;
         }
-        Ok(is_new)
+        Ok(())
     }
 
-    /// Makes the tasks that are missing for the tickets of a project. `is_new` says that
-    /// the project's own ticket was not there before.
-    pub(crate) fn add_ticket_tasks(&self, project: &Project, is_new: bool) -> Result<()> {
+    /// Makes the tasks that are missing for the tickets of a project, and names it if it
+    /// has no name.
+    pub(crate) fn add_ticket_tasks(&self, project: &Project) -> Result<()> {
         if project.archived {
             return Ok(());
         }
@@ -251,13 +245,12 @@ impl Tx<'_> {
             .filter_map(|task| Some((task.ticket_id?, task.id)))
             .collect();
 
-        if is_new
-            && let Some(id) = &project.ticket_id
+        if let Some(id) = &project.ticket_id
             && let Some(ticket) = self.ticket(id)?
         {
             self.name_after_ticket(project, &ticket)?;
             // Without subtickets, the ticket itself is the one thing to do.
-            if !below.contains_key(id) && !tasks.contains_key(id) {
+            if !below.contains_key(id) && tasks.is_empty() {
                 let task = self.add_task(&project.id, task_for(&ticket, None))?;
                 tasks.insert(id.clone(), task.id);
             }
