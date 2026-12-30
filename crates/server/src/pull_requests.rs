@@ -3,11 +3,12 @@
 use anyhow::Result;
 use rusqlite::params;
 use skipper_protocol::{
-    AddPullRequest, Change, CommandOutcome, FailureReason, GitHubRepository, MergePullRequest,
-    ProjectTask, PullRequest, PullRequestAdded, PullRequestId, TaskId,
+    AddPullRequest, Change, CommandOutcome, FailureReason, GitHubRepository, MergeProgress,
+    MergePullRequest, ProjectTask, PullRequest, PullRequestAdded, PullRequestId, PullRequestState,
+    TaskId,
 };
 
-use crate::chats::{failed, not_yet};
+use crate::chats::failed;
 use crate::store::{Tx, new_id, to_json};
 
 impl Tx<'_> {
@@ -116,8 +117,36 @@ impl Tx<'_> {
         Ok(pull)
     }
 
-    pub(crate) fn merge_pull_request(&self, _command: &MergePullRequest) -> Result<CommandOutcome> {
-        Ok(not_yet())
+    /// Saves that the user wants this merged. `github` does it.
+    pub fn merge_pull_request(&self, command: &MergePullRequest) -> Result<CommandOutcome> {
+        let Some(mut pull) = self.pull_request(&command.pull_request_id)? else {
+            let message = "That pull request does not exist.";
+            return Ok(failed(FailureReason::NotFound, message));
+        };
+        let wrong = |message| Ok(failed(FailureReason::WrongState, message));
+        let Some(details) = &pull.details else {
+            return wrong("Skipper has not read that pull request yet.");
+        };
+        if details.state != PullRequestState::Open {
+            return wrong("That pull request is no longer open.");
+        }
+        if details.commit != command.commit {
+            return wrong("There are newer commits than the one you saw.");
+        }
+        if !details.merge_methods.contains(&command.method) {
+            return wrong("The repository does not allow merging that way.");
+        }
+        if pull.merge == Some(MergeProgress::Requested) {
+            return wrong("It is already being merged.");
+        }
+        self.run(
+            "INSERT INTO merges (pull_request_id, at, command) VALUES (?1, ?2, ?3)",
+            params![pull.id.0, self.now as i64, to_json(command)?],
+        )?;
+        pull.merge = Some(MergeProgress::Requested);
+        pull.updated_at = self.now;
+        self.put_pull_request(&pull)?;
+        Ok(CommandOutcome::Done)
     }
 }
 
