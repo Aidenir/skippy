@@ -84,8 +84,9 @@ pub struct LinearService {
     keys: Keys,
     endpoint: String,
     syncer: Syncer<SavedTickets>,
-    /// Held while the key changes, so that two changes do not mix.
-    changing: Mutex<()>,
+    /// Held while the key changes, so that two changes do not mix. What waits for the
+    /// Keychain holds it itself, because it goes on when an app hangs up.
+    changing: Arc<Mutex<()>>,
 }
 
 impl LinearService {
@@ -96,7 +97,7 @@ impl LinearService {
             store,
             keys,
             endpoint,
-            changing: Mutex::new(()),
+            changing: Arc::default(),
         }
     }
 
@@ -131,7 +132,7 @@ impl LinearService {
     }
 
     pub async fn connect(&self, key: &Secret) -> Result<CommandOutcome> {
-        let _changing = self.changing.lock().await;
+        let changing = self.changing.clone().lock_owned().await;
         let Some(key) = Key::new(&key.0) else {
             return Ok(failed(FailureReason::Invalid, "That is not a Linear key."));
         };
@@ -146,7 +147,8 @@ impl LinearService {
         let keys = self.keys.clone();
         let saved = account.clone();
         // The Keychain can ask the user first.
-        tokio::task::spawn_blocking(move || keys.save(&key, &saved)).await??;
+        let save = move || keys.save(&key, &saved).map(|()| changing);
+        let _changing = tokio::task::spawn_blocking(save).await??;
         let tickets = &self.syncer.tickets;
         tickets.show(ServiceState::Connected, Some(&account))?;
         self.syncer.wake.notify_one();
@@ -154,9 +156,10 @@ impl LinearService {
     }
 
     pub async fn disconnect(&self) -> Result<CommandOutcome> {
-        let _changing = self.changing.lock().await;
+        let changing = self.changing.clone().lock_owned().await;
         let keys = self.keys.clone();
-        tokio::task::spawn_blocking(move || keys.remove()).await??;
+        let remove = move || keys.remove().map(|()| changing);
+        let _changing = tokio::task::spawn_blocking(remove).await??;
         self.syncer.tickets.show(ServiceState::SignedOut, None)?;
         self.syncer.wake.notify_one();
         Ok(CommandOutcome::Done)
