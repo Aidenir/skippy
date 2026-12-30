@@ -196,21 +196,31 @@ fn takes_script(word: &Word) -> bool {
     word.text.starts_with('-') && !word.text.starts_with("--") && word.text.contains('c')
 }
 
-/// Where the shell is after this command, for an agent that keeps one open.
+/// Where the shell is after this command worked, for an agent that keeps one open.
 pub fn folder_after(command: &str, folder: &Path) -> PathBuf {
     let mut place = Place::new(folder);
+    // The end of the line changes nothing about whether it worked.
+    let command = command.trim_end_matches([';', '\n', ' ']);
     let mut found = commands(command).unwrap_or_default();
     found.retain(|simple| simple.subshells.is_empty());
-    for simple in found {
-        if let Some((first, arguments)) = simple.words.split_first()
-            && first.text == "cd"
+    for simple in &found {
+        let words = simple.words.split_first();
+        place.arrive(simple, 0);
+        if let Some((first, arguments)) = words
+            && matches!(first.text.as_str(), "cd" | "pushd" | "popd")
         {
-            place.enter(arguments.first());
+            place.change_folder(simple, arguments);
         }
     }
-    let after = place.folder.filter(|after| after.is_dir());
-    after.unwrap_or_else(|| folder.to_owned())
+    match place.folder {
+        None => PathBuf::from(UNKNOWN),
+        Some(after) if after.is_dir() => after,
+        Some(_) => folder.to_owned(),
+    }
 }
+
+/// There can be no such folder, so nothing is taken for granted in it.
+const UNKNOWN: &str = "/dev/null/unknown";
 
 /// What to do with this call of a tool server's tool.
 pub fn check_tool(tool: &str, input: &Value, folder: &Path) -> Verdict {
@@ -342,7 +352,7 @@ impl Script<'_> {
             let mut subshells: BTreeMap<&[u32], Place> = BTreeMap::new();
             for simple in &found {
                 let place = place_of(simple, place, &mut subshells);
-                place.chain = (!simple.is_conditional).then_some((id, simple.chain));
+                place.arrive(simple, id);
                 match script.check_simple(simple, &written, place) {
                     Verdict::Go => {}
                     Verdict::Ask(more) => {
@@ -422,17 +432,8 @@ impl Script<'_> {
                 let words: Vec<&str> = arguments.iter().map(|word| word.text.as_str()).collect();
                 self.inner(&words.join(" "), place)
             }
-            "cd" | "pushd" => {
-                let mut there = place.clone();
-                there.enter(arguments.iter().find(|word| !word.text.starts_with('-')));
-                if simple.is_conditional && there.folder != place.folder {
-                    there.folder = None;
-                }
-                *place = there;
-                Verdict::Go
-            }
-            "popd" => {
-                place.folder = None;
+            "cd" | "pushd" | "popd" => {
+                place.change_folder(simple, arguments);
                 Verdict::Go
             }
             "rm" if deletes_too_much(arguments) => Verdict::Refuse(TOO_MUCH),
@@ -984,6 +985,8 @@ struct Place {
     /// The script and the commands joined with `&&` that this is part of. Nothing if it may
     /// not run.
     chain: Option<(u32, u32)>,
+    /// Where the change to this folder is known to have run, if it may not have.
+    folder_chain: Option<(u32, u32)>,
 }
 
 #[derive(Default)]
@@ -1048,6 +1051,32 @@ impl Place {
             known: Rc::default(),
             has_own_settings: false,
             chain: None,
+            folder_chain: None,
+        }
+    }
+
+    /// Goes on to this command.
+    fn arrive(&mut self, simple: &Simple, script: u32) {
+        let chain = (script, simple.chain);
+        self.chain = (!simple.is_conditional).then_some(chain);
+        if self.folder_chain.is_some_and(|known| known != chain) {
+            self.folder = None;
+            self.folder_chain = None;
+        }
+    }
+
+    fn change_folder(&mut self, simple: &Simple, arguments: &[Word]) {
+        let before = self.folder.clone();
+        let is_popd = simple.words.iter().any(|word| word.text == "popd");
+        let target = arguments.iter().find(|word| !word.text.starts_with('-'));
+        self.enter(target.filter(|_| !is_popd));
+        if self.folder == before {
+            return;
+        }
+        if simple.is_conditional {
+            self.folder = None;
+        } else if simple.follows_and {
+            self.folder_chain = Some((self.chain.map_or(0, |(script, _)| script), simple.chain));
         }
     }
 
@@ -1652,7 +1681,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        Act, ActKind, Verdict, check_command, check_file, check_tool, folder_after, opens_shell,
+        Act, ActKind, UNKNOWN, Verdict, check_command, check_file, check_tool, folder_after,
+        opens_shell,
     };
 
     /// A clone whose default branch is `default`, with `feature` checked out.
@@ -2137,6 +2167,8 @@ mod tests {
                 "cd ../two | cat; git push origin main",
                 "cd ../two & git push origin main",
                 "cd ../two && git push origin trunk",
+                "false && cd ../two; git push origin main",
+                "true && cd ../two && git push origin trunk",
                 "{ cd ../two; }; git push origin trunk",
                 "git push https://github.com/a/b.git main",
                 "git push https://github.com/a/c.git feature",
@@ -2148,6 +2180,8 @@ mod tests {
             &[
                 "(cd ../two; git push origin main)",
                 "cd ../two && git push origin main",
+                "true && cd ../two && git push origin main",
+                "cd ../two; git push origin main",
                 "git push https://github.com/a/b.git feature",
             ],
         );
@@ -2313,6 +2347,12 @@ mod tests {
         assert_eq!(folder_after("ls && cd a && pwd", folder.path()), inner);
         assert_eq!(folder_after("cd ..", &inner), inner.join(".."));
         assert_eq!(folder_after("cd missing", folder.path()), folder.path());
-        assert_eq!(folder_after("cd $X", folder.path()), folder.path());
+        for command in ["cd $X", "false && cd a; true", "true || cd a", "cd -"] {
+            let after = folder_after(command, folder.path());
+            assert_eq!(after, Path::new(UNKNOWN), "{command}");
+            check(&after, true, &["git push origin feature"]);
+        }
+        assert_eq!(folder_after("cd a && ls", folder.path()), inner);
+        assert_eq!(folder_after("cd a; ls && pwd", folder.path()), inner);
     }
 }

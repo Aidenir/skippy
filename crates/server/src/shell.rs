@@ -19,6 +19,8 @@ pub struct Simple {
     /// Commands with the same number are joined with `&&`, so each one that runs shows that
     /// those before it worked.
     pub chain: u32,
+    /// Whether it comes after `&&`, so that it only runs if what is before it works.
+    pub follows_and: bool,
     /// Whether it may run again after what comes later.
     pub repeats: bool,
     /// The files that it reads or writes with `<` and `>`.
@@ -312,6 +314,7 @@ impl Parser {
         let values = self.values.clone();
         let chain = self.chain;
         let stops_early = self.stops_early;
+        let follows_and = std::mem::take(&mut self.follows_and);
         self.start_chain();
         let follows_or = std::mem::take(&mut self.follows_or);
         self.blocks += u32::from(follows_or);
@@ -321,6 +324,7 @@ impl Parser {
         self.values = values;
         self.chain = chain;
         self.stops_early = stops_early;
+        self.follows_and = follows_and;
         self.subshells.pop();
         Some(())
     }
@@ -343,6 +347,7 @@ impl Parser {
 
     fn mark(&mut self, own: usize) {
         self.found[own].chain = self.chain;
+        self.found[own].follows_and = self.follows_and;
         self.found[own].is_conditional = self.is_conditional();
         self.found[own].repeats = self.loops > 0 || self.has_function;
     }
