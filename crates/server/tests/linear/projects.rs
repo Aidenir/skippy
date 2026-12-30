@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use skipper_protocol::*;
 use skipper_server::agent_tools::ToolCall;
+use skipper_server::driver::ProjectStart;
 use skipper_server::linear::Keys;
 use skipper_server::linear_service::LinearService;
 use skipper_server::paths::DataDir;
@@ -281,32 +282,66 @@ async fn agents_can_tell_what_comes_from_linear() {
     setting.client.say(&chat, "Hello").await;
     setting.client.until_idle(&chat).await;
     let dir = DataDir::open(setting.server.data_dir()).unwrap();
-    let store = Store::open(&dir.database()).unwrap();
-    let start = |chat: &ChatId| {
-        let start = store.write(|tx| {
-            let session = tx.live_session(chat)?.unwrap();
-            let chat = tx.chat(chat)?.unwrap();
-            tx.project_start(&chat, &session.id, Path::new("skipper"), &dir)
-        });
-        start.unwrap().unwrap()
-    };
-    let start_of_task = start(&task_chat).instructions;
+    let start_of_task = start_of(&dir, &task_chat).instructions;
     assert!(!start_of_task.contains("lanted"), "{start_of_task}");
-    let start = start(&chat);
+    let start = start_of(&dir, &chat);
     is_marked(&start.instructions);
 
+    let key = &start.tools.environment["SKIPPER_TOOLS_KEY"];
+    let of_task = serde_json::json!({ "task": task.id.0 });
+    is_marked(&use_tool(&dir, key, "list_tasks", serde_json::json!({})).await);
+    is_marked(&use_tool(&dir, key, "read_ticket", serde_json::json!({})).await);
+    is_marked(&use_tool(&dir, key, "read_ticket", of_task).await);
+}
+
+#[tokio::test]
+async fn an_agent_can_start_before_its_ticket_is_read() {
+    let mut setting = Setting::new().await;
+    setting.stand_in.add("one", None);
+    setting.stand_in.change("one", now(), |issue| {
+        issue["description"] = "Make it blue".into();
+    });
+    let project = setting.project_from("one").await;
+    let chat = setting.client.app.projects[&project].chat_id.clone();
+    setting.client.say(&chat, "Hello").await;
+    setting.client.until_idle(&chat).await;
+    let dir = DataDir::open(setting.server.data_dir()).unwrap();
+    let start = start_of(&dir, &chat);
+    assert!(start.instructions.contains("read_ticket"));
+    let key = &start.tools.environment["SKIPPER_TOOLS_KEY"];
+    let early = use_tool(&dir, key, "read_ticket", serde_json::json!({})).await;
+    assert!(early.contains("has not read"), "{early}");
+
+    assert_eq!(setting.connect(KEY).await, CommandOutcome::Done);
+    setting.task("one").await;
+    let later = use_tool(&dir, key, "read_ticket", serde_json::json!({})).await;
+    assert!(later.contains("Make it blue"), "{later}");
+}
+
+/// What the agent of a chat is started with.
+fn start_of(dir: &DataDir, chat: &ChatId) -> ProjectStart {
+    let store = Store::open(&dir.database()).unwrap();
+    let start = store.write(|tx| {
+        let session = tx.live_session(chat)?.unwrap();
+        let chat = tx.chat(chat)?.unwrap();
+        tx.project_start(&chat, &session.id, Path::new("skipper"), dir)
+    });
+    start.unwrap().unwrap()
+}
+
+async fn use_tool(dir: &DataDir, key: &str, tool: &str, arguments: serde_json::Value) -> String {
     let call = ToolCall {
-        key: start.tools.environment["SKIPPER_TOOLS_KEY"].clone(),
-        id: "1".into(),
-        tool: "list_tasks".into(),
-        arguments: serde_json::json!({}),
+        key: key.into(),
+        id: format!("{tool} {arguments} {}", now()),
+        tool: tool.into(),
+        arguments,
     };
     let mut stream = UnixStream::connect(dir.tools_socket()).await.unwrap();
     let line = serde_json::to_string(&call).unwrap() + "\n";
     stream.write_all(line.as_bytes()).await.unwrap();
     let mut answer = String::new();
     BufReader::new(stream).read_line(&mut answer).await.unwrap();
-    is_marked(&answer);
+    answer
 }
 
 #[tokio::test]

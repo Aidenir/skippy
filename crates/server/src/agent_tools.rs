@@ -90,6 +90,12 @@ pub fn definitions() -> Value {
             &[],
         ),
         tool(
+            "read_ticket",
+            "Returns the text of the Linear ticket this chat is about, as it is now.",
+            json!({ "task": text("A task's id, for the ticket of that task instead.") }),
+            &[],
+        ),
+        tool(
             "create_worktree",
             "Gives this task its own checkout of one of the project's repositories, on a new \
              branch, and returns its folder. Work only there, never in the user's own \
@@ -266,6 +272,24 @@ impl Tx<'_> {
                 }
             }
             "list_tasks" => done(Ok(self.describe_tasks(&caller.project)?)),
+            "read_ticket" => {
+                let task = match given("task") {
+                    Some(id) => match self.own_task(caller, id)? {
+                        Some(task) => Some(task),
+                        None => return done(Err(no_task(id))),
+                    },
+                    None => caller.task.clone(),
+                };
+                let (ticket, title) = match &task {
+                    Some(task) => (&task.ticket_id, &task.title),
+                    None => (&caller.project.ticket_id, &caller.project.title),
+                };
+                let Some(ticket) = ticket else {
+                    return done(Err("There is no ticket for this.".into()));
+                };
+                let text = self.ticket_for_agent(ticket, title)?;
+                done(text.ok_or_else(|| "Skipper has not read the ticket yet. Try later.".into()))
+            }
             "create_worktree" => self.worktree_for_agent(
                 caller,
                 given("repository").unwrap_or_default(),
@@ -477,8 +501,12 @@ impl Tx<'_> {
                 "\nEach subticket becomes a task by itself. A ticket without subtickets is one \
                  task.\n",
             );
-            if let Some(ticket) = self.ticket_for_agent(ticket, &project.title)? {
-                instructions.push_str(&format!("\n{ticket}\n"));
+            match self.ticket_for_agent(ticket, &project.title)? {
+                Some(ticket) => instructions.push_str(&format!("\n{ticket}\n")),
+                None => instructions.push_str(
+                    "\nGet the ticket's text with read_ticket before you plan anything. If it is \
+                     still missing, tell the user.\n",
+                ),
             }
         }
         let key = self.create_tools_key(session)?;
