@@ -1,0 +1,15 @@
+query ($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    viewerPermission
+    defaultBranchRef {
+      name
+      branchProtectionRule {
+        requiresApprovingReviews
+        requiredApprovingReviewCount
+        isAdminEnforced
+        bypassPullRequestAllowances(first: 1) { totalCount }
+      }
+      refUpdateRule { requiredApprovingReviewCount }
+    }
+  }
+}
