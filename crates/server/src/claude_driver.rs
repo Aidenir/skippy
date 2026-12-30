@@ -123,30 +123,18 @@ fn settings_input(old: &ChatSettings, new: &ChatSettings, with_mode: bool) -> St
     input
 }
 
-/// Claude sees these pictures right away. It has to open other files itself.
-const PICTURES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-/// Larger ones do not fit in a request to the model.
-const MAX_PICTURE_BYTES: u64 = 3_750_000;
-
 fn with_files(message: &Message) -> Value {
     let mut content = Vec::new();
-    let mut list = String::new();
-    for file in &message.files {
-        let attachment = &file.attachment;
-        let is_picture = PICTURES.contains(&attachment.mime_type.as_str())
-            && attachment.size_bytes <= MAX_PICTURE_BYTES;
-        if is_picture && let Ok(bytes) = std::fs::read(&file.path) {
+    for file in message.pictures() {
+        if let Ok(bytes) = std::fs::read(&file.path) {
             content.push(json!({ "type": "image", "source": {
                 "type": "base64",
-                "media_type": attachment.mime_type,
+                "media_type": file.attachment.mime_type,
                 "data": BASE64_STANDARD.encode(bytes),
             }}));
         }
-        // Also for pictures, because Claude may want to copy one.
-        list.push_str(&format!("\n- {}: {}", attachment.name, file.path.display()));
     }
-    let text = format!("{}\n\nThe user attached these files:{list}", message.text);
-    content.push(json!({ "type": "text", "text": text.trim_start() }));
+    content.push(json!({ "type": "text", "text": message.text_with_files() }));
     content.into()
 }
 
@@ -258,7 +246,7 @@ impl Driver for ClaudeDriver {
         })
     }
 
-    fn read_options(&self, line: &str) -> Option<AgentOptions> {
+    fn read_options(&self, _heard: &mut Value, line: &str) -> Option<AgentOptions> {
         crate::claude_options::read(line)
     }
 

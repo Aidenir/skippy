@@ -1059,7 +1059,7 @@ fn data_folders() -> impl Iterator<Item = PathBuf> {
     usual.into_iter().chain(DATA.get().cloned())
 }
 
-/// Inside Skipper's data, apart from where agents work.
+/// Inside Skipper's data, apart from where agents work and the files the user attached.
 fn is_data(path: &Path) -> bool {
     // Without looking at the disk, `a/../b` is `b`.
     let mut plain = PathBuf::new();
@@ -1074,8 +1074,12 @@ fn is_data(path: &Path) -> bool {
     }
     let real = path.canonicalize().ok();
     data_folders().any(|data| {
-        let is_inside =
-            |path: &Path| path.starts_with(&data) && !path.starts_with(data.join("work"));
+        let is_open = |path: &Path| {
+            ["work", "attachments"]
+                .iter()
+                .any(|open| path.starts_with(data.join(open)))
+        };
+        let is_inside = |path: &Path| path.starts_with(&data) && !is_open(path);
         is_inside(&plain) || real.as_deref().is_some_and(is_inside)
     })
 }

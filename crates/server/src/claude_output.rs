@@ -16,6 +16,7 @@ use crate::asks_first::{Verdict, check_command, check_file, check_tool, folder_a
 use crate::claude_driver::{ALLOW, DENY, SETTING, TAKE_BACK, allow, is_recovery, refuse};
 use crate::claude_tools as tools;
 use crate::driver::AgentEvent;
+use crate::planning;
 
 /// How much of a background shell's output is kept, counted from its end.
 const MAX_SHELL_OUTPUT: u64 = 64 * 1024;
@@ -24,6 +25,8 @@ const MAX_SHELL_OUTPUT: u64 = 64 * 1024;
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
+    /// Nothing may change until the user has approved a plan.
+    is_planning: bool,
     folder: String,
     /// Where Claude's shell is, if a command has moved it since the turn began.
     shell_folder: Option<String>,
@@ -70,6 +73,17 @@ pub struct Asked {
     tool_call: String,
 }
 
+/// Whether what Claude asks for changes nothing. It does not ask about its own plan.
+fn leaves_things_alone(tool: &str, input: &Value) -> bool {
+    if let Some(command) = input["command"].as_str() {
+        return planning::only_looks(command);
+    }
+    if tool.starts_with("mcp__") {
+        return planning::tool_only_looks(tool);
+    }
+    !["Write", "Edit", "MultiEdit", "NotebookEdit"].contains(&tool)
+}
+
 impl State {
     pub fn load(value: &Value) -> Self {
         Self::deserialize(value).unwrap_or_default()
@@ -110,7 +124,12 @@ impl State {
     fn message(&mut self, message: &Value, events: &mut Vec<AgentEvent>) {
         let parent = message["parent_tool_use_id"].as_str();
         match message["type"].as_str().unwrap_or_default() {
-            "system" => self.system(message, events),
+            "system" => {
+                if let Some(mode) = message["permissionMode"].as_str() {
+                    self.is_planning = mode == "plan";
+                }
+                self.system(message, events);
+            }
             "command_lifecycle" => {
                 let id = text_of(&message["command_uuid"]);
                 match message["state"].as_str() {
@@ -503,7 +522,11 @@ impl State {
         let input = request["input"].clone();
         let tool_call = text_of(&request["tool_use_id"]);
         // Claude asks about more than the user wants to be asked about.
-        let answer = match self.check(&tool, &input, &tool_call, request["agent_id"].is_string()) {
+        let mut verdict = self.check(&tool, &input, &tool_call, request["agent_id"].is_string());
+        if self.is_planning && verdict == Verdict::Go && !leaves_things_alone(&tool, &input) {
+            verdict = Verdict::Refuse(planning::NOT_YET);
+        }
+        let answer = match verdict {
             Verdict::Ask(acts) => Err(acts),
             Verdict::Go => Ok(allow(&key, &input)),
             Verdict::Refuse(reason) => Ok(refuse(&key, reason)),

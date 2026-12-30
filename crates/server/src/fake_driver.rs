@@ -117,7 +117,7 @@ impl Driver for FakeDriver {
         })
     }
 
-    fn read_options(&self, line: &str) -> Option<AgentOptions> {
+    fn read_options(&self, _heard: &mut Value, line: &str) -> Option<AgentOptions> {
         serde_json::from_str(line).ok()
     }
 

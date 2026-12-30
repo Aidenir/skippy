@@ -536,3 +536,129 @@ async fn it_answers_the_question_about_limits() {
     question.launch.environment.insert("HOME".into(), path);
     assert_eq!(ask(&driver, question).await.unwrap(), None);
 }
+
+fn change(chat: &ChatId, model: Option<&str>, effort: Option<&str>, fast: bool) -> Command {
+    Command::EditChatSettings(EditChatSettings {
+        chat_id: chat.clone(),
+        settings: ChatSettings {
+            model: model.map(str::to_owned),
+            effort: effort.map(str::to_owned),
+            plan_first: false,
+            fast,
+        },
+    })
+}
+
+/// The model, the effort and the tier of the last request.
+fn used(model: &Model) -> (String, String, String) {
+    let seen: Value = serde_json::from_str(&model.seen.lock().unwrap()).unwrap();
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    (
+        text(&seen["model"]),
+        text(&seen["reasoning"]["effort"]),
+        text(&seen["service_tier"]),
+    )
+}
+
+async fn options(client: &mut Client, chat: &ChatId) -> AgentOptions {
+    let query = Query::AgentOptions(AgentOptionsQuery {
+        agent_id: AgentId("codex".into()),
+        chat_id: Some(chat.clone()),
+    });
+    match client.query(query).await {
+        QueryOutcome::AgentOptions(options) => options,
+        other => panic!("expected the options, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn a_chat_uses_the_chosen_model_effort_and_speed() {
+    let own = "model_reasoning_effort = \"high\"";
+    let (model, mut server, mut client, chat) = begin_with(0, own).await;
+    let device = server.pair().await;
+    let offered = options(&mut client, &chat).await;
+    let is_other = |model: &&skipper_protocol::Model| {
+        model.supports_fast && model.effort_levels.iter().any(|one| one == "medium")
+    };
+    let other = offered.models.iter().find(is_other).unwrap().clone();
+    // Asking uses nothing of the plan.
+    assert_eq!(*model.seen.lock().unwrap(), "");
+
+    client.say(&chat, "hello").await;
+    client.until(|app| app.said().len() == 1).await;
+    client.until_idle(&chat).await;
+    let usual = used(&model);
+    assert_eq!(
+        (usual.0.as_str(), usual.1.as_str()),
+        ("gpt-5.2-codex", "high")
+    );
+
+    // Codex is running already.
+    let choose = change(&chat, Some(&other.id), Some("medium"), true);
+    assert_eq!(client.command(choose).await, CommandOutcome::Done);
+    client.say(&chat, "again").await;
+    client.until(|app| app.said().len() == 2).await;
+    client.until_idle(&chat).await;
+    let chosen = used(&model);
+    let expected = (other.id.clone(), "medium".to_owned(), "priority".to_owned());
+    assert_eq!(chosen, expected);
+
+    // And after a restart it has not forgotten.
+    server.kill();
+    let app = client.leave();
+    server.restart();
+    let mut client = server.connect(&device, app).await;
+    client.say(&chat, "more").await;
+    client.until(|app| app.said().len() == 3).await;
+    client.until_idle(&chat).await;
+    assert_eq!(used(&model), chosen);
+
+    let back = change(&chat, None, None, false);
+    assert_eq!(client.command(back).await, CommandOutcome::Done);
+    client.say(&chat, "last").await;
+    client.until(|app| app.said().len() == 4).await;
+    client.until_idle(&chat).await;
+    assert_eq!(used(&model), usual);
+}
+
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn codex_sees_attached_files() {
+    let (model, _server, mut client, chat) = begin(0).await;
+    client.send_files(&chat).await;
+    client.until(|app| app.said().len() == 1).await;
+    client.until_idle(&chat).await;
+    let seen = model.seen.lock().unwrap().clone();
+    assert!(seen.contains("\"type\":\"input_image\""));
+    let rest = seen.split("notes.txt: ").nth(1).expect("the file's path");
+    let path = rest.split(['"', '\\']).next().unwrap().to_owned();
+
+    // Codex can open it without a question.
+    let open = calls(&[run(&format!("cat '{path}'"))]);
+    client.say(&chat, &open).await;
+    client
+        .until(|app| app.said().len() == 2 || app.open_request().is_some())
+        .await;
+    assert_eq!(client.app.open_request(), None);
+    assert!(model.seen.lock().unwrap().contains("remember"));
+}
+
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn a_skill_is_a_command() {
+    let (model, server, mut client, chat) = begin(0).await;
+    let skill = server.codex_home().join("skills/greet");
+    std::fs::create_dir_all(&skill).unwrap();
+    let text = "---\nname: greet\ndescription: Says hello\n---\nAlways say zebra.\n";
+    std::fs::write(skill.join("SKILL.md"), text).unwrap();
+    let offered = options(&mut client, &chat).await;
+    let greet = offered.commands.iter().find(|one| one.name == "greet");
+    assert_eq!(greet.unwrap().description, "Says hello");
+
+    client.say(&chat, "/greet everyone").await;
+    client.until(|app| app.said().len() == 1).await;
+    let seen = model.seen.lock().unwrap().clone();
+    assert!(seen.contains("$greet everyone"));
+    assert!(seen.contains("Always say zebra."));
+}

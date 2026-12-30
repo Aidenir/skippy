@@ -5,14 +5,18 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
 use skipper_protocol::{
-    Agent, AgentAbilities, AgentId, Answer, PermissionKind, PlanLimit, PlanLimitKind, Question,
-    QuestionAnswer, RequestContent,
+    Agent, AgentAbilities, AgentId, AgentOptions, Answer, PermissionKind, PlanLimit, PlanLimitKind,
+    Question, QuestionAnswer, RequestContent,
 };
 
+use crate::codex_options::Heard;
 use crate::codex_output::{State, read};
-use crate::driver::{AgentEvent, Beginning, Driver, Launch, Message, Phase, RECOVERY_TEXT, Start};
+use crate::driver::{
+    AgentEvent, AskOptions, Beginning, Driver, Launch, Message, Phase, RECOVERY_TEXT, Start,
+};
 use crate::plan_limits::{LimitsAnswer, LimitsQuestion, is_used_up};
 use crate::programs::{find_program, path_with, version_output};
 
@@ -24,6 +28,8 @@ pub(crate) const INITIALIZE: &str = "initialize";
 pub(crate) const SETTINGS: &str = "settings";
 pub(crate) const OPEN: &str = "open";
 const LIMITS: &str = "limits";
+pub(crate) const MODELS: &str = "models";
+pub(crate) const SKILLS: &str = "skills";
 pub(crate) const RECOVER: &str = "recover";
 pub(crate) const MESSAGE: &str = "message-";
 
@@ -73,14 +79,27 @@ fn greeting() -> String {
     call(INITIALIZE, "initialize", &initialize) + &line(&json!({ "method": "initialized" }))
 }
 
+fn ask_offers(folders: &Value) -> String {
+    call(MODELS, "model/list", &json!({ "limit": 100 })) + &call(SKILLS, "skills/list", folders)
+}
+
+fn words(text: &str) -> Value {
+    json!({ "type": "text", "text": text, "text_elements": [] })
+}
+
 /// Starts a turn, or joins the one that is running.
-fn say(id: &str, thread: &str, message: &str, text: &str) -> String {
-    let params = json!({
-        "threadId": thread,
-        "clientUserMessageId": message,
-        "input": [{ "type": "text", "text": text, "text_elements": [] }],
-    });
-    call(id, "turn/start", &params)
+fn say(
+    id: &str,
+    thread: &str,
+    message: &str,
+    input: Vec<Value>,
+    settings: Map<String, Value>,
+) -> String {
+    let mut params = settings;
+    params.insert("threadId".into(), thread.into());
+    params.insert("clientUserMessageId".into(), message.into());
+    params.insert("input".into(), input.into());
+    call(id, "turn/start", &Value::Object(params))
 }
 
 /// The answer to a request. `key` is the id of the request, as JSON text.
@@ -105,7 +124,7 @@ impl Driver for CodexDriver {
                 interrupt: true,
                 steer: true,
                 resume: true,
-                attachments: false,
+                attachments: true,
                 edit_waiting: false,
                 plan_first: false,
             },
@@ -154,10 +173,9 @@ impl Driver for CodexDriver {
             None => "thread/start",
         };
         let mut input = greeting() + &call(OPEN, method, &open);
-        if start.resume.is_none() {
-            // For what these settings let through. Once per chat is enough.
-            input += &call(SETTINGS, "config/read", &json!({ "cwd": start.folder }));
-        }
+        // For the usual model, and what these settings let through.
+        input += &call(SETTINGS, "config/read", &json!({ "cwd": start.folder }));
+        input += &ask_offers(&json!({ "cwds": [start.folder] }));
         Beginning {
             state: State::new(&start.folder, start.resume.as_deref()).save(),
             input: Some(input),
@@ -174,8 +192,21 @@ impl Driver for CodexDriver {
 
     fn message(&self, state: &Value, message: &Message) -> String {
         let id = message.id;
-        let thread = State::load(state).thread;
-        say(&format!("{MESSAGE}{}", id.0), &thread, &id.0, message.text)
+        let state = State::load(state);
+        let text = message.text_with_files();
+        let mut input = match state.offers.skill(&text) {
+            // Codex marks a skill in a text with a dollar sign.
+            Some((name, path, rest)) => vec![
+                words(&format!("${name}{rest}")),
+                json!({ "type": "skill", "name": name, "path": path }),
+            ],
+            None => vec![words(&text)],
+        };
+        let pictures = message.pictures();
+        input.extend(pictures.map(|file| json!({ "type": "localImage", "path": file.path })));
+        let settings = state.offers.turn(message.settings);
+        let call = format!("{MESSAGE}{}", id.0);
+        say(&call, &state.thread, &id.0, input, settings)
     }
 
     fn answer(
@@ -230,7 +261,32 @@ impl Driver for CodexDriver {
 
     fn recover(&self, state: &Value) -> Option<String> {
         let thread = State::load(state).thread;
-        Some(say(RECOVER, &thread, RECOVER, RECOVERY_TEXT))
+        Some(say(
+            RECOVER,
+            &thread,
+            RECOVER,
+            vec![words(RECOVERY_TEXT)],
+            Map::new(),
+        ))
+    }
+
+    fn ask_options(&self) -> Option<AskOptions> {
+        Some(AskOptions {
+            launch: self.launch(&Start::default()),
+            input: greeting() + &ask_offers(&json!({})),
+        })
+    }
+
+    fn read_options(&self, heard: &mut Value, line: &str) -> Option<AgentOptions> {
+        let mut parts = Heard::deserialize(&*heard).unwrap_or_default();
+        let message: Value = serde_json::from_str(line).ok()?;
+        match message["id"].as_str()? {
+            MODELS => parts.models = Some(message["result"].clone()),
+            SKILLS => parts.skills = Some(message["result"].clone()),
+            _ => return None,
+        }
+        *heard = json!(parts);
+        parts.options()
     }
 
     fn limits_question(&self, folder: &Path) -> Option<LimitsQuestion> {

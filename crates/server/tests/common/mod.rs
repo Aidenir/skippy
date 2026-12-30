@@ -855,6 +855,41 @@ impl Client {
         }
     }
 
+    /// Sends "Look" with a picture and a text in which "remember" stands.
+    pub async fn send_files(&mut self, chat: &ChatId) {
+        use base64::Engine;
+        // The smallest picture there is.
+        let picture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        let coded = base64::prelude::BASE64_STANDARD;
+        let files = [
+            ("Dot.png", "image/png", coded.decode(picture).unwrap()),
+            ("notes.txt", "text/plain", b"remember".to_vec()),
+        ];
+        let mut attachments = Vec::new();
+        for (index, (name, mime_type, bytes)) in files.into_iter().enumerate() {
+            let id = AttachmentId(format!("{index}b9f2f0e-7f0e-4c7e-9a52-3f0f5a1c2d3e"));
+            let upload = Command::UploadAttachment(UploadAttachment {
+                attachment: Attachment {
+                    id: id.clone(),
+                    name: name.into(),
+                    mime_type: mime_type.into(),
+                    size_bytes: bytes.len() as u64,
+                },
+                offset: 0,
+                data: coded.encode(bytes),
+            });
+            assert_eq!(self.command(upload).await, CommandOutcome::Done);
+            attachments.push(id);
+        }
+        let send = Command::SendMessage(SendMessage {
+            chat_id: chat.clone(),
+            text: "Look".into(),
+            attachments,
+        });
+        let outcome = self.command(send).await;
+        assert!(matches!(outcome, CommandOutcome::MessageSaved(_)));
+    }
+
     pub async fn answer(&mut self, answer: Answer) -> CommandOutcome {
         self.until(|app| app.open_request().is_some()).await;
         let request_id = self.app.open_request().unwrap().id.clone();

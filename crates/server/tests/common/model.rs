@@ -152,7 +152,7 @@ async fn answer_codex(
     seen: &Mutex<String>,
 ) -> Option<()> {
     let (asked, results) = latest_codex(request);
-    *seen.lock().unwrap() = request["input"].to_string();
+    *seen.lock().unwrap() = request.to_string();
     if asked == "fail" {
         let error = json!({ "error": { "message": "The model said no", "type": "invalid" } });
         let error = error.to_string();

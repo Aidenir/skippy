@@ -28,6 +28,13 @@ fn ready() -> Value {
     let open = json!({ "id": "open", "result": { "thread": { "id": "main" }, "cwd": "/work" } });
     assert_eq!(DRIVER.phase(&state), Phase::Starting);
     assert_eq!(read(&mut state, &[open]), []);
+    // Without what Codex offers, a first message could use the wrong model.
+    assert_eq!(DRIVER.phase(&state), Phase::Starting);
+    let offers = ["settings", "models"].map(|id| json!({ "id": id, "result": {} }));
+    assert_eq!(read(&mut state, &offers), []);
+    // An older Codex may not know the question. That must not hold up the chat.
+    let unknown = json!({ "id": "skills", "error": { "message": "unknown method" } });
+    assert_eq!(read(&mut state, &[unknown]), []);
     assert_eq!(DRIVER.phase(&state), Phase::Ready);
     state
 }

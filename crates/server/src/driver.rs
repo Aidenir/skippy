@@ -66,8 +66,9 @@ pub trait Driver: Send + Sync {
         None
     }
 
-    /// Finds the answer to that in a line of output.
-    fn read_options(&self, _line: &str) -> Option<AgentOptions> {
+    /// Finds the answer to that in the output. `heard` is what the driver keeps between
+    /// lines, for agents that answer in parts.
+    fn read_options(&self, _heard: &mut Value, _line: &str) -> Option<AgentOptions> {
         None
     }
 
@@ -102,6 +103,37 @@ pub struct Message<'a> {
     pub text: &'a str,
     pub files: Vec<SentFile>,
     pub settings: &'a ChatSettings,
+}
+
+/// An agent sees these pictures right away. It has to open other files itself.
+const PICTURES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+/// Larger ones do not fit in a request to a model.
+const MAX_PICTURE_BYTES: u64 = 3_750_000;
+
+impl Message<'_> {
+    pub fn pictures(&self) -> impl Iterator<Item = &SentFile> {
+        self.files.iter().filter(|file| {
+            PICTURES.contains(&file.attachment.mime_type.as_str())
+                && file.attachment.size_bytes <= MAX_PICTURE_BYTES
+        })
+    }
+
+    /// The text, and where the files are. Also for pictures, because an agent may want to
+    /// copy one.
+    pub fn text_with_files(&self) -> String {
+        if self.files.is_empty() {
+            return self.text.to_owned();
+        }
+        let mut text = format!("{}\n\nThe user attached these files:", self.text);
+        for file in &self.files {
+            text.push_str(&format!(
+                "\n- {}: {}",
+                file.attachment.name,
+                file.path.display()
+            ));
+        }
+        text.trim_start().to_owned()
+    }
 }
 
 #[derive(Debug, Clone)]
