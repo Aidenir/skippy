@@ -3376,6 +3376,8 @@ public enum MergeBlocker: String, Codable, Sendable, Equatable {
 	case openComments
 	case conflicts
 	case behindTarget
+	/// It comes from a repository that the user cannot change.
+	case fromOutside
 	/// Another rule on GitHub.
 	case otherRule
 	/// GitHub is still working it out.
@@ -3386,6 +3388,9 @@ public struct PullRequestDetails: Codable, Sendable, Equatable {
 	public let title: String
 	public let state: PullRequestState
 	public let draft: Bool
+	/// Who opened it, when it comes from a repository that the user cannot change. Skipper
+	/// does nothing by itself about such a pull request.
+	public let outsider: String?
 	public let branch: String
 	public let targetBranch: String
 	/// The hash of the latest commit.
@@ -3398,10 +3403,11 @@ public struct PullRequestDetails: Codable, Sendable, Equatable {
 	public let mergeMethods: [MergeMethod]
 	public let defaultMergeMethod: MergeMethod?
 
-	public init(title: String, state: PullRequestState, draft: Bool, branch: String, targetBranch: String, commit: String, checks: [Check], openComments: [ReviewComment], blockers: [MergeBlocker], mergeMethods: [MergeMethod], defaultMergeMethod: MergeMethod?) {
+	public init(title: String, state: PullRequestState, draft: Bool, outsider: String?, branch: String, targetBranch: String, commit: String, checks: [Check], openComments: [ReviewComment], blockers: [MergeBlocker], mergeMethods: [MergeMethod], defaultMergeMethod: MergeMethod?) {
 		self.title = title
 		self.state = state
 		self.draft = draft
+		self.outsider = outsider
 		self.branch = branch
 		self.targetBranch = targetBranch
 		self.commit = commit

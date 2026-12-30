@@ -1,0 +1,439 @@
+//! Connects the follower to the database.
+
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Result, bail};
+use skipper_protocol::{
+    LimitReached, MergeBlocker, MergeFailure, MergeProgress, MergePullRequest, PullRequestState,
+    Service, ServiceId, ServiceState, TaskStatus, Timestamp, WorktreeState,
+};
+use tokio::time::{Instant, sleep, timeout_at};
+use tracing::error;
+
+use super::follow::{Address, Followed, Follower, Round};
+use super::gh::{Gh, Login, Problem};
+use super::merge::{Merge, merge};
+use crate::runner::Server;
+use crate::store::{Store, Tx, now};
+
+/// How long the database has to be quiet before looking for something new to follow.
+const GATHER: Duration = Duration::from_millis(500);
+/// The account that this server uses, so that work and private things stay apart. It
+/// starts as the active one of `gh` and never changes by itself.
+const ACCOUNT: &str = "github_account";
+/// How often to check that the login still works.
+const ACCOUNT_CHECK_MS: u64 = 10 * 60 * 1000;
+/// A merge must not come as a surprise long after the user asked for it.
+const MERGE_PATIENCE_MS: u64 = 2 * 60 * 1000;
+
+#[derive(Debug, Clone)]
+pub struct Settings {
+    pub gh: Gh,
+    /// The GitHub that the state of the connection is about.
+    pub host: String,
+    pub interval: Duration,
+}
+
+/// Follows and merges pull requests for as long as the server runs.
+pub async fn connect(server: Arc<Server>, settings: Settings) {
+    // Apart, so that a merge does not wait for a long round.
+    tokio::join!(
+        follow(&server, &settings),
+        carry_out_merges(&server, &settings)
+    );
+}
+
+async fn follow(server: &Server, settings: &Settings) {
+    let mut changes = server.store.watch();
+    let mut gh = settings.gh.clone();
+    let mut follower = Follower::new(gh.clone());
+    let mut account_at = 0;
+    let mut last: HashSet<Followed> = HashSet::new();
+    let mut next = Instant::now();
+    loop {
+        changes.mark_unchanged();
+        let followed = match server.store.read(|tx| tx.followed()) {
+            Ok(followed) => followed,
+            Err(error) => {
+                error!("pull requests: {error:#}");
+                sleep(settings.interval).await;
+                continue;
+            }
+        };
+        let has_new = followed.iter().any(|followed| !last.contains(followed));
+        if has_new || Instant::now() >= next {
+            next = Instant::now() + settings.interval;
+            match with_account(server, settings).await {
+                Ok(new) if new.login != gh.login => {
+                    gh = new;
+                    follower = Follower::new(gh.clone());
+                    account_at = 0;
+                }
+                Ok(_) => {}
+                Err(error) => error!("the GitHub account: {error:#}"),
+            }
+            let round = follower.round(&followed, now()).await;
+            last = followed.into_iter().collect();
+            let result = save(server, settings, &gh, &round, &mut account_at).await;
+            if let Err(error) = result {
+                error!("pull requests: {error:#}");
+            }
+        }
+        // Agents change the database all the time, and rarely what to follow.
+        if let Ok(Ok(())) = timeout_at(next, changes.changed()).await {
+            sleep(GATHER).await;
+        }
+    }
+}
+
+/// Remembers the active account of `gh` the first time.
+async fn with_account(server: &Server, settings: &Settings) -> Result<Gh> {
+    let mut account = server.store.read(|tx| tx.meta(ACCOUNT))?;
+    // Without a login there is nothing to remember yet. `save` says why.
+    if account.is_none()
+        && let Ok(active) = settings.gh.account(&settings.host).await
+    {
+        // The user may have chosen one in the meantime.
+        account = Some(server.store.write(|tx| match tx.meta(ACCOUNT)? {
+            Some(chosen) => Ok(chosen),
+            None => tx.set_meta(ACCOUNT, &active).map(|()| active),
+        })?);
+    }
+    let login = account.map(|account| Login {
+        host: settings.host.clone(),
+        account,
+    });
+    Ok(Gh {
+        login,
+        ..settings.gh.clone()
+    })
+}
+
+/// Shows which account the server uses, or changes it. A running server notices at its
+/// next look.
+pub async fn choose_account(
+    store: &Store,
+    settings: &Settings,
+    account: Option<String>,
+) -> Result<Option<String>> {
+    let Some(account) = account else {
+        return store.read(|tx| tx.meta(ACCOUNT));
+    };
+    if settings.gh.has_outside_token(&settings.host) {
+        bail!("a token for GitHub is set in the environment, and that decides the account");
+    }
+    let gh = Gh {
+        login: Some(Login {
+            host: settings.host.clone(),
+            account: account.clone(),
+        }),
+        ..settings.gh.clone()
+    };
+    // Also gives the name as GitHub writes it.
+    let account = match gh.account(&settings.host).await {
+        Ok(account) => account,
+        Err(problem) => bail!("{}", explain(&problem, Some(&account))),
+    };
+    store.write(|tx| tx.set_meta(ACCOUNT, &account))?;
+    Ok(Some(account))
+}
+
+/// Says whose login did not work. `account` is missing for another GitHub.
+fn explain(problem: &Problem, account: Option<&str>) -> String {
+    match (problem, account) {
+        (Problem::NotFound, Some(account)) => {
+            format!("GitHub does not show it to {account}, the account that this server uses")
+        }
+        (Problem::NotSignedIn, Some(account)) => {
+            format!("gh is not signed in as {account} on the server")
+        }
+        (Problem::SignInRejected, Some(account)) => {
+            format!("GitHub does not accept the login of {account} on the server")
+        }
+        (Problem::Refused(message), Some(account)) => {
+            format!("GitHub refused {account}: {message}")
+        }
+        _ => problem.to_string(),
+    }
+}
+
+/// The account for this GitHub, if it is the one that the server's account is for.
+fn account_for<'a>(gh: &'a Gh, host: &str) -> Option<&'a str> {
+    let login = gh.login.as_ref().filter(|login| login.host == host)?;
+    Some(&login.account)
+}
+
+async fn save(
+    server: &Server,
+    settings: &Settings,
+    gh: &Gh,
+    round: &Round,
+    account_at: &mut Timestamp,
+) -> Result<()> {
+    server.store.write(|tx| tx.save_round(round, gh))?;
+
+    let old = server.store.read(|tx| tx.service(ServiceId::GitHub))?;
+    let is_due = now() >= *account_at + ACCOUNT_CHECK_MS;
+    let lost_login = round.pull_requests.iter().any(|seen| {
+        let is_here = seen.address.repository.host == settings.host;
+        is_here
+            && matches!(
+                seen.problem,
+                Some(Problem::NotSignedIn | Problem::SignInRejected)
+            )
+    });
+    let result = match &round.problem {
+        Some(problem) => Err(problem.clone()),
+        None if is_due || lost_login || old.state != ServiceState::Connected => {
+            *account_at = now();
+            gh.account(&settings.host).await
+        }
+        None => return Ok(()),
+    };
+    let new = Service {
+        id: ServiceId::GitHub,
+        state: match &result {
+            Ok(_) => ServiceState::Connected,
+            Err(Problem::Missing) => ServiceState::NotInstalled,
+            Err(Problem::NotSignedIn) => ServiceState::SignedOut,
+            Err(Problem::Limited { until }) => ServiceState::LimitReached(LimitReached {
+                until: Some(*until),
+            }),
+            Err(Problem::Unreachable(_)) => ServiceState::Unreachable,
+            Err(Problem::SignInRejected | Problem::NotFound | Problem::Refused(_)) => {
+                ServiceState::SignInRejected
+            }
+        },
+        account: match &result {
+            Ok(account) => Some(account.clone()),
+            Err(problem) if problem.is_general() => old.account.clone(),
+            Err(_) => account_for(gh, &settings.host).map(str::to_owned),
+        },
+    };
+    if new != old {
+        server.store.write(|tx| tx.put_service(&new))?;
+    }
+    Ok(())
+}
+
+async fn carry_out_merges(server: &Server, settings: &Settings) {
+    let mut changes = server.store.watch();
+    loop {
+        changes.mark_unchanged();
+        if let Err(error) = merge_all(server, settings).await {
+            error!("merging: {error:#}");
+            sleep(Duration::from_secs(5)).await;
+            continue;
+        }
+        if changes.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+async fn merge_all(server: &Server, settings: &Settings) -> Result<()> {
+    let merges = server.store.read(|tx| tx.merges())?;
+    if merges.is_empty() {
+        return Ok(());
+    }
+    let gh = with_account(server, settings).await?;
+    for (at, command) in merges {
+        let Some(pull) = server
+            .store
+            .read(|tx| tx.pull_request(&command.pull_request_id))?
+        else {
+            continue;
+        };
+        let address = Address {
+            repository: pull.repository,
+            number: pull.number,
+        };
+        let known = pull.details.map(|details| details.blockers);
+        let known = known.unwrap_or_default();
+        let failure = if now() > at + MERGE_PATIENCE_MS {
+            Some("The server was stopped before it could merge. Try again.".to_owned())
+        } else {
+            let result = merge(&gh, &address, &known, &command.commit, command.method).await;
+            why_not(result, account_for(&gh, &address.repository.host))
+        };
+        server.store.write(|tx| tx.merge_ended(&command, failure))?;
+    }
+    Ok(())
+}
+
+/// Returns nothing when it was merged.
+fn why_not(result: Result<Merge, Problem>, account: Option<&str>) -> Option<String> {
+    let message = match result {
+        Ok(Merge::Merged) => return None,
+        Ok(Merge::Closed) => "It was closed on GitHub.".into(),
+        Ok(Merge::Outdated) => "There are newer commits than the one you saw.".into(),
+        Ok(Merge::NotReady(blockers)) => {
+            let reasons: Vec<&str> = blockers.into_iter().map(describe).collect();
+            format!("It cannot be merged yet: {}.", reasons.join(", "))
+        }
+        Err(Problem::Unreachable(detail)) => {
+            format!("GitHub did not confirm the merge. Check it before you try again. {detail}")
+        }
+        Err(problem) => format!("{}.", explain(&problem, account)),
+    };
+    Some(message)
+}
+
+fn describe(blocker: MergeBlocker) -> &'static str {
+    match blocker {
+        MergeBlocker::Draft => "it is a draft",
+        MergeBlocker::ChecksNotStarted => "its checks have not started",
+        MergeBlocker::ChecksRunning => "its checks are still running",
+        MergeBlocker::ChecksFailed => "a check failed",
+        MergeBlocker::ChangesRequested => "a reviewer asked for changes",
+        MergeBlocker::ReviewNeeded => "it needs a review",
+        MergeBlocker::OpenComments => "it has open comments",
+        MergeBlocker::Conflicts => "it has conflicts",
+        MergeBlocker::BehindTarget => "it needs the latest changes of its target branch",
+        MergeBlocker::OtherRule => "a rule on GitHub is in the way",
+        MergeBlocker::Unknown => "GitHub is still checking whether it can be",
+        MergeBlocker::FromOutside => "it comes from someone else's copy of the repository",
+    }
+}
+
+impl Tx<'_> {
+    /// The pull requests of tasks, and the branches where more can appear.
+    fn followed(&self) -> Result<Vec<Followed>> {
+        let mut followed = Vec::new();
+        for pull in self.pull_requests()? {
+            let state = pull.details.as_ref().map(|details| details.state);
+            let is_over = match (state, &pull.task_id) {
+                (Some(PullRequestState::Merged), _) => true,
+                // It can be opened again for as long as the task goes on.
+                (Some(PullRequestState::Closed), Some(task)) => self.is_finished(task)?,
+                _ => false,
+            };
+            if !is_over && !self.is_archived(&pull.project_id)? {
+                followed.push(Followed::PullRequest(Address {
+                    repository: pull.repository,
+                    number: pull.number,
+                }));
+            }
+        }
+        for worktree in self.worktrees()? {
+            let is_there = matches!(
+                worktree.state,
+                WorktreeState::Ready | WorktreeState::Kept(_)
+            );
+            let Some(task) = &worktree.task_id else {
+                continue;
+            };
+            let repository = self.repository(&worktree.repository_id)?;
+            if let Some(github) = repository.and_then(|repository| repository.github)
+                && is_there
+                && !self.is_finished(task)?
+                && !self.is_archived(&worktree.project_id)?
+            {
+                followed.push(Followed::Branch {
+                    repository: github,
+                    name: worktree.branch,
+                    since: worktree.created_at,
+                });
+            }
+        }
+        Ok(followed)
+    }
+
+    fn is_finished(&self, task: &skipper_protocol::TaskId) -> Result<bool> {
+        let task = self.task(task)?;
+        Ok(task.is_none_or(|task| matches!(task.status, TaskStatus::Done | TaskStatus::Canceled)))
+    }
+
+    fn is_archived(&self, project: &skipper_protocol::ProjectId) -> Result<bool> {
+        Ok(self
+            .project(project)?
+            .is_none_or(|project| project.archived))
+    }
+
+    fn save_round(&self, round: &Round, gh: &Gh) -> Result<()> {
+        for found in &round.found {
+            let Followed::Branch {
+                repository, name, ..
+            } = &found.followed
+            else {
+                continue;
+            };
+            for address in &found.addresses {
+                // An agent may have registered it for another task.
+                if self
+                    .known_pull_request(&address.repository, address.number)?
+                    .is_none()
+                    && let Some(task) = self.task_of_branch(repository, name)?
+                {
+                    self.link_pull_request(&task, address.repository.clone(), address.number)?;
+                }
+            }
+        }
+        for seen in &round.pull_requests {
+            let address = &seen.address;
+            let Some(old) = self.known_pull_request(&address.repository, address.number)? else {
+                continue;
+            };
+            let state = old.details.as_ref().map(|details| details.state);
+            if state == Some(PullRequestState::Merged) {
+                // Skipper merged it while this round was reading.
+                continue;
+            }
+            let mut new = old.clone();
+            if let Some(details) = &seen.details {
+                new.details = Some(details.clone());
+                let is_same = (old.details.as_ref()).is_some_and(|it| it.commit == details.commit);
+                let has_failed = matches!(old.merge, Some(MergeProgress::Failed(_)));
+                if details.state == PullRequestState::Merged || (has_failed && !is_same) {
+                    new.merge = None;
+                }
+            }
+            let account = account_for(gh, &address.repository.host);
+            let problem = seen.problem.as_ref();
+            new.problem = problem.map(|problem| format!("{}.", explain(problem, account)));
+            if new != old {
+                new.updated_at = self.now;
+                self.put_pull_request(&new)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn merges(&self) -> Result<Vec<(Timestamp, MergePullRequest)>> {
+        let mut statement = self
+            .sql
+            .prepare_cached("SELECT at, command FROM merges ORDER BY at")?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        rows.map(|row| {
+            let (at, command) = row?;
+            Ok((at as Timestamp, serde_json::from_str(&command)?))
+        })
+        .collect()
+    }
+
+    fn merge_ended(&self, command: &MergePullRequest, failure: Option<String>) -> Result<()> {
+        let id = &command.pull_request_id;
+        self.run("DELETE FROM merges WHERE pull_request_id = ?1", [&id.0])?;
+        let Some(mut pull) = self.pull_request(id)? else {
+            return Ok(());
+        };
+        let is_merged = |state| state == PullRequestState::Merged;
+        let was_merged = (pull.details.as_ref()).is_some_and(|details| is_merged(details.state));
+        pull.merge = match failure {
+            Some(message) if !was_merged => Some(MergeProgress::Failed(MergeFailure { message })),
+            _ => {
+                if let Some(details) = &mut pull.details {
+                    details.state = PullRequestState::Merged;
+                    details.blockers.clear();
+                }
+                None
+            }
+        };
+        pull.updated_at = self.now;
+        self.put_pull_request(&pull)
+    }
+}

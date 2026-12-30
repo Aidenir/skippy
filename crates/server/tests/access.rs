@@ -207,7 +207,7 @@ async fn removing_a_device_cuts_it_off_at_once() {
     let removed = ServerMessage::Refused(Refused {
         reason: RefusedReason::DeviceRemoved,
     });
-    let answer = tokio::time::timeout(Duration::from_secs(3), loses.wire.receive()).await;
+    let answer = tokio::time::timeout(Duration::from_secs(3), after_news(&mut loses.wire)).await;
     assert_eq!(answer.unwrap(), Some(removed.clone()));
     assert_eq!(loses.wire.receive().await, None);
 
@@ -217,7 +217,7 @@ async fn removing_a_device_cuts_it_off_at_once() {
             .command_line(&["remove-device", &first.id.0])
             .is_some()
     );
-    let answer = tokio::time::timeout(Duration::from_secs(3), keeps.wire.receive()).await;
+    let answer = tokio::time::timeout(Duration::from_secs(3), after_news(&mut keeps.wire)).await;
     assert_eq!(answer.unwrap(), Some(removed));
 
     let link = server.link().await;
@@ -259,6 +259,16 @@ async fn a_removed_device_gets_no_answer_without_subscribing_either() {
         reason: RefusedReason::DeviceRemoved,
     });
     assert_eq!(wire.receive().await, Some(refused));
+}
+
+/// News can come at any time, such as whether the server is signed in to GitHub.
+async fn after_news(wire: &mut Wire) -> Option<ServerMessage> {
+    loop {
+        match wire.receive().await {
+            Some(ServerMessage::Event(_)) => {}
+            other => return other,
+        }
+    }
 }
 
 /// Sends raw HTTP and returns everything that comes back.

@@ -49,6 +49,7 @@ extension PullRequestDetails {
         case .reviewNeeded: "needs a review"
         case .behindTarget: "behind \(targetBranch)"
         case .draft: "draft"
+        case .fromOutside: "from someone outside"
         case .otherRule: "a rule on GitHub blocks it"
         case .unknown: "GitHub is checking it"
         }
@@ -85,8 +86,9 @@ extension MergeBlocker {
         case .reviewNeeded: 6
         case .behindTarget: 7
         case .draft: 8
-        case .otherRule: 9
-        case .unknown: 10
+        case .fromOutside: 9
+        case .otherRule: 10
+        case .unknown: 11
         }
     }
 }

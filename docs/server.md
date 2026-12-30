@@ -121,13 +121,26 @@ The version of a file is a hash of its content. A save compares it, and then put
 
 ## Pull requests
 
-`crates/server/src/github` follows pull requests and merges them. It is not connected to projects yet.
+`crates/server/src/github` follows the pull requests of tasks and merges them. A task gets one when an agent or the user adds it, and by itself when it comes from the branch of one of the task's worktrees.
 
-Everything goes through the user's own `gh`, so Skipper never handles a token. About once a minute it asks GitHub whether a pull request or its checks changed. Those requests do not count towards the user's limit when nothing did. Only after a change does it read the whole pull request, which counts.
+Everything goes through the user's own `gh`, and Skipper never stores a token. A server uses one GitHub account, so that work and private things stay apart. That is the active account of `gh` when the server first connects. It stays the same when `gh` switches to another one, and Skipper never tries the others by itself. To see or change it:
+
+```sh
+skipper-server github-account
+skipper-server github-account NAME
+```
+
+A running server uses the new account within a minute. If the server was started with `GH_TOKEN` or `GITHUB_TOKEN`, that token decides instead.
+
+Besides github.com, Skipper only contacts a GitHub that `gh` has a login for or that `GH_HOST` names. Agents can name any address, and `gh` would send a token from the environment to it.
+
+Anyone can open a pull request in a public repository. One that comes from a copy that the user cannot change never counts as ready, and Skipper does not merge it. Agents can only add pull requests of their project's own repositories.
+
+About once a minute it asks GitHub whether a pull request or its checks changed. Those requests do not count towards the user's limit when nothing did. Only after a change does it read the whole pull request, which counts.
 
 Some changes do not show in the free requests, such as a comment that is resolved. So it also reads in full every minute while there are open comments or GitHub is still deciding, and otherwise every ten minutes.
 
-A pull request is ready to merge when GitHub allows it, all checks have passed, also those that are not required, no review stands in the way and no comments are open. Skipper merges only on the user's command, and only the commit the user saw. It refuses when the pull request is not ready, because GitHub lets administrators merge past its rules.
+A pull request is ready to merge when GitHub allows it, all checks have passed, also those that are not required, no review stands in the way and no comments are open. Skipper merges only on the user's command, and only the commit the user saw. It refuses when the pull request is not ready, because GitHub lets administrators merge past its rules. If the server is stopped before it could merge, it does so within two minutes of the command or not at all.
 
 To see what Skipper makes of a real one:
 
