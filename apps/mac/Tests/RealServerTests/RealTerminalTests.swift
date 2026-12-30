@@ -72,7 +72,8 @@ private final class Screen {
         try await wait(for: "the terminal") { session.overview.terminals[id] != nil }
         let screen = Screen(session, id, columns: 80, rows: 24)
         try await wait(for: "the prompt") { screen.rows.contains { !$0.isEmpty } }
-        screen.type("vim -u NONE lines.txt\r")
+        // Typed after leaving vim, "exit" can end up in vim, which has not quit yet.
+        screen.type("vim -u NONE lines.txt; exit\r")
         try await wait(for: "vim") { screen.rows.first == "line 1" }
 
         server.kill()
@@ -93,7 +94,6 @@ private final class Screen {
         }
 
         screen.type(":q!\r")
-        screen.type("exit\r")
         try await wait(for: "the shell to end") {
             if case .exited = session.overview.terminals[id]?.state { true } else { false }
         }
