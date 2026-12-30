@@ -18,6 +18,7 @@ use tokio_tungstenite::tungstenite::{Bytes, Message};
 use tracing::{error, info};
 
 use crate::access::random_text;
+use crate::changes;
 use crate::listener::Socket;
 use crate::runner::Server;
 use crate::store::Tx;
@@ -450,6 +451,24 @@ impl SignedIn {
                         error!("a query failed: {error:#}");
                         QueryOutcome::Failed(internal_failure())
                     }),
+                })
+            });
+            return Ok(Ok(()));
+        }
+        if matches!(call.query, Query::ChangedFiles(_) | Query::FileChange(_)) {
+            let server = self.connection.server.clone();
+            if !server.store.read(|tx| tx.is_paired(&self.device))? {
+                return Ok(Err(RefusedReason::DeviceRemoved));
+            }
+            self.slow.spawn(async move {
+                let outcome = changes::answer(&server, &call.query).await;
+                let outcome = outcome.unwrap_or_else(|error| {
+                    error!("the changes could not be read: {error:#}");
+                    QueryOutcome::Failed(internal_failure())
+                });
+                ServerMessage::QueryResult(QueryResult {
+                    id: call.id,
+                    outcome,
                 })
             });
             return Ok(Ok(()));
