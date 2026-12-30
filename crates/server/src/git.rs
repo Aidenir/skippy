@@ -105,9 +105,20 @@ pub async fn add_worktree(repository: &Path, folder: &Path, branch: &str) -> Res
         // Without a network, what was fetched last is still a good start.
         let _ = git(repository, &["fetch", "origin"], NETWORK_TIMEOUT).await;
         let head = ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"];
-        if let Ok(main) = git(repository, &head, LOCAL_TIMEOUT).await {
-            start = main;
+        let mut main = git(repository, &head, LOCAL_TIMEOUT).await;
+        if main.is_err() {
+            // Missing when the repository was not cloned but made here.
+            let find = ["remote", "set-head", "origin", "--auto"];
+            let _ = git(repository, &find, NETWORK_TIMEOUT).await;
+            main = git(repository, &head, LOCAL_TIMEOUT).await;
         }
+        let branches = ["for-each-ref", "--count=1", "refs/remotes/origin"];
+        start = match main {
+            Ok(main) => main,
+            // Nothing was ever pushed, so there is only what is here.
+            Err(_) if git(repository, &branches, LOCAL_TIMEOUT).await?.is_empty() => start,
+            Err(_) => bail!("could not find out which branch is the main one of origin"),
+        };
     }
     let path = folder.to_str().context("the path is not valid text")?;
     if folder.exists() {
@@ -226,6 +237,60 @@ mod tests {
                 "{url}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_worktree_starts_from_the_main_branch_of_origin() {
+        let place = tempfile::tempdir().unwrap();
+        let place = place.path();
+        let (origin, here) = (place.join("origin.git"), place.join("here"));
+        let run = async |folder: &Path, arguments: &[&str]| {
+            git(folder, arguments, LOCAL_TIMEOUT).await.unwrap()
+        };
+        let origin_text = origin.to_str().unwrap();
+        run(place, &["init", "-q", "--bare", "-b", "main", origin_text]).await;
+        run(place, &["init", "-q", "-b", "main", "here"]).await;
+        let commit = async |text: &str| {
+            let name = ["-c", "user.name=Test", "-c", "user.email=test@example.com"];
+            let rest = ["commit", "-q", "--allow-empty", "-m", text];
+            run(&here, &[&name[..], &rest[..]].concat()).await;
+            run(&here, &["rev-parse", "HEAD"]).await
+        };
+        let first = commit("first").await;
+        run(&here, &["remote", "add", "origin", origin_text]).await;
+
+        // Nothing was pushed yet.
+        let tree = place.join("one");
+        add_worktree(&here, &tree, "one").await.unwrap();
+        assert_eq!(run(&tree, &["rev-parse", "HEAD"]).await, first);
+
+        run(&here, &["push", "-q", "origin", "main"]).await;
+        run(&here, &["checkout", "-q", "-b", "feature"]).await;
+        commit("unrelated").await;
+        // Not every version of git leaves it out.
+        let _ = git(
+            &here,
+            &["remote", "set-head", "origin", "-d"],
+            LOCAL_TIMEOUT,
+        )
+        .await;
+        let tree = place.join("two");
+        add_worktree(&here, &tree, "two").await.unwrap();
+        assert_eq!(run(&tree, &["rev-parse", "HEAD"]).await, first);
+
+        // It cannot be found without origin, and a guess could be wrong.
+        run(
+            &here,
+            &["config", "remote.origin.followRemoteHEAD", "never"],
+        )
+        .await;
+        run(&here, &["remote", "set-head", "origin", "-d"]).await;
+        std::fs::remove_dir_all(&origin).unwrap();
+        assert!(
+            add_worktree(&here, &place.join("three"), "three")
+                .await
+                .is_err()
+        );
     }
 
     #[test]
