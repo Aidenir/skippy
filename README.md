@@ -10,6 +10,7 @@ It is at an early stage and not ready to use.
 | --- | --- |
 | `crates/protocol` | The messages the server and clients exchange, in Rust |
 | `swift/SkipperProtocol` | The same messages as a Swift package, mostly generated |
+| `apps/mac` | The Mac app |
 | `docs/protocol.md` | How the messages fit together |
 | `crates/server` | The server, and a fake agent to try it with |
 | `docs/server.md` | How the server works |
@@ -48,5 +49,16 @@ target/debug/skipper-server --data-dir /tmp/skipper pair   # in another terminal
 The second command prints a link that pairs one device. What the fake agent does depends on the message, such as `count 20`, `permission`, `subagent`, `question`, `shell` or `crash`.
 
 If Claude Code is installed and signed in, the server offers it too. `docs/server.md` says what it may do.
+
+### Mac app
+
+It needs macOS 15 or later and Xcode's command line tools.
+
+```sh
+apps/mac/scripts/build-app.sh                        # makes apps/mac/build/Skipper.app
+swift test --package-path apps/mac
+```
+
+The app can also show example data without any server.
 
 Licensed under the [MIT License](LICENSE).
