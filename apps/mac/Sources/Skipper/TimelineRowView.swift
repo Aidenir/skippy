@@ -252,6 +252,7 @@ private struct ToolCallView: View {
 /// Extra content from an agent or a tool.
 struct BlocksView: View {
     let blocks: [Block]
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         ForEach(blocks.indices, id: \.self) { index in
@@ -267,6 +268,8 @@ struct BlocksView: View {
                         Text("After").font(.system(size: 12)).foregroundStyle(Theme.muted)
                     }
                     CodeView(text: diff.newText)
+                    Button("Open this file") { model.openFile(named: diff.path) }
+                        .buttonStyle(SecondaryButton())
                 }
             case .other(let other):
                 Fold(title: other.kind, symbol: "curlybraces") { CodeView(text: other.json) }

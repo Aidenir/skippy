@@ -20,6 +20,9 @@ shoot() {
 
 shoot chat --example
 shoot terminal --example --run=newTerminal
+shoot files --example --run=showFiles
+shoot file --example --run=showFiles --file=src/gift-cards/balance.ts:9
+shoot file-conflict --example --file=src/gift-cards/balance.ts --conflict
 shoot tasks --example --run=toggleTasks
 shoot needs-you --example --run=showNeedsYou
 shoot new-project --example --run=newProject

@@ -6,7 +6,7 @@ import SwiftUI
 /// Menus and shortcuts read this list, and so will the command palette.
 enum AppAction: String, CaseIterable, Identifiable {
     case newProject, newChat, newTask, rename, pin, archive, stopAgent
-    case newTerminal, closeTerminal
+    case newTerminal, closeTerminal, showFiles, saveFile
     case showNeedsYou, toggleTasks, showAllProjects, showAllChats
     case toggleSidebar, toggleChatSidebar
     case connections, addServer, nextServer, openExample, removeServer
@@ -26,7 +26,7 @@ enum AppAction: String, CaseIterable, Identifiable {
     var menu: Menu {
         switch self {
         case .newProject, .newChat, .newTask, .rename, .pin, .archive, .stopAgent, .newTerminal,
-            .closeTerminal:
+            .closeTerminal, .showFiles, .saveFile:
             .work
         case .showNeedsYou, .toggleTasks, .showAllProjects, .showAllChats, .toggleSidebar,
             .toggleChatSidebar:
@@ -44,6 +44,8 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .stopAgent: KeyboardShortcut(".")
         case .newTerminal: KeyboardShortcut("`", modifiers: .control)
         case .closeTerminal: KeyboardShortcut("w", modifiers: [.command, .shift])
+        case .showFiles: KeyboardShortcut("e", modifiers: [.command, .shift])
+        case .saveFile: KeyboardShortcut("s")
         case .showNeedsYou: KeyboardShortcut("0")
         case .toggleTasks: KeyboardShortcut("t", modifiers: [.command, .shift])
         case .showAllProjects: KeyboardShortcut("p", modifiers: [.command, .shift])
@@ -68,6 +70,8 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .stopAgent: "Stop Agent…"
         case .newTerminal: "New Terminal"
         case .closeTerminal: "Close Terminal…"
+        case .showFiles: "Show Files"
+        case .saveFile: "Save File"
         case .showNeedsYou: "Show Needs You"
         case .toggleTasks: model.showsTasks ? "Show Project Chat" : "Show All Tasks"
         case .showAllProjects: "Show All Projects"
@@ -107,6 +111,8 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .stopAgent: isOnline && model.canStop
         case .newTerminal: isOnline && model.chat != nil
         case .closeTerminal: isOnline && model.frontTerminal != nil
+        case .showFiles: model.chat != nil
+        case .saveFile: isOnline && model.frontDocument?.isEdited == true
         case .nextServer: model.sessions.count > 1
         case .showNeedsYou, .showAllProjects, .showAllChats, .connections, .removeServer:
             model.session != nil
@@ -137,6 +143,8 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .stopAgent: if let chat = model.chat { model.confirmStop(chat) }
         case .newTerminal: if let chat = model.chat { model.openTerminal(beside: chat) }
         case .closeTerminal: if let id = model.frontTerminal { model.confirmClose(id) }
+        case .showFiles: if let chat = model.chat { model.show(.files, in: chat) }
+        case .saveFile: if let document = model.frontDocument { model.save(document) }
         case .showNeedsYou: model.destination = .needsYou
         case .toggleTasks:
             if let project = model.project {

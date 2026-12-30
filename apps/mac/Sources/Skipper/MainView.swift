@@ -98,6 +98,7 @@ struct MainView: View {
                 }
             }
             if model.chat != nil {
+                ToolbarItem(placement: .primaryAction) { actionButton(.showFiles, "folder") }
                 ToolbarItem(placement: .primaryAction) {
                     actionButton(.newTerminal, "terminal")
                         .disabled(!AppAction.newTerminal.isEnabled(in: model))

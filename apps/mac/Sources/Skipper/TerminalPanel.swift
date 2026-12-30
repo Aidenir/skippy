@@ -201,13 +201,13 @@ extension AppModel {
         }
     }
 
-    /// Brings something to the front of a chat's layout, and adds a terminal that is not in it.
+    /// Brings something to the front of a chat's layout, and adds it if it is not in it.
     func show(_ content: PanelContent, in chat: Chat) {
         let layout =
-            if case .terminal(let id) = content {
-                layout(of: chat).adding(terminal: id)
-            } else {
-                layout(of: chat).selecting(content)
+            switch content {
+            case .chat: layout(of: chat).selecting(content)
+            case .terminal(let id): layout(of: chat).adding(terminal: id)
+            case .files, .file: layout(of: chat).adding(file: content)
             }
         preferences.setLayout(layout, for: chat.id)
     }

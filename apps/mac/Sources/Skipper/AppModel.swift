@@ -64,11 +64,14 @@ final class AppModel {
     var drafts: [ChatId: String] = [:]
     /// Takes the keyboard as soon as it is on screen.
     var newTerminal: TerminalId?
+    /// Kept while the app runs, so that nothing is lost when another chat is on screen.
+    @ObservationIgnored var files: [ChatId: ChatFiles] = [:]
     let preferences = Preferences()
 
     @ObservationIgnored private let file = ServerFile.standard
     @ObservationIgnored private var started = false
     @ObservationIgnored private var exampleId: UUID?
+    @ObservationIgnored private var exampleServer: FakeServer?
 
     var session: ServerSession? {
         sessions.first { $0.server.id == selectedServerId }
@@ -143,6 +146,21 @@ final class AppModel {
             AppAction(rawValue: name)?.run(in: self)
             if let page = SettingsPage(rawValue: name) { openSettings(page) }
         }
+        for argument in arguments where argument.hasPrefix("--file=") {
+            openFile(named: String(argument.dropFirst("--file=".count)))
+        }
+        if arguments.contains("--conflict") { await showConflict() }
+    }
+
+    /// Edits the file in front, while an agent changes it too.
+    private func showConflict() async {
+        try? await Task.sleep(for: .seconds(1))
+        guard let document = frontDocument else { return }
+        let text = document.text
+        await exampleServer?.change(
+            file: document.path, to: text.replacing("Math.min", with: "smallest"))
+        document.text = text.replacing("used", with: "spent")
+        await document.save()
     }
 
     private static let connect: TransportFactory = {
@@ -198,6 +216,7 @@ final class AppModel {
         do {
             let example = try await ExampleServer.make()
             exampleId = example.saved.id
+            exampleServer = example.server
             add(example.saved, connect: example.connect)
             selectedServerId = example.saved.id
             pairing = nil
@@ -222,6 +241,7 @@ final class AppModel {
     private func forget(_ session: ServerSession) {
         session.stop()
         sessions.removeAll { $0 === session }
+        files = files.filter { $0.value.session !== session }
         if session.server.id == exampleId { exampleId = nil }
         if selectedServerId == session.server.id {
             selectedServerId = sessions.first?.server.id
@@ -346,9 +366,14 @@ final class AppModel {
 final class Preferences {
     private(set) var pinned: Set<ChatId>
     private var layouts: [ChatId: PanelNode] = [:]
+    /// The path of the app that also opens files.
+    var editor: String? {
+        didSet { UserDefaults.standard.set(editor, forKey: "editor") }
+    }
 
     init() {
         pinned = Set(UserDefaults.standard.stringArray(forKey: "pinnedChats") ?? [])
+        editor = UserDefaults.standard.string(forKey: "editor")
     }
 
     func togglePin(_ id: ChatId) {

@@ -6,7 +6,7 @@ import SkipperProtocol
 @MainActor @Observable
 public final class ChatFiles {
     public let folder: String
-    private var documents: [String: FileDocument] = [:]
+    @ObservationIgnored private var documents: [String: FileDocument] = [:]
     /// Missing until the folder has been read.
     private var contents: [String: FolderState] = [:]
     private var openFolders: Set<String> = [""]
@@ -57,6 +57,16 @@ public final class ChatFiles {
 
     public var unsaved: [FileDocument] {
         documents.values.filter(\.isEdited).sorted { $0.path < $1.path }
+    }
+
+    /// The first of these that is there: the path itself, or the same path in one of the folders.
+    public func find(_ path: String, under folders: [String]) async -> String {
+        if folders.isEmpty { return path }
+        for candidate in [path] + folders.map({ "\($0)/\(path)" }) {
+            let query = ReadFileQuery(place: place, path: candidate)
+            if case .file = await session.ask(.readFile(query)) { return candidate }
+        }
+        return path
     }
 
     // MARK: The list
@@ -139,6 +149,9 @@ public final class FileDocument {
     public private(set) var generation = 0
     /// The line to go to, once.
     public var goesToLine: Int?
+
+    /// The view that edits it, which keeps what can be undone.
+    @ObservationIgnored public var editor: AnyObject?
 
     /// What was last read or saved.
     private var saved: TextFile?

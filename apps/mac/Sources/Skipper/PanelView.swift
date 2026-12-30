@@ -56,14 +56,20 @@ private struct TabGroup: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // A chat alone needs no tab to choose it. A terminal's tab also closes it.
-            if contents.count > 1 || contents.contains(where: \.isTerminal) { tabs }
+            // A chat alone needs no tab to choose it. The other tabs also close what they show.
+            if contents != [.chat] { tabs }
             if contents.indices.contains(selected) {
                 switch contents[selected] {
                 case .chat: ChatView(session: session, chat: chat)
                 case .terminal(let id):
                     if let terminal = session.overview.terminals[id] {
                         TerminalPanel(session: session, terminal: terminal).id(id)
+                    }
+                case .files:
+                    if let files = model.files(of: chat) { FileListPanel(files: files, chat: chat) }
+                case .file(let path):
+                    if let document = model.files(of: chat)?.document(path) {
+                        FilePanel(document: document, chat: chat, session: session).id(path)
                     }
                 }
             }
@@ -82,6 +88,7 @@ private struct TabGroup: View {
                         PanelTab(
                             title: title(content),
                             isSelected: contents.firstIndex(of: content) == selected,
+                            isEdited: isEdited(content),
                             close: closing(content)
                         ) {
                             model.show(content, in: chat)
@@ -107,14 +114,24 @@ private struct TabGroup: View {
     }
 
     private func closing(_ content: PanelContent) -> (() -> Void)? {
-        guard case .terminal(let id) = content else { return nil }
-        return { model.confirmClose(id) }
+        switch content {
+        case .chat: return nil
+        case .terminal(let id): return { model.confirmClose(id) }
+        case .files, .file: return { model.close(content, in: chat) }
+        }
+    }
+
+    private func isEdited(_ content: PanelContent) -> Bool {
+        guard case .file(let path) = content else { return false }
+        return model.files(of: chat)?.document(path).isEdited ?? false
     }
 
     private func title(_ content: PanelContent) -> String {
         switch content {
         case .chat: "Chat"
         case .terminal(let id): session.overview.terminals[id]?.name ?? "Terminal"
+        case .files: "Files"
+        case .file(let path): fileName(path)
         }
     }
 }
@@ -122,6 +139,8 @@ private struct TabGroup: View {
 private struct PanelTab: View {
     let title: String
     let isSelected: Bool
+    /// It has changes that are not saved.
+    let isEdited: Bool
     /// Nil for a chat, which stays.
     let close: (() -> Void)?
     let select: () -> Void
@@ -134,6 +153,10 @@ private struct PanelTab: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
+            if isEdited {
+                Circle().fill(Theme.text).frame(width: 7, height: 7)
+                    .accessibilityElement().accessibilityLabel("Not saved").help("Not saved")
+            }
             if let close {
                 Button("Close \(title)", systemImage: "xmark", action: close)
                     .labelStyle(.iconOnly)
