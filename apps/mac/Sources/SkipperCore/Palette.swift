@@ -162,6 +162,14 @@ extension Overview {
     }
 }
 
+extension SearchText {
+    /// Without the signs that make text bold or code, which mean nothing in a short excerpt.
+    var withoutMarkup: SearchText {
+        SearchText(
+            text: text.replacing("**", with: "").replacing("`", with: ""), matches: matches)
+    }
+}
+
 extension ServerSession {
     /// Looks for what was said in any chat.
     func searchMessages(_ text: String) async -> Result<[PaletteHit], SearchFailure> {
@@ -178,7 +186,7 @@ extension ServerSession {
                             .message(message.chatId, message.itemId, position: message.position),
                             title: overview.name(of: chat), isArchived: chat.archived,
                             updatedAt: result.updatedAt),
-                        excerpt: result.excerpt)
+                        excerpt: result.excerpt?.map(\.withoutMarkup))
                 })
         case .failed(let failure): return .failure(SearchFailure(message: failure.message))
         default: return .success([])

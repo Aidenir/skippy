@@ -70,7 +70,7 @@ private func wait(until condition: () -> Bool) async throws {
                     agentId: "claude", folder: "/work", title: "Zebra", projectId: nil,
                     taskId: nil, settings: nil)))
         guard case .chatCreated(let chat) = created else { throw WaitedTooLong() }
-        session.sendMessage("Which zebras are quaggas?", to: chat.chatId)
+        session.sendMessage("Which **zebras** are `quaggas`?", to: chat.chatId)
         try await wait { session.overview.chats[chat.chatId]?.status == .idle }
 
         let palette = palette(session)
@@ -81,6 +81,8 @@ private func wait(until condition: () -> Bool) async throws {
         // The message arriving does not move what is selected.
         #expect(palette.selection == .chat(chat.chatId))
         #expect(!palette.messages.isEmpty)
+        let excerpts = palette.messages.compactMap { $0.excerpt?.map(\.text).joined() }
+        #expect(excerpts.contains { $0.contains("Which zebras are quaggas?") })
         #expect(palette.messages.allSatisfy { $0.excerpt?.contains { $0.matches } == true })
 
         // Only a message has this word, so nothing is selected until the server has answered.
