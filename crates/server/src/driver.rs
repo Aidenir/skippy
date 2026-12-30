@@ -23,11 +23,10 @@ pub const RECOVERY_TEXT: &str = "You were interrupted because your process ended
 pub trait Driver: Send + Sync {
     fn agent(&self) -> Agent;
 
-    /// How to start the agent. `resume` continues an earlier conversation.
-    fn launch(&self, folder: &str, resume: Option<&str>) -> Launch;
+    fn launch(&self, start: &Start) -> Launch;
 
     /// What a new process is told first, for agents that need more than a command line.
-    fn begin(&self, _folder: &str, _resume: Option<&str>) -> Beginning {
+    fn begin(&self, _start: &Start) -> Beginning {
         Beginning::default()
     }
 
@@ -72,6 +71,46 @@ pub enum Phase {
     Ready,
     /// The agent runs but is of no use, so its process has to end.
     Broken,
+}
+
+/// What an agent is started for.
+#[derive(Debug, Clone, Default)]
+pub struct Start {
+    pub folder: String,
+    /// Continues an earlier conversation.
+    pub resume: Option<String>,
+    /// Missing in a quick chat.
+    pub project: Option<ProjectStart>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProjectStart {
+    /// Goes beside the agent's own instructions, not in place of them.
+    pub instructions: String,
+    /// Folders the agent may read without asking.
+    pub readable: Vec<String>,
+    pub tools: ToolServer,
+}
+
+/// Skipper's own tools, as a server for the Model Context Protocol that the agent starts.
+#[derive(Debug, Clone)]
+pub struct ToolServer {
+    pub program: String,
+    pub arguments: Vec<String>,
+    /// Holds the agent's key, which must not end up in the arguments of a program.
+    pub environment: BTreeMap<String, String>,
+    /// The same in the usual `mcpServers` form, in a file only the user can read.
+    pub file: String,
+}
+
+impl ToolServer {
+    pub fn to_json(&self) -> Value {
+        serde_json::json!({ "mcpServers": { "skipper": {
+            "command": self.program,
+            "args": self.arguments,
+            "env": self.environment,
+        }}})
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

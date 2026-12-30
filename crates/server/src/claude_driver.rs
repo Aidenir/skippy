@@ -11,7 +11,7 @@ use skipper_protocol::{
 };
 
 use crate::claude_output::{State, read};
-use crate::driver::{AgentEvent, Driver, Launch, RECOVERY_TEXT};
+use crate::driver::{AgentEvent, Driver, Launch, ProjectStart, RECOVERY_TEXT, Start};
 use crate::programs::{find_program, version_output};
 
 /// The version this driver was written for and is tested with.
@@ -47,6 +47,67 @@ impl ClaudeDriver {
     }
 }
 
+/// What an agent in a project may do without asking, besides editing files in its folder.
+const ALLOWED_GIT: &[&str] = &[
+    "status",
+    "diff",
+    "log",
+    "show",
+    "add",
+    "commit",
+    "fetch",
+    "push -u origin",
+    "push origin",
+];
+const ALLOWED: &[&str] = &[
+    "mcp__skipper",
+    "Bash(gh pr create *)",
+    "Bash(gh pr view *)",
+    "Bash(gh pr checks *)",
+];
+
+/// Merging is for the user. This stops an agent that forgets that, not one that tries.
+const DENIED_GIT: &[&str] = &[
+    "push --force",
+    "push -f",
+    "push origin main",
+    "push origin master",
+    "push -u origin main",
+    "push -u origin master",
+];
+const DENIED: &[&str] = &["Bash(gh pr merge *)"];
+
+/// The same with and without a folder. A last ` *` also stands for nothing at all.
+fn git_rules(commands: &[&str]) -> impl Iterator<Item = String> {
+    commands.iter().flat_map(|command| {
+        [
+            format!("Bash(git {command} *)"),
+            format!("Bash(git -C * {command} *)"),
+        ]
+    })
+}
+
+fn project_arguments(project: &ProjectStart) -> Vec<String> {
+    let plain = |rules: &[&str]| rules.iter().map(|rule| (*rule).to_owned()).collect();
+    let mut allowed: Vec<String> = plain(ALLOWED);
+    allowed.extend(git_rules(ALLOWED_GIT));
+    let mut denied: Vec<String> = plain(DENIED);
+    denied.extend(git_rules(DENIED_GIT));
+    // Two slashes mean the root of the machine. One would mean the chat's folder.
+    allowed.extend(
+        project
+            .readable
+            .iter()
+            .map(|folder| format!("Read(/{folder}/**)")),
+    );
+    vec![
+        format!("--append-system-prompt={}", project.instructions),
+        format!("--mcp-config={}", project.tools.file),
+        format!("--allowedTools={}", allowed.join(",")),
+        format!("--disallowedTools={}", denied.join(",")),
+    ]
+}
+
 fn line(input: &Value) -> String {
     format!("{input}\n")
 }
@@ -74,7 +135,7 @@ impl Driver for ClaudeDriver {
         }
     }
 
-    fn launch(&self, folder: &str, resume: Option<&str>) -> Launch {
+    fn launch(&self, start: &Start) -> Launch {
         let mut arguments: Vec<String> = [
             "--print",
             "--input-format=stream-json",
@@ -89,8 +150,11 @@ impl Driver for ClaudeDriver {
         ]
         .map(str::to_owned)
         .into();
-        if let Some(resume) = resume {
+        if let Some(resume) = &start.resume {
             arguments.push(format!("--resume={resume}"));
+        }
+        if let Some(project) = &start.project {
+            arguments.extend(project_arguments(project));
         }
         Launch {
             program: self.program().to_string_lossy().into_owned(),
@@ -105,7 +169,7 @@ impl Driver for ClaudeDriver {
             without: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDECODE"]
                 .map(str::to_owned)
                 .into(),
-            folder: folder.to_owned(),
+            folder: start.folder.clone(),
         }
     }
 

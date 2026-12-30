@@ -20,7 +20,7 @@ pub fn random_text() -> Result<String> {
     Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
-fn code_hash(code: &str) -> String {
+pub(crate) fn hash(code: &str) -> String {
     hex(&Sha256::digest(code))
 }
 
@@ -34,7 +34,7 @@ impl Tx<'_> {
         )?;
         self.run(
             "INSERT INTO pairing_codes (hash, expires_at) VALUES (?1, ?2)",
-            params![code_hash(&code), (self.now + CODE_LIFETIME_MS) as i64],
+            params![hash(&code), (self.now + CODE_LIFETIME_MS) as i64],
         )?;
         Ok(code)
     }
@@ -46,7 +46,7 @@ impl Tx<'_> {
         };
         let used = self.run(
             "DELETE FROM pairing_codes WHERE hash = ?1 AND expires_at > ?2",
-            params![code_hash(&pair.code), self.now as i64],
+            params![hash(&pair.code), self.now as i64],
         )?;
         if used == 0 {
             return Ok(None);

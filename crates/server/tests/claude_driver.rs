@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 use skipper_protocol::*;
 use skipper_server::claude_driver::ClaudeDriver;
-use skipper_server::driver::{AgentEvent, Driver};
+use skipper_server::driver::{AgentEvent, Driver, Start};
 
 const DRIVER: ClaudeDriver = ClaudeDriver { program: None };
 
@@ -116,7 +116,11 @@ fn unknown_lines_do_no_harm() {
 
 #[test]
 fn claude_code_runs_unchanged_on_the_users_plan() {
-    let launch = DRIVER.launch("/work", Some("earlier"));
+    let launch = DRIVER.launch(&Start {
+        folder: "/work".into(),
+        resume: Some("earlier".into()),
+        project: None,
+    });
     assert!(launch.arguments.contains(&"--resume=earlier".to_owned()));
     let forbidden = ["--bare", "--dangerously-skip-permissions"];
     for argument in &launch.arguments {
@@ -164,6 +168,6 @@ fn a_relative_program_is_found_from_every_folder() {
         program: Some("./bin/claude".into()),
     };
     let expected = std::env::current_dir().unwrap().join("bin/claude");
-    let program = driver.launch("/work", None).program;
+    let program = driver.launch(&Start::default()).program;
     assert_eq!(std::path::Path::new(&program), expected);
 }
