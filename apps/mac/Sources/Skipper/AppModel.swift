@@ -21,6 +21,7 @@ enum Sheet: Identifiable, Equatable {
     case renameProject(Project)
     case newTask(Project)
     case editTask(ProjectTask)
+    case editMessage(Item, UserMessage)
 
     var id: String {
         switch self {
@@ -30,6 +31,7 @@ enum Sheet: Identifiable, Equatable {
         case .renameProject(let project): project.id
         case .newTask(let project): "newTask-\(project.id)"
         case .editTask(let task): task.id
+        case .editMessage(let item, _): item.id
         }
     }
 }
@@ -61,7 +63,7 @@ final class AppModel {
     var wantsSettings = false
     var showsSidebar = true
     var showsChatSidebar = true
-    var drafts: [ChatId: String] = [:]
+    var drafts: [ChatId: Draft] = [:]
     let preferences = Preferences()
 
     @ObservationIgnored private let file = ServerFile.standard
@@ -254,6 +256,10 @@ final class AppModel {
                 alert = failure.message
             }
         }
+    }
+
+    func changeDraft(in chatId: ChatId, _ change: (inout Draft) -> Void) {
+        change(&drafts[chatId, default: Draft()])
     }
 
     /// Returns what went wrong, if anything.

@@ -17,6 +17,7 @@ struct TasksView: View {
                 heading
                 tasks
                 repositories
+                allowed
             }
             .padding(24)
             .frame(maxWidth: 1100)
@@ -73,6 +74,18 @@ struct TasksView: View {
             }
             .background(Theme.card, in: .rect(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line))
+        }
+    }
+
+    @ViewBuilder private var allowed: some View {
+        let answers = overview.standingAnswers(in: project.id)
+        if !answers.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("What you allowed").font(.system(size: 13, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                StandingAnswerList(answers: answers, overview: overview) { model.takeBack($0) }
+            }
+            .frame(maxWidth: 560)
         }
     }
 

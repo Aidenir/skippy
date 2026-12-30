@@ -23,11 +23,7 @@ struct RequestCard: View {
                     send(.questions(QuestionsAnswer(answers: $0)))
                 }
             case .plan(let plan):
-                Text(plan.text).textSelection(.enabled)
-                HStack {
-                    Button("Start") { send(.plan(PlanAnswer(approved: true, note: nil))) }
-                    Button("Not like this") { send(.plan(PlanAnswer(approved: false, note: nil))) }
-                }
+                PlanView(plan: plan) { send(.plan($0)) }
             }
         }
         .padding(14)
@@ -224,5 +220,32 @@ struct FlowLayout: Layout {
             rowHeight = max(rowHeight, size.height)
         }
         return (frames, CGSize(width: widest, height: y + rowHeight))
+    }
+}
+
+/// The plan an agent proposes before it changes anything.
+private struct PlanView: View {
+    let plan: ProposedPlan
+    let answer: (PlanAnswer) -> Void
+    @State private var note = ""
+
+    var body: some View {
+        RequestTitle(text: "Is this plan all right?")
+        MarkdownView(text: plan.text)
+        TextField("What should change?", text: $note, axis: .vertical)
+            .lineLimit(1...6)
+            .modifier(FieldBox())
+        HStack(spacing: 8) {
+            Button("Go ahead") { answer(PlanAnswer(approved: true, note: words)) }
+                .buttonStyle(PrimaryButton())
+            Button("Change it") { answer(PlanAnswer(approved: false, note: words)) }
+                .buttonStyle(SecondaryButton())
+                .disabled(words == nil)
+        }
+    }
+
+    private var words: String? {
+        let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
     }
 }

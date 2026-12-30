@@ -15,6 +15,7 @@ public struct OutgoingMessage: Identifiable, Equatable, Sendable {
     public let id: CommandId
     public let chatId: ChatId
     public let text: String
+    public let attachments: [Attachment]
     /// Set when the server has saved it. It then shows up as an item.
     public internal(set) var itemId: ItemId?
     public internal(set) var failure: String?
@@ -309,10 +310,14 @@ public final class ServerSession {
     }
 
     /// Shows the message at once and marks it if it could not be sent.
-    public func sendMessage(_ text: String, to chatId: ChatId) {
+    public func sendMessage(
+        _ text: String, attachments: [Attachment] = [], to chatId: ChatId
+    ) {
         let id = UUID().uuidString
-        outgoing.append(OutgoingMessage(id: id, chatId: chatId, text: text))
-        let command = Command.sendMessage(SendMessage(chatId: chatId, text: text, attachments: []))
+        outgoing.append(
+            OutgoingMessage(id: id, chatId: chatId, text: text, attachments: attachments))
+        let command = Command.sendMessage(
+            SendMessage(chatId: chatId, text: text, attachments: attachments.map(\.id)))
         enqueue(CommandCall(id: id, command: command)) { [weak self] outcome in
             self?.finishMessage(id, outcome)
         }

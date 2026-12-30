@@ -48,6 +48,8 @@ struct MainView: View {
                 }
             case .newTask(let project): TaskEditor(projectId: project.id, task: nil)
             case .editTask(let task): TaskEditor(projectId: task.projectId, task: task)
+            case .editMessage(let item, let message):
+                EditMessageView(item: item, message: message)
             }
         }
         .confirming($model.confirmation)

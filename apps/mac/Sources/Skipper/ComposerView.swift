@@ -2,76 +2,150 @@ import AppKit
 import SkipperCore
 import SkipperProtocol
 import SwiftUI
+import UniformTypeIdentifiers
 
+/// Where the user writes: the text, what goes with it, and how the agent should work.
 struct ComposerView: View {
     let session: ServerSession
     let chat: Chat
     @Environment(AppModel.self) private var model
     @State private var height: CGFloat = 20
+    @State private var options = AgentOptions(models: [], commands: [])
+    @State private var completion: Completion?
+    /// What the user closed the list for. It opens again for another word.
+    @State private var closed: Completion?
+    @State private var files: [FoundFile] = []
+    @State private var highlighted = 0
+    @State private var handle = MessageFieldHandle()
+    @State private var isChoosingFiles = false
+    @State private var isTargeted = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            MessageField(text: draft, height: $height, onSend: send)
-                .frame(height: min(max(height, 20), 200))
-                .overlay(alignment: .topLeading) {
-                    if draft.wrappedValue.isEmpty {
-                        Text("Ask about the project, or give it new work")
-                            .font(.system(size: 14))
-                            .foregroundStyle(Theme.muted)
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(true)
-                    }
-                }
-            HStack(spacing: 10) {
-                Circle().fill(Theme.agent(chat.agentId)).frame(width: 7, height: 7)
-                Text(agentName).font(.system(size: 13)).foregroundStyle(Theme.muted)
-                if let context = chat.context, context.sizeTokens > 0 {
-                    let share = Double(context.usedTokens) / Double(context.sizeTokens)
-                    Text("Memory \(Int((share * 100).rounded()))% full")
-                        .font(.system(size: 12)).foregroundStyle(Theme.muted)
-                        .help("How much of what the agent can keep in mind is used")
-                }
-                Spacer()
-                if model.canStop {
-                    round("stop.fill", "Stop the agent", isPrimary: false) {
-                        AppAction.stopAgent.run(in: model)
-                    }
-                }
-                round("arrow.up", "Send", isPrimary: true, action: send)
-                    .disabled(!canSend)
-                    .opacity(canSend ? 1 : 0.4)
-            }
+            if !matches.isEmpty { list }
+            if !draft.attachments.isEmpty { attachments }
+            field
+            controls
         }
         .padding(.init(top: 14, leading: 14, bottom: 10, trailing: 12))
         .background(Theme.card, in: .rect(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.strongLine))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(isTargeted ? Theme.blue : Theme.strongLine)
+        )
+        .dropDestination(for: URL.self) { urls, _ in
+            attach(urls)
+        } isTargeted: {
+            isTargeted = $0 && abilities?.attachments == true
+        }
+        .fileImporter(
+            isPresented: $isChoosingFiles, allowedContentTypes: [.item],
+            allowsMultipleSelection: true
+        ) { result in
+            if case .success(let urls) = result { _ = attach(urls) }
+        }
+        .task(id: "\(chat.id)-\(chat.agentId)-\(session.status == .online)") { await loadOptions() }
+        .task(id: completion) { await findFiles() }
+        .onChange(of: completion) { highlighted = 0 }
     }
 
-    private var agentName: String {
-        session.agents.first { $0.id == chat.agentId }?.name ?? chat.agentId
-    }
-
-    private var draft: Binding<String> {
-        Binding {
-            model.drafts[chat.id] ?? ""
-        } set: {
-            model.drafts[chat.id] = $0
+    private var field: some View {
+        MessageField(
+            text: Binding {
+                draft.text
+            } set: { text in
+                model.changeDraft(in: chat.id) { $0.text = text }
+            }, height: $height, completion: $completion, handle: handle, onSend: send,
+            onKey: take, onPaste: take
+        )
+        .frame(height: min(max(height, 20), 200))
+        .overlay(alignment: .topLeading) {
+            if draft.text.isEmpty {
+                Text(prompt)
+                    .font(.system(size: 14))
+                    .foregroundStyle(Theme.muted)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
     }
 
-    private var message: String {
-        draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    private var prompt: String {
+        let start = chat.projectId == nil ? "Give it some work" : "Ask about the project, or give it new work"
+        return options.commands.isEmpty ? start : "\(start). Type @ for files, / for commands"
     }
+
+    private var controls: some View {
+        HStack(spacing: 10) {
+            if abilities?.attachments == true {
+                Button("Attach files", systemImage: "paperclip") { isChoosingFiles = true }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Theme.muted)
+                    .help("Attach files. You can also paste them or drop them here.")
+            }
+            Circle().fill(Theme.agent(chat.agentId)).frame(width: 7, height: 7)
+            Text(agentName).font(.system(size: 13)).foregroundStyle(Theme.muted)
+            ModelMenu(options: options, settings: chat.settings) { save($0) }
+            if abilities?.planFirst == true {
+                Toggle(
+                    "Plan first",
+                    isOn: Binding {
+                        chat.settings.planFirst
+                    } set: {
+                        save(chat.settings.with(planFirst: $0))
+                    }
+                )
+                .toggleStyle(.checkbox)
+                .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                .help("The agent shows a plan and waits for your yes before it changes anything")
+            }
+            if let context = chat.context, context.sizeTokens > 0 {
+                let share = Double(context.usedTokens) / Double(context.sizeTokens)
+                Text("Memory \(Int((share * 100).rounded()))% full")
+                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    .help("How much of what the agent can keep in mind is used")
+            }
+            Spacer()
+            if model.canStop {
+                round("stop.fill", "Stop the agent", isPrimary: false) {
+                    AppAction.stopAgent.run(in: model)
+                }
+            }
+            round("arrow.up", "Send", isPrimary: true, action: send)
+                .disabled(!canSend)
+                .opacity(canSend ? 1 : 0.4)
+        }
+        .lineLimit(1)
+    }
+
+    private var agent: Agent? { session.agents.first { $0.id == chat.agentId } }
+    private var agentName: String { agent?.name ?? chat.agentId }
+    private var abilities: AgentAbilities? { agent?.abilities }
+    private var draft: Draft { model.drafts[chat.id] ?? Draft() }
 
     private var canSend: Bool {
         if case .stopped = session.status { return false }
-        return !message.isEmpty
+        return draft.canBeSent
     }
 
     private func send() {
         guard canSend else { return }
-        session.sendMessage(message, to: chat.id)
+        session.sendMessage(
+            draft.message, attachments: draft.attachments.map(\.attachment), to: chat.id)
         model.drafts[chat.id] = nil
+    }
+
+    private func save(_ settings: ChatSettings) {
+        model.perform(.editChatSettings(EditChatSettings(chatId: chat.id, settings: settings)))
+    }
+
+    private func loadOptions() async {
+        guard session.status == .online,
+            case .success(let found) = await session.findOptions(for: chat.agentId, in: chat.id),
+            !Task.isCancelled
+        else { return }
+        options = found
     }
 
     private func round(
@@ -88,91 +162,219 @@ struct ComposerView: View {
         .accessibilityLabel(label)
         .help(label)
     }
+
+    // MARK: Files and commands
+
+    private struct Match: Identifiable {
+        let id: String
+        let symbol: String
+        let title: String
+        let detail: String
+        let text: String
+    }
+
+    private var matches: [Match] {
+        guard let completion, completion != closed else { return [] }
+        switch completion.kind {
+        case .file:
+            return files.map { file in
+                Match(
+                    id: file.path, symbol: file.isFolder ? "folder" : "doc", title: file.path,
+                    detail: "", text: Completion.text(for: file))
+            }
+        case .command:
+            return options.commands(matching: completion.query).map { command in
+                Match(
+                    id: command.name, symbol: "slash.circle",
+                    title: ["/\(command.name)", command.argumentHint].compactMap(\.self)
+                        .joined(separator: " "),
+                    detail: command.description, text: "/\(command.name) ")
+            }
+        }
+    }
+
+    private var list: some View {
+        let matches = matches
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 1) {
+                    ForEach(Array(matches.enumerated()), id: \.element.id) { index, match in
+                        RowButton(isSelected: index == highlighted, action: { insert(match) }) {
+                            Image(systemName: match.symbol)
+                                .foregroundStyle(Theme.muted).frame(width: 16)
+                            Text(match.title).lineLimit(1).truncationMode(.head).layoutPriority(1)
+                            Text(match.detail).foregroundStyle(Theme.muted).lineLimit(1)
+                            Spacer(minLength: 0)
+                        }
+                    }
+                }
+            }
+            .frame(height: min(CGFloat(matches.count) * 32, 200))
+            .onChange(of: highlighted) {
+                if matches.indices.contains(highlighted) {
+                    proxy.scrollTo(matches[highlighted].id)
+                }
+            }
+        }
+        .font(.system(size: 13))
+        .padding(.bottom, 8)
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line).frame(height: 1) }
+    }
+
+    private func take(_ key: MessageFieldKey) -> Bool {
+        let matches = matches
+        guard !matches.isEmpty else { return false }
+        switch key {
+        case .up: highlighted = max(highlighted - 1, 0)
+        case .down: highlighted = min(highlighted + 1, matches.count - 1)
+        case .choose:
+            guard matches.indices.contains(highlighted) else { return false }
+            insert(matches[highlighted])
+        case .close: closed = completion
+        }
+        return true
+    }
+
+    private func insert(_ match: Match) {
+        guard let completion else { return }
+        handle.replace(completion.range, with: match.text)
+        handle.focus()
+    }
+
+    private func findFiles() async {
+        guard let completion, completion.kind == .file else { return files = [] }
+        // Waits for a pause in the typing.
+        try? await Task.sleep(for: .milliseconds(120))
+        if Task.isCancelled { return }
+        let found = await session.findFiles(completion.query, in: chat.id)
+        if !Task.isCancelled { files = found }
+    }
+
+    // MARK: Attachments
+
+    private var attachments: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 8) {
+                ForEach(draft.attachments) { file in
+                    AttachmentChip(attachment: file.attachment, state: file.state) {
+                        model.changeDraft(in: chat.id) { draft in
+                            draft.attachments.removeAll { $0.id == file.id }
+                        }
+                    }
+                }
+            }
+        }
+        .scrollIndicators(.never)
+    }
+
+    /// Long text makes the message hard to read, so it goes along as a file.
+    private static let longestPaste = 5000
+
+    private func take(_ pasteboard: NSPasteboard) -> Bool {
+        guard abilities?.attachments == true else { return false }
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        if let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL],
+            !urls.isEmpty
+        {
+            return attach(urls)
+        }
+        if let text = pasteboard.string(forType: .string) {
+            guard text.count > Self.longestPaste else { return false }
+            attach(Data(text.utf8), name: "Pasted text.txt", type: .plainText)
+            return true
+        }
+        guard let image = NSImage(pasteboard: pasteboard), let tiff = image.tiffRepresentation,
+            let data = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+        else { return false }
+        attach(data, name: "Pasted image.png", type: .png)
+        return true
+    }
+
+    private func attach(_ urls: [URL]) -> Bool {
+        guard abilities?.attachments == true else { return false }
+        for url in urls {
+            let isOpen = url.startAccessingSecurityScopedResource()
+            defer { if isOpen { url.stopAccessingSecurityScopedResource() } }
+            let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard values?.isRegularFile == true else {
+                model.alert = "“\(url.lastPathComponent)” is not a file. Type @ to point at a folder."
+                continue
+            }
+            // Looks at the size first, because a huge file would fill the memory.
+            guard let size = values?.fileSize, size <= ServerSession.largestAttachment else {
+                model.alert = "“\(url.lastPathComponent)” is larger than 20 MB."
+                continue
+            }
+            do {
+                attach(
+                    try Data(contentsOf: url), name: url.lastPathComponent,
+                    type: UTType(filenameExtension: url.pathExtension) ?? .data)
+            } catch {
+                model.alert = "“\(url.lastPathComponent)” could not be read."
+            }
+        }
+        return true
+    }
+
+    private func attach(_ data: Data, name: String, type: UTType) {
+        guard data.count <= ServerSession.largestAttachment else {
+            model.alert = "“\(name)” is larger than 20 MB."
+            return
+        }
+        let file = DraftAttachment(
+            name: name, mimeType: type.preferredMIMEType ?? "application/octet-stream", data: data)
+        model.changeDraft(in: chat.id) { $0.attachments.append(file) }
+        Task {
+            let failure = await session.upload(data, as: file.attachment)
+            model.changeDraft(in: chat.id) { draft in
+                guard let index = draft.attachments.firstIndex(where: { $0.id == file.id })
+                else { return }
+                draft.attachments[index].state = failure.map { .failed($0) } ?? .ready
+            }
+        }
+    }
 }
 
-/// A text field that grows. Return sends, and Shift-Return or Option-Return starts a new line.
-///
-/// AppKit's text view leaves Return to the input method while it composes a character, which
-/// a key handler in SwiftUI would take away.
-private struct MessageField: NSViewRepresentable {
-    @Binding var text: String
-    @Binding var height: CGFloat
-    let onSend: () -> Void
+/// Chooses the model and the effort. Hidden when the agent offers no choice.
+struct ModelMenu: View {
+    let options: AgentOptions
+    let settings: ChatSettings
+    let choose: (ChatSettings) -> Void
 
-    func makeCoordinator() -> Coordinator { Coordinator(self) }
-
-    func makeNSView(context: Context) -> NSScrollView {
-        let scroll = NSTextView.scrollableTextView()
-        scroll.drawsBackground = false
-        scroll.hasVerticalScroller = true
-        scroll.autohidesScrollers = true
-        guard let view = scroll.documentView as? NSTextView else { return scroll }
-        view.delegate = context.coordinator
-        view.drawsBackground = false
-        view.isRichText = false
-        view.allowsUndo = true
-        view.font = .systemFont(ofSize: 14)
-        view.textColor = NSColor(Theme.text)
-        view.insertionPointColor = NSColor(Theme.text)
-        view.textContainerInset = .zero
-        view.textContainer?.lineFragmentPadding = 0
-        // Agents get what was typed, so quotes and dashes stay plain.
-        view.isAutomaticQuoteSubstitutionEnabled = false
-        view.isAutomaticDashSubstitutionEnabled = false
-        view.setAccessibilityLabel("Message")
-        view.postsFrameChangedNotifications = true
-        context.coordinator.watch(view)
-        Task { view.window?.makeFirstResponder(view) }
-        return scroll
-    }
-
-    func updateNSView(_ scroll: NSScrollView, context: Context) {
-        context.coordinator.field = self
-        guard let view = scroll.documentView as? NSTextView, view.string != text else { return }
-        view.string = text
-        context.coordinator.measure(view)
-    }
-
-    @MainActor final class Coordinator: NSObject, NSTextViewDelegate {
-        var field: MessageField
-
-        init(_ field: MessageField) {
-            self.field = field
-        }
-
-        func watch(_ view: NSTextView) {
-            NotificationCenter.default.addObserver(
-                self, selector: #selector(frameChanged), name: NSView.frameDidChangeNotification,
-                object: view)
-        }
-
-        @objc private func frameChanged(_ notification: Notification) {
-            if let view = notification.object as? NSTextView { measure(view) }
-        }
-
-        func textDidChange(_ notification: Notification) {
-            guard let view = notification.object as? NSTextView else { return }
-            field.text = view.string
-            measure(view)
-        }
-
-        func measure(_ view: NSTextView) {
-            guard let container = view.textContainer, let layout = view.layoutManager
-            else { return }
-            layout.ensureLayout(for: container)
-            let height = ceil(layout.usedRect(for: container).height)
-            // This can run while SwiftUI is updating, when state must not change.
-            Task { if field.height != height { field.height = height } }
-        }
-
-        func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
-            guard selector == #selector(NSResponder.insertNewline) else { return false }
-            if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
-                view.insertNewlineIgnoringFieldEditor(nil)
-            } else {
-                field.onSend()
+    var body: some View {
+        if let summary = options.summary(of: settings) {
+            Menu(summary) {
+                Picker(
+                    "Model",
+                    selection: Binding {
+                        options.model(for: settings)?.id
+                    } set: { id in
+                        choose(settings.with(options.models.first { $0.id == id }))
+                    }
+                ) {
+                    ForEach(options.models, id: \.id) { Text($0.name).tag(Optional($0.id)) }
+                }
+                .pickerStyle(.inline)
+                if let model = options.model(for: settings), !model.effortLevels.isEmpty {
+                    Picker(
+                        "Effort",
+                        selection: Binding {
+                            settings.effort ?? model.defaultEffort
+                        } set: {
+                            choose(settings.with(effort: $0))
+                        }
+                    ) {
+                        ForEach(model.effortLevels, id: \.self) {
+                            Text($0.capitalized).tag(Optional($0))
+                        }
+                    }
+                    .pickerStyle(.inline)
+                }
             }
-            return true
+            .menuStyle(.borderlessButton)
+            .font(.system(size: 13))
+            .fixedSize()
+            .help("Model and effort, from the next message")
         }
     }
 }

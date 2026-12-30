@@ -217,6 +217,12 @@ extension FakeServer {
                 BackgroundShell(
                     command: "npm run dev", status: .running,
                     output: "Ready on http://localhost:3000\n", exitCode: nil)))
+        let words = add(said("You can merge everything in this project."))
+        let answer = give(
+            .merge, .project(project), allowed: true,
+            words: UsersWords(
+                chatId: chat, itemId: words.id, text: "You can merge everything in this project."))
+        _ = add(.standingAnswer(StandingAnswerNote(answer: answer, removed: false)))
         ask(
             .permission(
                 Permission(

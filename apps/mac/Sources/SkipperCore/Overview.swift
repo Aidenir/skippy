@@ -14,6 +14,7 @@ public struct Overview: Sendable, Equatable {
     public private(set) var worktrees: [WorktreeId: Worktree] = [:]
     public private(set) var planLimits: [AgentId: PlanLimits] = [:]
     public private(set) var services: [ServiceId: Service] = [:]
+    public private(set) var standingAnswers: [StandingAnswerId: StandingAnswer] = [:]
     public private(set) var settings = ServerSettings(
         startFolder: nil, defaultAgentId: nil, agentDefaults: [])
 
@@ -36,6 +37,7 @@ public struct Overview: Sendable, Equatable {
         worktrees = byId(snapshot.worktrees, \.id)
         planLimits = byId(snapshot.planLimits, \.agentId)
         services = byId(snapshot.services, \.id)
+        standingAnswers = byId(snapshot.standingAnswers, \.id)
         settings = snapshot.settings
     }
 
@@ -56,10 +58,10 @@ public struct Overview: Sendable, Equatable {
         case .planLimits(let limits): planLimits[limits.agentId] = limits
         case .service(let service): services[service.id] = service
         case .settings(let settings): self.settings = settings
+        case .standingAnswer(let answer): standingAnswers[answer.id] = answer
+        case .standingAnswerRemoved(let gone): standingAnswers[gone.standingAnswerId] = nil
         // The app does not show these yet, or a `Timeline` does.
-        case .item, .itemRemoved, .textAppended, .terminal, .decision, .webPage, .standingAnswer,
-            .standingAnswerRemoved:
-            break
+        case .item, .itemRemoved, .textAppended, .terminal, .decision, .webPage: break
         }
     }
 

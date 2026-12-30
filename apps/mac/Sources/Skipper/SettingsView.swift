@@ -123,17 +123,61 @@ private struct GeneralSettings: View {
                     ForEach(session.agents, id: \.id) { Text($0.name).tag($0.id) }
                 }
                 .fixedSize()
+                ForEach(session.agents, id: \.id) { AgentDefaultsRow(agent: $0, session: session, save: save) }
+            }
+            let answers = session.overview.otherStandingAnswers
+            if !answers.isEmpty {
+                CardBox {
+                    Text("What you allowed").font(.system(size: 14, weight: .semibold))
+                    StandingAnswerList(answers: answers, overview: session.overview) { answer in
+                        perform(
+                            .removeStandingAnswer(
+                                RemoveStandingAnswer(standingAnswerId: answer.id)))
+                    }
+                }
             }
         }
         .disabled(session.status != .online)
         .onAppear { folder = settings.startFolder ?? "" }
     }
 
-    private func save(_ edit: EditSettings) {
+    private func save(_ edit: EditSettings) { perform(.editSettings(edit)) }
+
+    private func perform(_ command: Command) {
         Task {
             failure = nil
-            if case .failed(let problem) = await session.perform(.editSettings(edit)) {
+            if case .failed(let problem) = await session.perform(command) {
                 failure = problem.message
+            }
+        }
+    }
+}
+
+/// The model and effort that new chats with an agent begin with.
+private struct AgentDefaultsRow: View {
+    let agent: Agent
+    let session: ServerSession
+    let save: (EditSettings) -> Void
+    @State private var options = AgentOptions(models: [], commands: [])
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle().fill(Theme.agent(agent.id)).frame(width: 7, height: 7)
+            Text(agent.name)
+            if options.models.isEmpty {
+                Text("Uses its own model").foregroundStyle(Theme.muted)
+            } else {
+                ModelMenu(options: options, settings: session.defaults(for: agent.id)) { settings in
+                    let defaults = AgentDefaults(agentId: agent.id, settings: settings)
+                    save(EditSettings(startFolder: nil, defaultAgentId: nil, agentDefaults: defaults))
+                }
+            }
+        }
+        .font(.system(size: 13))
+        .task(id: session.status) {
+            guard session.status == .online else { return }
+            if case .success(let found) = await session.findOptions(for: agent.id) {
+                options = found
             }
         }
     }
