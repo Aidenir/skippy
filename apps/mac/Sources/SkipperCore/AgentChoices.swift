@@ -7,13 +7,14 @@ extension AgentOptions {
         return models.first(where: \.isDefault)
     }
 
-    /// Such as "Opus, high". Nil when the agent has no models to choose from.
+    /// Such as "Opus, high" or "Opus, high, fast". Nil when the agent has no models to choose from.
     public func summary(of settings: ChatSettings) -> String? {
         guard !models.isEmpty else { return nil }
         let model = model(for: settings)
         let name = model?.name ?? settings.model ?? "Default model"
-        guard let effort = settings.effort ?? model?.defaultEffort else { return name }
-        return "\(name), \(effort)"
+        let isFast = settings.fast == true && model?.supportsFast == true
+        return [name, settings.effort ?? model?.defaultEffort, isFast ? "fast" : nil]
+            .compactMap(\.self).joined(separator: ", ")
     }
 
     /// The commands that match what was typed after the slash. Names that start with it go first.
@@ -28,19 +29,24 @@ extension AgentOptions {
 }
 
 extension ChatSettings {
-    /// Another model may not have the same effort levels.
+    /// Another model may not have the same effort levels, or no fast mode.
     public func with(_ model: Model?) -> ChatSettings {
         let keepsEffort = effort.map { model?.effortLevels.contains($0) ?? false } ?? false
         return ChatSettings(
-            model: model?.id, effort: keepsEffort ? effort : nil, planFirst: planFirst)
+            model: model?.id, effort: keepsEffort ? effort : nil, planFirst: planFirst,
+            fast: fast == true && model?.supportsFast == true)
     }
 
     public func with(effort: String?) -> ChatSettings {
-        ChatSettings(model: model, effort: effort, planFirst: planFirst)
+        ChatSettings(model: model, effort: effort, planFirst: planFirst, fast: fast)
     }
 
     public func with(planFirst: Bool) -> ChatSettings {
-        ChatSettings(model: model, effort: effort, planFirst: planFirst)
+        ChatSettings(model: model, effort: effort, planFirst: planFirst, fast: fast)
+    }
+
+    public func with(fast: Bool) -> ChatSettings {
+        ChatSettings(model: model, effort: effort, planFirst: planFirst, fast: fast)
     }
 }
 
@@ -66,6 +72,6 @@ extension ServerSession {
     /// What new chats with an agent begin with.
     public func defaults(for agentId: AgentId) -> ChatSettings {
         overview.settings.agentDefaults.first { $0.agentId == agentId }?.settings
-            ?? ChatSettings(model: nil, effort: nil, planFirst: false)
+            ?? ChatSettings(model: nil, effort: nil, planFirst: false, fast: false)
     }
 }

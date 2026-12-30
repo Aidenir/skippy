@@ -163,17 +163,19 @@ import Testing
     #expect(markdownBlocks("```\na | b\n--- | ---\n```") == [.code(language: "", "a | b\n--- | ---")])
 }
 
-@Test func anotherModelKeepsOnlyAnEffortItHas() {
+@Test func anotherModelKeepsOnlyWhatItCanDo() {
     let large = Model(
         id: "large", name: "Large", description: nil, effortLevels: ["low", "high"],
-        defaultEffort: "low", isDefault: true)
+        defaultEffort: "low", isDefault: true, supportsFast: true)
     let small = Model(
         id: "small", name: "Small", description: nil, effortLevels: [], defaultEffort: nil,
-        isDefault: false)
+        isDefault: false, supportsFast: nil)
     let options = AgentOptions(models: [large, small], commands: [])
-    let settings = ChatSettings(model: nil, effort: "high", planFirst: true)
-    #expect(options.summary(of: settings) == "Large, high")
+    let settings = ChatSettings(model: nil, effort: "high", planFirst: true, fast: true)
+    #expect(options.summary(of: settings) == "Large, high, fast")
     #expect(settings.with(large).effort == "high")
-    #expect(settings.with(small) == ChatSettings(model: "small", effort: nil, planFirst: true))
+    #expect(
+        settings.with(small)
+            == ChatSettings(model: "small", effort: nil, planFirst: true, fast: false))
     #expect(options.summary(of: settings.with(small)) == "Small")
 }

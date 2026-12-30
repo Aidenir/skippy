@@ -86,7 +86,7 @@ struct ComposerView: View {
             }
             Circle().fill(Theme.agent(chat.agentId)).frame(width: 7, height: 7)
             Text(agentName).font(.system(size: 13)).foregroundStyle(Theme.muted)
-            ModelMenu(options: options, settings: chat.settings) { save($0) }
+            ModelMenu(agentId: chat.agentId, options: options, settings: chat.settings) { save($0) }
             if abilities?.planFirst == true {
                 Toggle(
                     "Plan first",
@@ -335,8 +335,9 @@ struct ComposerView: View {
     }
 }
 
-/// Chooses the model and the effort. Hidden when the agent offers no choice.
+/// Chooses the model, the effort and fast mode. Hidden when the agent offers no choice.
 struct ModelMenu: View {
+    let agentId: AgentId
     let options: AgentOptions
     let settings: ChatSettings
     let choose: (ChatSettings) -> Void
@@ -370,11 +371,31 @@ struct ModelMenu: View {
                     }
                     .pickerStyle(.inline)
                 }
+                if options.model(for: settings)?.supportsFast == true {
+                    Section(fastCost) {
+                        Toggle(
+                            "Fast mode",
+                            isOn: Binding {
+                                settings.fast == true
+                            } set: {
+                                choose(settings.with(fast: $0))
+                            })
+                    }
+                }
             }
             .menuStyle(.borderlessButton)
             .font(.system(size: 13))
             .fixedSize()
             .help("Model and effort, from the next message")
+        }
+    }
+
+    /// Said next to the switch, because the user pays for it.
+    private var fastCost: String {
+        switch agentId {
+        case "claude": "Billed separately, not from your plan"
+        case "codex": "Uses up your plan sooner"
+        default: "Costs more"
         }
     }
 }

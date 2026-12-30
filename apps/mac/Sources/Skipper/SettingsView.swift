@@ -169,7 +169,7 @@ private struct AgentDefaultsRow: View {
             if options.models.isEmpty {
                 Text("Uses its own model").foregroundStyle(Theme.muted)
             } else {
-                ModelMenu(options: options, settings: session.defaults(for: agent.id)) { settings in
+                ModelMenu(agentId: agent.id, options: options, settings: session.defaults(for: agent.id)) { settings in
                     let defaults = AgentDefaults(agentId: agent.id, settings: settings)
                     save(EditSettings(startFolder: nil, defaultAgentId: nil, agentDefaults: defaults))
                 }

@@ -11,11 +11,11 @@ extension FakeServer {
                 Model(
                     id: "large", name: isClaude ? "Large" : "Deep", description: "For hard work",
                     effortLevels: ["low", "medium", "high"], defaultEffort: "medium",
-                    isDefault: true),
+                    isDefault: true, supportsFast: true),
                 Model(
                     id: "small", name: isClaude ? "Small" : "Quick",
                     description: "Faster, and uses less of the plan", effortLevels: [],
-                    defaultEffort: nil, isDefault: false),
+                    defaultEffort: nil, isDefault: false, supportsFast: false),
             ],
             commands: [
                 AgentCommand(
