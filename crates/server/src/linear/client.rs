@@ -1,4 +1,5 @@
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, RETRY_AFTER};
 use reqwest::redirect::Policy;
@@ -19,9 +20,12 @@ const USUAL_WAIT: Duration = Duration::from_secs(5 * 60);
 const LONGEST_WAIT: Duration = Duration::from_secs(60 * 60);
 
 /// A connection to one Linear workspace, as the user the key belongs to.
+#[derive(Clone)]
 pub struct Linear {
     http: Client,
     endpoint: String,
+    /// Until when Linear wants no more requests, for this one and its clones.
+    quiet_until: Arc<Mutex<Option<Instant>>>,
 }
 
 #[derive(Deserialize)]
@@ -62,6 +66,7 @@ impl Linear {
         Ok(Self {
             http,
             endpoint: endpoint.to_owned(),
+            quiet_until: Arc::default(),
         })
     }
 
@@ -94,6 +99,10 @@ impl Linear {
         query: &str,
         variables: Value,
     ) -> Result<T, LinearError> {
+        let quiet_until = *self.quiet_until();
+        if let Some(until) = quiet_until.filter(|until| *until > Instant::now()) {
+            return Err(LinearError::RateLimited(until - Instant::now()));
+        }
         let response = self
             .http
             .post(&self.endpoint)
@@ -108,11 +117,19 @@ impl Linear {
 
         let errors = answer.as_ref().map_or(&[][..], |answer| &answer.errors);
         if let Some(error) = failure(status, errors, wait) {
+            if let LinearError::RateLimited(wait) = error {
+                *self.quiet_until() = Some(Instant::now() + wait);
+            }
             return Err(error);
         }
         answer
             .and_then(|answer| answer.data)
             .ok_or_else(|| LinearError::Unreachable("the answer made no sense".into()))
+    }
+
+    fn quiet_until(&self) -> MutexGuard<'_, Option<Instant>> {
+        let quiet_until = self.quiet_until.lock();
+        quiet_until.unwrap_or_else(PoisonError::into_inner)
     }
 }
 

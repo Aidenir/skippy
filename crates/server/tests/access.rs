@@ -345,10 +345,7 @@ async fn what_is_not_built_yet_says_so() {
     let server = TestServer::start(5);
     let device = server.pair().await;
     let mut client = server.connect(&device, App::default()).await;
-    let command = Command::ConnectLinear(ConnectLinear {
-        api_key: Secret("example".into()),
-    });
-    let CommandOutcome::Failed(failure) = client.command(command).await else {
+    let CommandOutcome::Failed(failure) = client.command(Command::UpdateServer).await else {
         panic!("it worked");
     };
     assert_eq!(failure.reason, FailureReason::Unsupported);

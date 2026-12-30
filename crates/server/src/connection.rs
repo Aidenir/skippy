@@ -6,12 +6,12 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use skipper_protocol::{
-    ClientMessage, CommandCall, CommandOutcome, CommandResult, Cursor, DeviceId, Failure,
+    ClientMessage, Command, CommandCall, CommandOutcome, CommandResult, Cursor, DeviceId, Failure,
     FailureReason, FilesPlace, Folders, Hello, ListFolderQuery, OLDEST_PROTOCOL_VERSION,
     PROTOCOL_VERSION, Paired, Query, QueryCall, QueryOutcome, QueryResult, ReadFileQuery, Refused,
     RefusedReason, ServerMessage, SignIn, TerminalFrame, Welcome,
 };
-use tokio::sync::OwnedSemaphorePermit;
+use tokio::sync::{OwnedSemaphorePermit, oneshot};
 use tokio::task::JoinSet;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 use tracing::{error, info};
@@ -63,6 +63,7 @@ impl Connection {
             subscribed: false,
             terminals: Attachments::new(),
             slow: JoinSet::new(),
+            linear_done: None,
         }
         .run()
         .await;
@@ -163,6 +164,8 @@ struct SignedIn {
     terminals: Attachments,
     /// Results that take a while.
     slow: JoinSet<ServerMessage>,
+    /// Closes when the last command about Linear is done. The next one waits for it.
+    linear_done: Option<oneshot::Receiver<()>>,
 }
 
 impl SignedIn {
@@ -324,6 +327,32 @@ impl SignedIn {
 
     async fn command(&mut self, call: CommandCall) -> Result<Result<(), RefusedReason>> {
         let server = self.connection.server.clone();
+        if matches!(
+            call.command,
+            Command::ConnectLinear(_) | Command::DisconnectLinear
+        ) {
+            let device = self.device.clone();
+            let (done, linear_done) = oneshot::channel::<()>();
+            let earlier = self.linear_done.replace(linear_done);
+            let id = call.id.clone();
+            // Like other commands, it is finished even if the app hangs up.
+            let running = tokio::spawn(async move {
+                let _done = done;
+                if let Some(earlier) = earlier {
+                    let _ = earlier.await;
+                }
+                server.linear.run_command(&device, &call).await
+            });
+            self.slow.spawn(async move {
+                let outcome = running.await.map_err(Into::into).flatten();
+                let outcome = outcome.unwrap_or_else(|error| {
+                    error!("a command failed: {error:#}");
+                    CommandOutcome::Failed(internal_failure())
+                });
+                ServerMessage::CommandResult(CommandResult { id, outcome })
+            });
+            return Ok(Ok(()));
+        }
         let result = server.store.write(|tx| {
             if !tx.is_paired(&self.device)? {
                 return Ok(None);
@@ -385,6 +414,20 @@ impl SignedIn {
         {
             let place = place.clone();
             return self.file_query(call, &place);
+        }
+        if let Query::FindTickets(query) = call.query {
+            let server = self.connection.server.clone();
+            self.slow.spawn(async move {
+                let outcome = server.linear.find(&query).await;
+                ServerMessage::QueryResult(QueryResult {
+                    id: call.id,
+                    outcome: outcome.unwrap_or_else(|error| {
+                        error!("a query failed: {error:#}");
+                        QueryOutcome::Failed(internal_failure())
+                    }),
+                })
+            });
+            return Ok(Ok(()));
         }
         let device = self.device.clone();
         let sent = self

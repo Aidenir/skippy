@@ -24,6 +24,7 @@ pub mod holder;
 pub mod identity;
 pub mod install;
 pub mod linear;
+pub mod linear_service;
 pub mod link;
 pub mod listener;
 pub mod paths;

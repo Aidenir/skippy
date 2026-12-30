@@ -47,7 +47,14 @@ struct Confirmation {
 @MainActor @Observable
 final class AppModel {
     private(set) var sessions: [ServerSession] = []
-    private(set) var selectedServerId: UUID?
+    private(set) var selectedServerId: UUID? {
+        // What was asked or filled in for the other server must not end up on this one.
+        didSet {
+            guard selectedServerId != oldValue else { return }
+            confirmation = nil
+            sheet = nil
+        }
+    }
     private var destinations: [UUID: Destination] = [:]
 
     /// The pairing screen covers the window while this is set.
@@ -279,8 +286,10 @@ final class AppModel {
     // MARK: Chats
 
     /// Runs a command and shows why if the server says no.
-    func perform(_ command: Command) {
-        guard let session else { return }
+    ///
+    /// It goes to the server on screen, unless the command follows up on another one's answer.
+    func perform(_ command: Command, on other: ServerSession? = nil) {
+        guard let session = other ?? session else { return }
         Task {
             if case .failed(let failure) = await session.perform(command) {
                 alert = failure.message
@@ -289,8 +298,9 @@ final class AppModel {
     }
 
     /// Returns what went wrong, if anything.
-    func createChat(agentId: AgentId, folder: String?, message: String) async -> String? {
-        guard let session else { return nil }
+    func createChat(
+        on session: ServerSession, agentId: AgentId, folder: String?, message: String
+    ) async -> String? {
         let create = CreateChat(
             agentId: agentId, folder: folder, title: nil, projectId: nil, taskId: nil,
             settings: nil)
@@ -324,7 +334,9 @@ final class AppModel {
         guard let session else { return nil }
         switch await session.perform(.createTask(create)) {
         case .taskCreated(let created):
-            if startsNow { perform(.startTask(StartTask(taskId: created.taskId, agentId: nil))) }
+            if startsNow {
+                perform(.startTask(StartTask(taskId: created.taskId, agentId: nil)), on: session)
+            }
             return nil
         case .failed(let failure): return failure.message
         default: return nil

@@ -3,20 +3,20 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use rusqlite::params;
 use skipper_protocol::{
     AgentId, Answer, AnswerRequest, Chat, ChatCreated, ChatId, ChatItems, ChatSettings, ChatStatus,
-    Command, CommandCall, CommandOutcome, CreateChat, Delivery, DeviceId, Devices, Failure,
-    FailureReason, Item, ItemContent, ItemId, MessageSaved, Query, QueryOutcome, RequestContent,
-    RequestState, SendMessage, Sender, UserMessage,
+    Command, CommandCall, CommandId, CommandOutcome, CreateChat, Delivery, DeviceId, Devices,
+    Failure, FailureReason, Item, ItemContent, ItemId, MessageSaved, Query, QueryOutcome,
+    RequestContent, RequestState, SendMessage, Sender, UserMessage,
 };
 
 use crate::driver::Drivers;
 use crate::folders::expand;
 use crate::paths::{DataDir, create_private_dir};
 use crate::projects::no_agent;
-use crate::store::{Tx, new_id};
+use crate::store::{Tx, new_id, to_json};
 
 const MAX_ITEMS: u32 = 200;
 const MAX_TITLE_CHARS: usize = 80;
@@ -53,30 +53,42 @@ impl Tx<'_> {
         drivers: &Drivers,
         dir: &DataDir,
     ) -> Result<(CommandOutcome, Affected)> {
-        let earlier = self.one(
-            "SELECT outcome FROM commands WHERE device_id = ?1 AND id = ?2",
-            [&device.0, &call.id.0],
-        )?;
-        if let Some(outcome) = earlier {
+        if let Some(outcome) = self.earlier_outcome(device, &call.id)? {
             return Ok((outcome, Vec::new()));
         }
         // Saved first, because removing a device also removes its commands.
-        let outcome_json = |outcome: &CommandOutcome| serde_json::to_string(outcome);
-        self.run(
-            "INSERT INTO commands (device_id, id, at, outcome) VALUES (?1, ?2, ?3, ?4)",
-            params![
-                device.0,
-                call.id.0,
-                self.now as i64,
-                outcome_json(&CommandOutcome::Done)?
-            ],
-        )?;
+        self.remember_outcome(device, &call.id, &CommandOutcome::Done)?;
         let (outcome, affected) = self.execute(&call.command, drivers, dir)?;
         self.run(
             "UPDATE commands SET outcome = ?3 WHERE device_id = ?1 AND id = ?2",
-            params![device.0, call.id.0, outcome_json(&outcome)?],
+            params![device.0, call.id.0, to_json(&outcome)?],
         )?;
         Ok((outcome, affected))
+    }
+
+    pub(crate) fn earlier_outcome(
+        &self,
+        device: &DeviceId,
+        command: &CommandId,
+    ) -> Result<Option<CommandOutcome>> {
+        self.one(
+            "SELECT outcome FROM commands WHERE device_id = ?1 AND id = ?2",
+            [&device.0, &command.0],
+        )
+    }
+
+    /// Does nothing if the command has an outcome already.
+    pub(crate) fn remember_outcome(
+        &self,
+        device: &DeviceId,
+        command: &CommandId,
+        outcome: &CommandOutcome,
+    ) -> Result<()> {
+        self.run(
+            "INSERT OR IGNORE INTO commands (device_id, id, at, outcome) VALUES (?1, ?2, ?3, ?4)",
+            params![device.0, command.0, self.now as i64, to_json(outcome)?],
+        )?;
+        Ok(())
     }
 
     pub fn forget_old_commands(&self) -> Result<()> {
@@ -161,8 +173,10 @@ impl Tx<'_> {
             Command::OpenTerminal(command) => Ok((self.open_terminal(command)?, Vec::new())),
             Command::ResizeTerminal(command) => Ok((self.resize_terminal(command)?, Vec::new())),
             Command::CloseTerminal(command) => Ok((self.close_terminal(command)?, Vec::new())),
-            Command::ConnectLinear(_) | Command::DisconnectLinear | Command::UpdateServer => {
-                Ok((not_yet(), Vec::new()))
+            Command::UpdateServer => Ok((not_yet(), Vec::new())),
+            // These wait for Linear, which a transaction must not.
+            Command::ConnectLinear(_) | Command::DisconnectLinear => {
+                bail!("this command does not run in a transaction")
             }
         }
     }
@@ -411,8 +425,8 @@ impl Tx<'_> {
                     has_more,
                 }))
             }
-            Query::FindTickets(query) => self.find_tickets(query),
             Query::Search(query) => self.search(query),
+            Query::FindTickets(_) => bail!("this query does not run in a transaction"),
             // Folders and files are read without the database.
             Query::FindFolders(_)
             | Query::FindFiles(_)
