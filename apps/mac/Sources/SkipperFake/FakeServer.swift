@@ -56,6 +56,7 @@ public actor FakeServer {
     var pullRequests: [PullRequestId: PullRequest] = [:]
     var planLimits: [PlanLimits] = []
     var services: [ServiceId: Service] = [:]
+    var files = FakeFiles()
     var terminals: [TerminalId: FakeTerminal] = [:]
     var settings = ServerSettings(startFolder: nil, defaultAgentId: nil, agentDefaults: [])
     /// What the fake Linear has. A ticket moves to `tickets` when a project uses it.
@@ -244,6 +245,8 @@ public actor FakeServer {
                     }))
         case .findTickets(let query): return findTickets(query.text)
         case .findFolders(let query): return findFolders(query)
+        case .listFolder(let query): return listFolder(query)
+        case .readFile(let query): return readFile(query)
         default: return .failed(Self.notYet)
         }
     }
@@ -287,6 +290,7 @@ public actor FakeServer {
                     id: .linear, state: isConnected ? .connected : .signedOut,
                     account: isConnected ? "you@example.com" : nil))
             return .done
+        case .saveFile(let file): return saveFile(file)
         case .openTerminal(let open): return openTerminal(open)
         case .resizeTerminal(let resize): return resizeTerminal(resize)
         case .closeTerminal(let close): return closeTerminal(close)

@@ -40,6 +40,21 @@ import Testing
         #expect(tabs.keeping { $0 != .chat } == .tabs([one, two], selected: 1))
     }
 
+    @Test func filesGoToTheRightAndTerminalsStayBelow() {
+        let layout = PanelNode.standard.adding(terminal: "one").adding(file: .files)
+            .adding(file: .file("src/a:b.ts"))
+        #expect(layout.front == [.chat, one, .file("src/a:b.ts")])
+        #expect(layout.frontFile == "src/a:b.ts")
+        let left = layout.keeping { $0 != .file("src/a:b.ts") }
+        #expect(left.front == [.chat, one, .files])
+        #expect(left.frontFile == nil)
+        #expect(layout.adding(terminal: "two").front == [.chat, two, .file("src/a:b.ts")])
+        for content in layout.contents {
+            #expect(PanelContent(rawValue: content.rawValue) == content)
+        }
+        #expect(PanelContent(rawValue: "something new") == nil)
+    }
+
     @Test func layoutsAreSavedAndOldOnesStillOpen() throws {
         let layout = PanelNode.standard.adding(terminal: "one")
         let data = try JSONEncoder().encode(layout)

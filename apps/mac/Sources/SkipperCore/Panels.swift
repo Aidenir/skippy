@@ -1,24 +1,35 @@
 import Foundation
 import SkipperProtocol
 
-/// What a panel can show. Changes and tasks join later.
+/// What a panel can show.
 public enum PanelContent: RawRepresentable, Codable, Sendable, Hashable {
     case chat
     case terminal(TerminalId)
+    /// The list of the files in the chat's folder.
+    case files
+    /// Its path in the chat's folder.
+    case file(String)
 
     private static let terminalPrefix = "terminal:"
+    private static let filePrefix = "file:"
 
     /// The way a saved layout writes it.
     public var rawValue: String {
         switch self {
         case .chat: "chat"
         case .terminal(let id): Self.terminalPrefix + id
+        case .files: "files"
+        case .file(let path): Self.filePrefix + path
         }
     }
 
     public init?(rawValue: String) {
         if rawValue == "chat" {
             self = .chat
+        } else if rawValue == "files" {
+            self = .files
+        } else if rawValue.hasPrefix(Self.filePrefix) {
+            self = .file(String(rawValue.dropFirst(Self.filePrefix.count)))
         } else if rawValue.hasPrefix(Self.terminalPrefix) {
             self = .terminal(String(rawValue.dropFirst(Self.terminalPrefix.count)))
         } else {
@@ -28,6 +39,13 @@ public enum PanelContent: RawRepresentable, Codable, Sendable, Hashable {
 
     public var isTerminal: Bool {
         if case .terminal = self { true } else { false }
+    }
+
+    public var isFile: Bool {
+        switch self {
+        case .files, .file: true
+        case .chat, .terminal: false
+        }
     }
 }
 
@@ -77,17 +95,23 @@ extension PanelNode {
         }
     }
 
-    /// The terminal whose tab is in front.
-    public var frontTerminal: TerminalId? {
+    /// What is on screen: the front tab of every panel.
+    public var front: [PanelContent] {
         switch self {
         case .tabs(let contents, let selected):
-            if contents.indices.contains(selected), case .terminal(let id) = contents[selected] {
-                id
-            } else {
-                nil
-            }
-        case .split(_, let children): children.lazy.compactMap(\.node.frontTerminal).first
+            contents.indices.contains(selected) ? [contents[selected]] : []
+        case .split(_, let children): children.flatMap(\.node.front)
         }
+    }
+
+    /// The terminal whose tab is in front.
+    public var frontTerminal: TerminalId? {
+        front.lazy.compactMap { if case .terminal(let id) = $0 { id } else { nil } }.first
+    }
+
+    /// The file whose tab is in front.
+    public var frontFile: String? {
+        front.lazy.compactMap { if case .file(let path) = $0 { path } else { nil } }.first
     }
 
     /// Brings a tab to the front.
@@ -102,21 +126,34 @@ extension PanelNode {
 
     /// Adds a terminal beside the ones already there, or below everything else.
     public func adding(terminal id: TerminalId) -> PanelNode {
-        let content = PanelContent.terminal(id)
-        if contents.contains(content) { return selecting(content) }
-        if let added = addingToTerminals(content) { return added }
-        let below = Child(.tabs([content], selected: 0), weight: 1)
-        return .split(.vertical, [Child(self, weight: 2), below])
+        adding(.terminal(id), to: \.isTerminal, or: .vertical, weight: 2)
     }
 
-    private func addingToTerminals(_ content: PanelContent) -> PanelNode? {
+    /// Adds a file, or the list of them, beside those already there, or right of everything else.
+    public func adding(file content: PanelContent) -> PanelNode {
+        adding(content, to: \.isFile, or: .horizontal, weight: 1)
+    }
+
+    /// The weight is that of what is already there.
+    private func adding(
+        _ content: PanelContent, to isAlike: (PanelContent) -> Bool, or axis: Axis, weight: Double
+    ) -> PanelNode {
+        if contents.contains(content) { return selecting(content) }
+        if let added = adding(content, to: isAlike) { return added }
+        let new = Child(.tabs([content], selected: 0), weight: 1)
+        return .split(axis, [Child(self, weight: weight), new])
+    }
+
+    private func adding(
+        _ content: PanelContent, to isAlike: (PanelContent) -> Bool
+    ) -> PanelNode? {
         switch self {
         case .tabs(let contents, _):
-            guard contents.contains(where: \.isTerminal) else { return nil }
+            guard contents.contains(where: isAlike) else { return nil }
             return .tabs(contents + [content], selected: contents.count)
         case .split(let axis, var children):
             for index in children.indices {
-                if let added = children[index].node.addingToTerminals(content) {
+                if let added = children[index].node.adding(content, to: isAlike) {
                     children[index].node = added
                     return .split(axis, children)
                 }
