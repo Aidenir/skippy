@@ -61,6 +61,21 @@ apps/mac/scripts/build-app.sh                        # makes apps/mac/build/Skip
 swift test --package-path apps/mac
 ```
 
+To use it, with the server on the same Mac:
+
+```sh
+apps/mac/scripts/install.sh
+```
+
+This builds both, puts `Skipper.app` in `/Applications`, starts the server at every login and opens the app to pair it. Run it again to update. To remove it, quit the app and run:
+
+```sh
+launchctl bootout gui/$(id -u)/io.github.aidenir.skipper.server
+rm -r /Applications/Skipper.app ~/Library/LaunchAgents/io.github.aidenir.skipper.server.plist
+```
+
+Your chats stay in `~/.skipper`.
+
 The app can also show example data without any server.
 
 Licensed under the [MIT License](LICENSE).
