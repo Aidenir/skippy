@@ -83,6 +83,8 @@ pub struct Pull {
     pub threads: Vec<Thread>,
     pub checks: Vec<CheckRun>,
     pub statuses: Vec<(&'static str, &'static str)>,
+    /// As GitHub lists them.
+    pub files: Vec<Value>,
 }
 
 #[derive(Clone)]
@@ -151,6 +153,7 @@ impl Default for Pull {
             threads: Vec::new(),
             checks: vec![CheckRun::done("test", "SUCCESS")],
             statuses: Vec::new(),
+            files: Vec::new(),
         }
     }
 }
@@ -359,6 +362,20 @@ impl State {
             ("GET", ["repos", "acme", "app", "pulls", number]) => {
                 let number = number.parse().unwrap();
                 self.pulls.get(&number).map(|pull| pull.rest(number))
+            }
+            ("GET", ["repos", "acme", "app", "pulls", number, "files"]) => {
+                let mut parameters = parameters.split('&');
+                let page = parameters.find_map(|it| it.strip_prefix("page="));
+                let page = page.unwrap().parse::<usize>().unwrap() - 1;
+                let pull = self.pulls.get(&number.parse().unwrap());
+                pull.map(|pull| {
+                    pull.files
+                        .iter()
+                        .skip(page * PAGE)
+                        .take(PAGE)
+                        .cloned()
+                        .collect()
+                })
             }
             ("PUT", ["repos", "acme", "app", "pulls", number, "merge"]) => {
                 return self.merge(number.parse().unwrap(), body);

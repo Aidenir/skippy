@@ -112,6 +112,14 @@ An agent asks for a worktree, and the server makes it inside the task's folder, 
 
 When the task is done or closed and its agents are quiet, the server removes the worktree. If files are not committed or commits are not pushed, it is `kept` instead, with the reason, and checked again every five minutes. Nothing is ever forced. Files that git ignores do go, and the branch stays in the repository.
 
+### Changes
+
+An app can ask for the files that changed and then for one file at a time. `changes.rs` answers without touching the worktree.
+
+- **In a worktree** it is everything since the branch left the main branch: commits, whether pushed or not, and what is not committed, also new files. `git diff` does the work, with a copy of git's index in which new files are noted.
+- **In a pull request** it is what GitHub shows, read with the server's account. The list is read again each time it is asked for, and the contents of its files come from that same answer.
+- A change of more than 512 KB, or in a file of more than 8 MB, is listed but not sent. The same goes for files that are not text. At most 1000 files are listed.
+
 ### Setup commands
 
 A repository can have a command that prepares each new worktree, such as `pnpm install`. Only the user sets it, in the app. It is in `setup.rs`.
@@ -141,13 +149,15 @@ Agents may use git and open pull requests without asking, and "What waits for th
 
 Merging, starting related tickets and a few other things wait for the user, until the user says that they no longer have to. `standing_answers.rs` keeps those lasting answers, each for a chat, a task, a project or the whole server. The narrowest one counts, and without any, Skipper asks.
 
-- **Said in a chat.** The agent passes on what the user wrote, with their exact words. The server accepts it only if those words are in a message that the user sent in that same chat. Text from a ticket, a comment, a file or another agent never counts. The answer appears in the chat with the user's message, and can be undone there.
+- **Said in a chat.** The agent passes on what the user wrote, in whole sentences from their latest message in that same chat. Text from a ticket, a comment, a file or another agent never counts.
+- **Checked by a second model.** `permission_check.rs` starts the chat's agent once more, with a small model, without tools, and without anything to see except that message. Only its plain yes counts, and it gets one try for each message. If it says no, cannot run, or the agent has no such check, the user gets a question that shows their message. A message that could hold pasted text, because it is long, has several lines or quotes something, always leads to a question. The user's no to it is final. Nothing counts while a newer message of the user waits for the agent. Every answer that counts appears in the chat with the user's message, and can be undone there.
+- **Used by the server.** Agents ask Skipper before they push to the main branch or change a branch's rules. `let_through.rs` answers for the user if they have allowed it, and only for the project's own repositories on github.com. A push that could throw commits away or delete a branch always asks. So does anything that goes to GitHub through a program such as `curl`, or through a tool of a connected server. When it is not clear what a command would do, the user still has to look. An agent's own merge always asks.
 - **Taken back.** Once the user has undone an answer, older messages can no longer bring it back.
 - **Agents hear about changes** with the next message they get.
 
-The server cannot tell whether an agent has understood the user correctly, only that the user wrote the words. That is why every answer is shown.
+The second model can be wrong too, for example about text that the user pasted into their message. That is why every answer is shown.
 
-Tickets, terminals, automatic fixes, switching agents, reading changes and search are still being built. Their commands fail with `unsupported`.
+Tickets, terminals, automatic fixes, switching agents and search are still being built. Their commands fail with `unsupported`.
 
 ## Pull requests
 

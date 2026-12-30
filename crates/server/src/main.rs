@@ -11,6 +11,7 @@ use skipper_protocol::{DeviceId, PairingLink};
 use skipper_server::agent_tools;
 use skipper_server::asks_first;
 use skipper_server::background::{self, Service};
+use skipper_server::changes::ReadChanges;
 use skipper_server::claude_driver::{self, ClaudeDriver};
 use skipper_server::codex_driver::{self, CodexDriver};
 use skipper_server::download::{self, RELEASES, Releases};
@@ -330,7 +331,7 @@ async fn run(
     let _lock = dir.lock()?;
     let trial = Trial::begin(&dir)?;
     let reads_plan_limits = agents.reads_plan_limits;
-    let prepared = prepare(dir, addresses, name, agents, linear_url, releases).await;
+    let prepared = prepare(dir, addresses, name, agents, linear_url, releases, github).await;
     if let (Some(trial), Err(error)) = (&trial, &prepared) {
         trial.fail(error);
     }
@@ -354,7 +355,7 @@ async fn run(
     tokio::spawn(look_after_web_pages(server.clone()));
     let linear = server.clone();
     tokio::spawn(async move { linear.linear.run().await });
-    tokio::spawn(github::connect(server.clone(), github));
+    tokio::spawn(github::connect(server.clone()));
 
     let mut terminate = signal(SignalKind::terminate())?;
     tokio::select! {
@@ -372,6 +373,7 @@ async fn prepare(
     agents: Agents,
     linear_url: String,
     releases: String,
+    github: github::Settings,
 ) -> Result<(Arc<Server>, Arc<Identity>, Vec<TcpListener>)> {
     let releases = Releases {
         address: releases,
@@ -438,6 +440,8 @@ async fn prepare(
             program: std::env::current_exe()?,
         },
         runners: Runners::default(),
+        github,
+        read_changes: ReadChanges::default(),
         options: KnownOptions::default(),
     });
     Ok((server, identity, listeners))
