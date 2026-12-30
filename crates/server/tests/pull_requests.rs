@@ -152,6 +152,7 @@ async fn finds_what_an_agent_opened_from_its_worktree() {
     let task = set.task.clone();
     let repository = set.client.app.repositories.values().next().unwrap().clone();
     let worktree = Worktree {
+        setup: None,
         id: WorktreeId("one".into()),
         project_id: set.project.clone(),
         task_id: Some(task.clone()),
@@ -330,6 +331,7 @@ async fn follows_and_merges_a_real_pull_request() {
     };
     let store = Store::open(&server.data_dir().join("skipper.db")).unwrap();
     let worktree = Worktree {
+        setup: None,
         id: WorktreeId("one".into()),
         project_id: project,
         task_id: Some(task_id.clone()),

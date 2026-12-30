@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
-use crate::{ChatId, ItemId, Timestamp, TurnId};
+use crate::{AgentId, Attachment, ChatId, ItemId, StandingAnswerNote, Timestamp, TurnId};
 
 /// One entry in a chat.
 #[typeshare]
@@ -32,6 +32,8 @@ pub enum ItemContent {
     Plan(Plan),
     Subagent(Subagent),
     Shell(BackgroundShell),
+    AgentSwitch(AgentSwitch),
+    StandingAnswer(StandingAnswerNote),
     /// Something Skipper or the agent tells the user, such as a restart.
     Notice(Notice),
     /// Agent output that has no form of its own here yet.
@@ -43,7 +45,19 @@ pub enum ItemContent {
 #[serde(rename_all = "camelCase")]
 pub struct UserMessage {
     pub text: String,
+    pub attachments: Vec<Attachment>,
+    pub sender: Sender,
     pub delivery: Delivery,
+}
+
+/// Who wrote a message to the agent.
+#[typeshare]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Sender {
+    User,
+    /// Skipper itself, such as a task's first message or a failing check.
+    Skipper,
 }
 
 #[typeshare]
@@ -240,6 +254,17 @@ pub enum WorkStatus {
     Failed,
     /// Ended by the user, the agent or a crash.
     Stopped,
+}
+
+/// Another agent took over the chat.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSwitch {
+    pub from: AgentId,
+    pub to: AgentId,
+    /// What the new agent was told about the chat so far.
+    pub brief: String,
 }
 
 #[typeshare]

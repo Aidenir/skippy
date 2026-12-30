@@ -15,7 +15,28 @@ pub struct Worktree {
     pub folder: String,
     pub branch: String,
     pub state: WorktreeState,
+    /// Missing when the repository has no setup command.
+    pub setup: Option<WorktreeSetup>,
     pub created_at: Timestamp,
+}
+
+/// How the repository's setup command went.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "camelCase")]
+pub enum WorktreeSetup {
+    Running,
+    Done,
+    Failed(SetupFailure),
+}
+
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetupFailure {
+    pub message: String,
+    /// The last part of what the command printed.
+    pub output: String,
 }
 
 #[typeshare]

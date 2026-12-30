@@ -22,6 +22,12 @@ struct RequestCard: View {
                 QuestionsView(questions: questions.questions) {
                     send(.questions(QuestionsAnswer(answers: $0)))
                 }
+            case .plan(let plan):
+                Text(plan.text).textSelection(.enabled)
+                HStack {
+                    Button("Start") { send(.plan(PlanAnswer(approved: true, note: nil))) }
+                    Button("Not like this") { send(.plan(PlanAnswer(approved: false, note: nil))) }
+                }
             }
         }
         .padding(14)
