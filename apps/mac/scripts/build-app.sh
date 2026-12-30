@@ -2,10 +2,12 @@
 # Builds build/Skipper.app, with the server in it.
 #
 # It is for this Mac only, unless ARCHS says otherwise, such as "arm64 x86_64".
+# CONFIGURATION=debug builds much faster, for tests.
 set -eu
 cd "$(dirname "$0")/.."
 root=$(cd ../.. && pwd)
 archs=${ARCHS:-$(uname -m)}
+configuration=${CONFIGURATION:-release}
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
 public_key=$(cat "$root/release/public-key.txt")
 
@@ -17,13 +19,19 @@ parts=$(mktemp -d)
 trap 'rm -rf "$parts"' EXIT
 for arch in $archs; do
     target=$(echo "$arch" | sed 's/arm64/aarch64/')-apple-darwin
-    # The version of Rust is pinned, and only has this Mac's own target at first.
-    (cd "$root" && rustup target add "$target" &&
-        cargo build --release --locked --package skipper-server --bin skipper-server \
-            --target "$target")
-    cp "$root/target/$target/release/skipper-server" "$parts/server-$arch"
-    swift build --configuration release --product Skipper --arch "$arch"
-    products=$(swift build --configuration release --arch "$arch" --show-bin-path)
+    # Cargo calls its two profiles dev and release, and the folder of the first one debug.
+    set -- --profile "$(echo "$configuration" | sed 's/debug/dev/')"
+    folder=$root/target
+    if [ "$arch" != "$(uname -m)" ]; then
+        # The version of Rust is pinned, and only has this Mac's own target at first.
+        (cd "$root" && rustup target add "$target")
+        set -- "$@" --target "$target"
+        folder=$folder/$target
+    fi
+    (cd "$root" && cargo build "$@" --locked --package skipper-server --bin skipper-server)
+    cp "$folder/$configuration/skipper-server" "$parts/server-$arch"
+    swift build --configuration "$configuration" --product Skipper --arch "$arch"
+    products=$(swift build --configuration "$configuration" --arch "$arch" --show-bin-path)
     cp "$products/Skipper" "$parts/app-$arch"
 done
 lipo -create "$parts"/server-* -output "$app/Contents/MacOS/skipper-server"
