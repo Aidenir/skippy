@@ -165,11 +165,16 @@ impl Tx<'_> {
         }
         let folder = dir.task(&project.id, &task.id);
         create_private_dir(&folder)?;
-        let mut chat = self.new_chat(&task.title, agent_id, &folder.to_string_lossy());
+        let mut chat = self.new_chat(&task.title, agent_id, &folder.to_string_lossy())?;
         chat.project_id = Some(project.id.clone());
         chat.task_id = Some(task.id.clone());
         self.put_chat(&chat)?;
-        self.add_user_message(chat.clone(), &self.assignment(&task)?, Sender::Skipper)?;
+        self.add_user_message(
+            chat.clone(),
+            &self.assignment(&task)?,
+            Vec::new(),
+            Sender::Skipper,
+        )?;
         self.stop_waiting(&task.id)?;
         Ok((
             CommandOutcome::ChatCreated(skipper_protocol::ChatCreated {

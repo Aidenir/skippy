@@ -322,6 +322,17 @@ fn a_database_from_before_automatic_work_keeps_its_content() {
     };
     assert_eq!(items[0].content, ItemContent::UserMessage(message));
     assert_eq!(snapshot.running_work, items[1..]);
+    // Old messages may hold text from a ticket, so none of them can allow anything.
+    let too_old: u32 = rusqlite::Connection::open(&path)
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM taken_back, items
+             WHERE at > value ->> 'createdAt' AND items.id = 'item-1' AND action IN ('\"merge\"', '\"paidUsage\"')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(too_old, 2);
     // Numbers go on from before, but apps start over.
     assert_eq!(snapshot.cursor.seq, 1);
     assert_ne!(snapshot.cursor.log_id, LogId("log-1".into()));

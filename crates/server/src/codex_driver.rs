@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use skipper_protocol::{
-    Agent, AgentAbilities, AgentId, Answer, ItemId, PermissionKind, PlanLimit, PlanLimitKind,
-    Question, QuestionAnswer, RequestContent,
+    Agent, AgentAbilities, AgentId, Answer, PermissionKind, PlanLimit, PlanLimitKind, Question,
+    QuestionAnswer, RequestContent,
 };
 
 use crate::codex_output::{State, read};
-use crate::driver::{AgentEvent, Beginning, Driver, Launch, Phase, RECOVERY_TEXT, Start};
+use crate::driver::{AgentEvent, Beginning, Driver, Launch, Message, Phase, RECOVERY_TEXT, Start};
 use crate::plan_limits::{LimitsAnswer, LimitsQuestion, is_used_up};
 use crate::programs::{find_program, path_with, version_output};
 
@@ -172,9 +172,10 @@ impl Driver for CodexDriver {
         read(state, line)
     }
 
-    fn message(&self, state: &Value, id: &ItemId, text: &str) -> String {
+    fn message(&self, state: &Value, message: &Message) -> String {
+        let id = message.id;
         let thread = State::load(state).thread;
-        say(&format!("{MESSAGE}{}", id.0), &thread, &id.0, text)
+        say(&format!("{MESSAGE}{}", id.0), &thread, &id.0, message.text)
     }
 
     fn answer(

@@ -4,8 +4,9 @@ mod common;
 
 use common::{App, Client, TestServer};
 use skipper_protocol::{
-    AgentId, ChatId, Command, CommandOutcome, CreateChat, EditSettings, FailureReason,
-    FindFoldersQuery, Folder, Query, QueryOutcome, ServerSettings,
+    AgentDefaults, AgentId, AgentOptionsQuery, ChatId, ChatSettings, Command, CommandOutcome,
+    CreateChat, EditSettings, FailureReason, FindFoldersQuery, Folder, Query, QueryOutcome,
+    ServerSettings,
 };
 
 async fn chat_in(client: &mut Client, folder: Option<&str>) -> CommandOutcome {
@@ -117,4 +118,52 @@ async fn folders_are_suggested() {
         };
         assert_eq!(found.folders, expected, "{text}");
     }
+}
+
+#[tokio::test]
+async fn a_new_chat_begins_with_the_agents_defaults() {
+    let server = TestServer::start(5);
+    let device = server.pair().await;
+    let mut client = server.connect(&device, App::default()).await;
+    let defaults = |agent: &str, plan_first| {
+        Command::EditSettings(EditSettings {
+            start_folder: None,
+            default_agent_id: None,
+            agent_defaults: Some(AgentDefaults {
+                agent_id: AgentId(agent.into()),
+                settings: ChatSettings {
+                    model: Some("large".into()),
+                    effort: None,
+                    plan_first,
+                    fast: true,
+                },
+            }),
+        })
+    };
+    let outcome = client.command(defaults("fake", false)).await;
+    assert_eq!(outcome, CommandOutcome::Done);
+    let chat = client.create_chat(&server, "fake").await;
+    let settings = &client.app.chats[&chat].settings;
+    assert_eq!(settings.model.as_deref(), Some("large"));
+    assert!(settings.fast);
+    // An agent that cannot do it, and one that does not exist.
+    let failed = |outcome| matches!(outcome, CommandOutcome::Failed(_));
+    assert!(failed(client.command(defaults("fake", true)).await));
+    assert!(failed(client.command(defaults("nobody", false)).await));
+}
+
+#[tokio::test]
+async fn an_agent_says_what_it_offers() {
+    let server = TestServer::start(5);
+    let device = server.pair().await;
+    let mut client = server.connect(&device, App::default()).await;
+    let query = Query::AgentOptions(AgentOptionsQuery {
+        agent_id: AgentId("fake".into()),
+        chat_id: None,
+    });
+    let QueryOutcome::AgentOptions(options) = client.query(query).await else {
+        panic!("expected the options");
+    };
+    assert_eq!(options.models.len(), 2);
+    assert_eq!(options.commands[0].name, "count");
 }

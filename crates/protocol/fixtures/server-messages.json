@@ -59,7 +59,8 @@
           "settings": {
             "model": "large",
             "effort": "high",
-            "planFirst": true
+            "planFirst": true,
+            "fast": true
           },
           "folder": "/work/example",
           "status": "needsYou",
@@ -422,7 +423,8 @@
           "settings": {
             "model": "large",
             "effort": "high",
-            "planFirst": true
+            "planFirst": true,
+            "fast": true
           },
           "folder": "/work/example",
           "status": "idle",
@@ -1871,7 +1873,8 @@
               "settings": {
                 "model": "large",
                 "effort": "high",
-                "planFirst": true
+                "planFirst": true,
+                "fast": true
               }
             }
           ]
@@ -2583,7 +2586,8 @@
                 "high"
               ],
               "defaultEffort": "low",
-              "isDefault": true
+              "isDefault": true,
+              "supportsFast": true
             }
           ],
           "commands": [
