@@ -7,6 +7,7 @@ pub mod asks_first;
 pub mod attachments;
 pub mod automatic_work;
 pub mod background;
+pub mod changes;
 pub mod chats;
 pub mod claude_driver;
 mod claude_options;
