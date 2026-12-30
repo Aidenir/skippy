@@ -6,7 +6,7 @@ import SkipperProtocol
 @MainActor @Observable
 public final class ChatFiles {
     public let folder: String
-    @ObservationIgnored private var documents: [String: FileDocument] = [:]
+    @ObservationIgnored private var documents: [String: OpenFile] = [:]
     /// Missing until the folder has been read.
     private var contents: [String: FolderState] = [:]
     private var openFolders: Set<String> = [""]
@@ -44,9 +44,9 @@ public final class ChatFiles {
 
     // MARK: Open files
 
-    public func document(_ path: String) -> FileDocument {
+    public func document(_ path: String) -> OpenFile {
         if let document = documents[path] { return document }
-        let document = FileDocument(path: path, place: place, session: session)
+        let document = OpenFile(path: path, place: place, session: session)
         documents[path] = document
         return document
     }
@@ -55,7 +55,7 @@ public final class ChatFiles {
         documents[path] = nil
     }
 
-    public var unsaved: [FileDocument] {
+    public var unsaved: [OpenFile] {
         documents.values.filter(\.isEdited).sorted { $0.path < $1.path }
     }
 
@@ -120,7 +120,7 @@ public final class ChatFiles {
 
 /// A file that is open in the editor.
 @MainActor @Observable
-public final class FileDocument {
+public final class OpenFile {
     public enum State: Equatable, Sendable {
         case loading
         case text

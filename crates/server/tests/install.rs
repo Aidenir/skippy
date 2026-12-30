@@ -14,7 +14,7 @@ use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use skipper_protocol::*;
 use skipper_server::background::Service;
-use skipper_server::install::{Installer, Outcome};
+use skipper_server::install::{Installer, Outcome, wait_for_other_installer};
 use skipper_server::paths::DataDir;
 
 const SERVER: &str = env!("CARGO_BIN_EXE_skipper-server");
@@ -116,6 +116,7 @@ impl Machine {
             service: &self.service,
             patience: Duration::from_secs(10),
             new_options: false,
+            only_one: wait_for_other_installer(&self.dir).unwrap(),
         }
     }
 
@@ -205,6 +206,7 @@ async fn only_newer_versions_are_installed() {
     installer.new_options = true;
     let restarted = installer.install(&first, false).unwrap();
     assert_eq!(restarted, installed("1.0.0"));
+    drop(installer);
 
     // It starts again when something else stopped it.
     machine.service.stop().unwrap();
@@ -250,6 +252,7 @@ async fn the_next_installer_finishes_what_a_dead_one_left() {
         installer.install(&broken, false).unwrap();
         watching.join().unwrap()
     });
+    drop(installer);
     machine.service.stop().unwrap();
     std::fs::write(machine.dir.database(), "ruined").unwrap();
     std::fs::write(&switch, saved).unwrap();

@@ -4,12 +4,12 @@ import SwiftUI
 
 /// The text of a file, to edit.
 struct FileEditor: NSViewRepresentable {
-    let document: FileDocument
+    let document: OpenFile
     /// These two tell SwiftUI when there is something new to show.
     let generation: Int
     let line: Int?
 
-    init(document: FileDocument) {
+    init(document: OpenFile) {
         self.document = document
         generation = document.generation
         line = document.goesToLine
@@ -47,7 +47,7 @@ final class CodeEditor: NSScrollView, NSTextViewDelegate {
     private let textView: CodeTextView
     private let language: CodeLanguage?
     private let undo = UndoManager()
-    private weak var document: FileDocument?
+    private weak var document: OpenFile?
     private var generation = 0
     private var coloring: Task<Void, Never>?
 
@@ -55,7 +55,7 @@ final class CodeEditor: NSScrollView, NSTextViewDelegate {
     /// Coloring a longer file again after each change would make typing slow.
     private static let longestColored = 300_000
 
-    static func of(_ document: FileDocument) -> CodeEditor {
+    static func of(_ document: OpenFile) -> CodeEditor {
         if let editor = document.editor as? CodeEditor { return editor }
         let editor = CodeEditor(path: document.path, isEditable: true)
         editor.document = document
@@ -124,7 +124,7 @@ final class CodeEditor: NSScrollView, NSTextViewDelegate {
     required init?(coder: NSCoder) { return nil }
 
     /// Shows what the document got from the server, and goes to the line it asks for.
-    func follow(_ document: FileDocument) {
+    func follow(_ document: OpenFile) {
         if generation != document.generation {
             generation = document.generation
             show(document.text)

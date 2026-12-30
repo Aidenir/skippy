@@ -43,7 +43,7 @@ struct PanelView: View {
 /// A tab that is on its way to another place.
 @MainActor @Observable
 final class PanelDrag {
-    static let space = "panels"
+    nonisolated static let space = "panels"
 
     private(set) var area: PanelNode.Panel?
     @ObservationIgnored private var target: PanelNode.Target?

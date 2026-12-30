@@ -15,13 +15,19 @@ var products: [Product] = []
     let system: [Target.Dependency] = [.product(name: "Crypto", package: "swift-crypto")]
 #else
     let system: [Target.Dependency] = []
-    // Draws the terminals.
+    // Draws the terminals. This is 1.21.0, by its commit for the same reason as Sparkle.
     let swiftTerm: Target.Dependency = .product(name: "SwiftTerm", package: "SwiftTerm")
     dependencies.append(
-        .package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.21.0"))
+        .package(
+            url: "https://github.com/migueldeicaza/SwiftTerm",
+            revision: "222bb3b8dfeeb64ebc37873f5564e5fd241fcbb5"))
     let sparkle: Target.Dependency = .product(name: "Sparkle", package: "Sparkle")
+    // 2.11.2, by its commit, because a tag can be moved. The commit has the checksum of
+    // the program that signs releases.
     dependencies.append(
-        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.2"))
+        .package(
+            url: "https://github.com/sparkle-project/Sparkle",
+            revision: "436ee087635f9632a2337e3f8ad0d91a6daeff65"))
     products.append(.executable(name: "Skipper", targets: ["Skipper"]))
     targets += [
         .executableTarget(

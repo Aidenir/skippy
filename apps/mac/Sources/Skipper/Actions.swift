@@ -180,7 +180,7 @@ enum AppAction: String, CaseIterable, Identifiable {
             .resetPanels:
             model.arrange(self)
         case .showFiles: if let chat = model.chat { model.show(.files, in: chat) }
-        case .saveFile: if let document = model.frontDocument { model.save(document) }
+        case .saveFile: if let document = model.frontDocument { model.saveFile(document) }
         case .showNeedsYou: model.destination = .needsYou
         case .toggleTasks:
             if let project = model.project {

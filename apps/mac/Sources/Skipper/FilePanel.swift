@@ -75,7 +75,7 @@ struct FileListPanel: View {
 
 /// A file, to read and edit.
 struct FilePanel: View {
-    let document: FileDocument
+    let document: OpenFile
     let chat: Chat
     let session: ServerSession
     @Environment(AppModel.self) private var model
@@ -84,7 +84,7 @@ struct FilePanel: View {
         VStack(spacing: 0) {
             PanelBar(title: document.path) {
                 if document.state == .text {
-                    Button(document.isSaving ? "Saving…" : "Save") { model.save(document) }
+                    Button(document.isSaving ? "Saving…" : "Save") { model.saveFile(document) }
                         .buttonStyle(SecondaryButton())
                         .disabled(!document.isEdited || document.isSaving)
                         .help("Save this file on the server (⌘S)")
@@ -148,7 +148,7 @@ struct FilePanel: View {
             .accessibilityAddTraits(.isHeader)
     }
 
-    @ViewBuilder private func explain(_ conflict: FileDocument.Conflict) -> some View {
+    @ViewBuilder private func explain(_ conflict: OpenFile.Conflict) -> some View {
         switch conflict {
         case .changed:
             PanelNote(text: "Not saved, because this file changed while you were editing it.") {
@@ -290,7 +290,7 @@ extension AppModel {
     }
 
     /// The file in front of the chat on screen.
-    var frontDocument: FileDocument? {
+    var frontDocument: OpenFile? {
         guard let chat, let path = layout(of: chat).frontFile else { return nil }
         return files(of: chat)?.document(path)
     }
@@ -318,7 +318,7 @@ extension AppModel {
         }
     }
 
-    func save(_ document: FileDocument) {
+    func saveFile(_ document: OpenFile) {
         Task { await document.save() }
     }
 
