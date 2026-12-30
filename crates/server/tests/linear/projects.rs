@@ -482,6 +482,42 @@ async fn a_lost_connection_only_delays() {
 }
 
 #[tokio::test]
+async fn a_task_for_another_ticket_does_not_replace_the_project_ticket() {
+    let mut setting = Setting::new().await;
+    setting.stand_in.add("one", None);
+    setting.stand_in.add("other", None);
+    let project = setting.project_from("one").await;
+    let create = Command::CreateTask(CreateTask {
+        project_id: project,
+        parent_id: None,
+        title: "Other".into(),
+        description: String::new(),
+        ticket_id: Some(id("other")),
+    });
+    setting.client.command(create).await;
+    setting.task("other").await;
+
+    assert_eq!(setting.connect(KEY).await, CommandOutcome::Done);
+    assert_eq!(setting.task("one").await.title, "Title of one");
+    assert_eq!(setting.client.app.tasks.len(), 2);
+}
+
+/// Its tasks stay, and it does not get one of its own on top.
+#[tokio::test]
+async fn a_ticket_that_loses_its_last_subticket_gets_no_task() {
+    let mut setting = Setting::connected().await;
+    setting.stand_in.add("top", None);
+    setting.stand_in.add("one", Some("top"));
+    setting.project_from("top").await;
+    setting.task("one").await;
+    setting.stand_in.delete("one");
+    setting.restart().await;
+    let is_gone = |app: &App| app.tickets[&id("one")].archived;
+    setting.client.until(is_gone).await;
+    assert_eq!(setting.client.app.tasks.len(), 1);
+}
+
+#[tokio::test]
 async fn a_ticket_that_cannot_be_read_stops_nothing() {
     let mut setting = Setting::connected().await;
     setting.stand_in.add("one", None);

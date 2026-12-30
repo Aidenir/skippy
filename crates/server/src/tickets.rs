@@ -244,7 +244,11 @@ impl Tx<'_> {
             return Ok(());
         }
         let mut below: BTreeMap<TicketId, Vec<Ticket>> = BTreeMap::new();
+        let mut children: Vec<TicketId> = Vec::new();
         for ticket in self.tickets()? {
+            if ticket.parent_id.is_some() && ticket.parent_id == project.ticket_id {
+                children.push(ticket.id.clone());
+            }
             if let Some(parent) = &ticket.parent_id
                 && !ticket.archived
             {
@@ -264,8 +268,12 @@ impl Tx<'_> {
             && let Some(ticket) = self.ticket(id)?
         {
             self.name_after_ticket(project, &ticket)?;
-            // Without subtickets, the ticket itself is the one thing to do.
-            if !below.contains_key(id) && tasks.is_empty() {
+            // Without subtickets, the ticket itself is the one thing to do. Tasks for
+            // tickets from elsewhere say nothing about that.
+            let is_covered = tasks.contains_key(id)
+                || below.contains_key(id)
+                || children.iter().any(|child| tasks.contains_key(child));
+            if !is_covered {
                 let task = self.add_task(&project.id, task_for(&ticket, None))?;
                 tasks.insert(id.clone(), task.id);
             }
