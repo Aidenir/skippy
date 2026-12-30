@@ -67,6 +67,28 @@ async fn reads_a_ready_pull_request() {
 }
 
 #[tokio::test]
+async fn the_work_of_strangers_is_never_ready() {
+    for (copy, is_ready_to_merge) in [
+        ((true, Some("ADMIN")), true),
+        // The user opened it, but its owner decides what is in it.
+        ((true, Some("READ")), false),
+        ((false, Some("READ")), false),
+        ((false, Some("WRITE")), false),
+        ((true, None), false),
+    ] {
+        let github = StandIn::start();
+        github.change(1, |it| it.copy = Some(copy));
+        let pull = look(&mut Follower::new(github.gh.clone()), LATER).await;
+        assert_eq!(is_ready(&pull), is_ready_to_merge, "{copy:?}");
+        let method = MergeMethod::Squash;
+        let merged = merge(&github.gh, &address(1), &[], "commit-1", method).await;
+        assert_eq!(merged == Ok(Merge::Merged), is_ready_to_merge, "{copy:?}");
+        let merges = usize::from(is_ready_to_merge);
+        assert_eq!(github.state().merges.len(), merges, "{copy:?}");
+    }
+}
+
+#[tokio::test]
 async fn says_what_is_in_the_way() {
     use MergeBlocker::*;
     assert_eq!(blockers(|it| it.is_draft = true).await, [Draft]);

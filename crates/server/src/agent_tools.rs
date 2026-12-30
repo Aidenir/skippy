@@ -285,11 +285,14 @@ impl Tx<'_> {
                     let example = "https://github.com/owner/repository/pull/12";
                     return done(Err(format!("Give an address such as {example}.")));
                 };
-                // Skipper contacts the address, so an agent cannot name just any.
+                // An agent may have been tricked into naming someone else's.
                 let own = self.project_repositories(&caller.project)?;
                 let mut own = own.iter().filter_map(|own| own.github.as_ref());
-                if repository.host != "github.com" && !own.any(|own| own.host == repository.host) {
-                    let message = "None of the project's repositories is on that GitHub.";
+                if !own.any(|own| {
+                    own.host == repository.host && own.name.eq_ignore_ascii_case(&repository.name)
+                }) {
+                    let message = "That is not in one of the project's repositories. Only the \
+                                   user can add it.";
                     return done(Err(message.into()));
                 }
                 let known = self.known_pull_request(&repository, number)?;

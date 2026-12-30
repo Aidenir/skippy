@@ -8,6 +8,9 @@ query ($owner: String!, $name: String!, $number: Int!, $checks: String, $threads
       title
       state
       isDraft
+      isCrossRepository
+      viewerDidAuthor
+      headRepository { viewerPermission }
       headRefName
       headRefOid
       baseRefName

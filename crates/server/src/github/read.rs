@@ -95,6 +95,10 @@ struct PullRequestNode {
     title: String,
     state: String,
     is_draft: bool,
+    is_cross_repository: bool,
+    viewer_did_author: bool,
+    /// Missing when it was deleted, or when the user may not see it.
+    head_repository: Option<HeadRepository>,
     head_ref_name: String,
     head_ref_oid: String,
     base_ref_name: String,
@@ -105,6 +109,12 @@ struct PullRequestNode {
     latest_opinionated_reviews: Option<Nodes<Review>>,
     review_threads: Page<Thread>,
     status_check_rollup: Option<Rollup>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HeadRepository {
+    viewer_permission: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -224,6 +234,16 @@ impl PullRequestNode {
     }
 
     /// Who reviewed what decides, also where the repository has no rule about reviews.
+    /// Whether someone else decides what is in it. Anyone can open a pull request in a
+    /// public repository, also from a copy that the user cannot change.
+    fn is_from_outside(&self) -> bool {
+        let permission = self.head_repository.as_ref();
+        let permission = permission.and_then(|head| head.viewer_permission.as_deref());
+        let is_own =
+            self.viewer_did_author && matches!(permission, Some("ADMIN" | "MAINTAIN" | "WRITE"));
+        self.is_cross_repository && !is_own
+    }
+
     fn review_blocker(&self) -> Option<MergeBlocker> {
         let reviews = self.latest_opinionated_reviews.as_ref();
         let has = |state: &str| {
@@ -251,6 +271,7 @@ impl RepositoryNode {
         };
         let merge_methods = self.merge_methods();
         let review = node.review_blocker();
+        let is_from_outside = node.is_from_outside();
         let contexts = node
             .status_check_rollup
             .map(|rollup| rollup.contexts.nodes)
@@ -291,7 +312,10 @@ impl RepositoryNode {
             ];
             blockers.extend(reasons.iter().filter(|(is_so, _)| *is_so).map(|it| it.1));
             blockers.extend(review);
-            if node.merge_state_status == "BLOCKED" && blockers.is_empty() {
+            // The user might take it for the work of their own agents, so merging it is left
+            // to GitHub's website.
+            let is_blocked = node.merge_state_status == "BLOCKED" && blockers.is_empty();
+            if is_blocked || is_from_outside {
                 blockers.push(MergeBlocker::OtherRule);
             }
         }

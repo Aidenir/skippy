@@ -60,6 +60,8 @@ pub struct Failure {
 pub struct Pull {
     pub state: &'static str,
     pub is_draft: bool,
+    /// Whether the user opened it, and what they may do in the copy it comes from.
+    pub copy: Option<(bool, Option<&'static str>)>,
     pub branch: String,
     pub owner: String,
     pub commit: String,
@@ -124,6 +126,7 @@ impl Default for Pull {
         Self {
             state: "OPEN",
             is_draft: false,
+            copy: None,
             branch: "topic".into(),
             owner: "acme".into(),
             commit: "commit-1".into(),
@@ -516,6 +519,13 @@ impl Pull {
             "url": url,
             "state": self.state,
             "isDraft": self.is_draft,
+            "isCrossRepository": self.copy.is_some(),
+            "viewerDidAuthor": self.copy.is_none_or(|(is_own, _)| is_own),
+            "headRepository": match self.copy {
+                Some((_, None)) => Value::Null,
+                Some((_, permission)) => json!({ "viewerPermission": permission }),
+                None => json!({ "viewerPermission": "ADMIN" }),
+            },
             "headRefName": self.branch,
             "headRefOid": self.commit,
             "baseRefName": "main",

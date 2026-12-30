@@ -58,6 +58,22 @@ impl Setting {
         }
     }
 
+    /// Adds a repository that is on GitHub as `example/website`.
+    async fn add_website(&mut self) -> String {
+        let folder = repository(Path::new(&self.server.folder()), "on-github");
+        let url = "git@github.com:Example/website.git";
+        git(&folder, &["remote", "set-url", "origin", url]);
+        let add = AddRepository {
+            project_id: self.project.clone(),
+            folder: folder.to_string_lossy().into_owned(),
+        };
+        let outcome = self.client.command(Command::AddRepository(add)).await;
+        assert!(matches!(outcome, CommandOutcome::RepositoryAdded(_)));
+        self.client.until(|app| app.repositories.len() == 1).await;
+        self.trust(true).await;
+        only(&self.client.app.repositories).folder
+    }
+
     async fn add_task(&mut self, title: &str) -> TaskId {
         self.add_subtask(None, title).await
     }
@@ -306,10 +322,14 @@ async fn a_key_only_opens_its_own_project() {
         assert!(result.is_error, "{tool}: {}", result.text);
     }
 
-    // It cannot make Skipper contact any address it likes.
-    let elsewhere = json!({ "url": "https://github.example.com/a/b/pull/1" });
-    let refused = set.tool(&mine, "register_pull_request", elsewhere).await;
-    assert!(refused.is_error);
+    // It cannot bring in the pull requests of strangers, or make Skipper contact any
+    // address it likes.
+    let website = set.add_website().await;
+    for elsewhere in ["github.example.com/example/website", "github.com/a/website"] {
+        let elsewhere = json!({ "url": format!("https://{elsewhere}/pull/1") });
+        let refused = set.tool(&mine, "register_pull_request", elsewhere).await;
+        assert!(refused.is_error);
+    }
 
     // Nor can it take a pull request from another project.
     let url = json!({ "url": "https://github.com/example/website/pull/12" });
@@ -331,8 +351,13 @@ async fn a_key_only_opens_its_own_project() {
     };
     set.client.until_idle(&started.chat_id).await;
     let their_task = set.key(&started.chat_id);
+    let add = AddRepository {
+        project_id: other_project.clone(),
+        folder: website,
+    };
+    set.client.command(Command::AddRepository(add)).await;
     let taken = set.tool(&their_task, "register_pull_request", url).await;
-    assert!(taken.is_error, "{}", taken.text);
+    assert!(taken.text.contains("another project"), "{}", taken.text);
     set.client
         .until(|app| app.tasks[&task].status == TaskStatus::InReview)
         .await;
@@ -391,6 +416,7 @@ async fn a_repeated_call_does_nothing_twice() {
 #[tokio::test]
 async fn a_task_shows_how_it_is_going() {
     let mut set = begin(&[]).await;
+    set.add_website().await;
     let whole = set.add_task("Everything").await;
     let (task, chat) = set.worked_on("Add a form").await;
     let key = set.key(&chat);
