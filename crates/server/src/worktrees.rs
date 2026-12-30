@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use rusqlite::params;
 use skipper_protocol::{
-    Change, ChatStatus, CommandOutcome, FailureReason, KeptWorktree, ProjectTask, RemoveWorktree,
-    Repository, RepositoryTrust, TaskStatus, Worktree, WorktreeFailure, WorktreeId, WorktreeState,
+    Change, ChatStatus, CommandOutcome, FailureReason, GitHubRepository, KeptWorktree, ProjectTask,
+    RemoveWorktree, Repository, RepositoryTrust, TaskStatus, Worktree, WorktreeFailure, WorktreeId,
+    WorktreeState,
 };
 use tracing::error;
 
@@ -33,6 +34,22 @@ impl Tx<'_> {
             "SELECT value FROM worktrees WHERE NOT removed ORDER BY id",
             [],
         )
+    }
+
+    /// The task that works on a branch.
+    pub fn task_of_branch(
+        &self,
+        repository: &GitHubRepository,
+        branch: &str,
+    ) -> Result<Option<ProjectTask>> {
+        for worktree in self.worktrees()? {
+            let here = self.repository(&worktree.repository_id)?;
+            let github = here.and_then(|here| here.github);
+            if worktree.branch == branch && github.as_ref() == Some(repository) {
+                return worktree.task_id.map_or(Ok(None), |id| self.task(&id));
+            }
+        }
+        Ok(None)
     }
 
     pub fn put_worktree(&self, worktree: &Worktree) -> Result<()> {

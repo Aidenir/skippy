@@ -1,10 +1,11 @@
-//! Talks to GitHub through the user's own `gh`, so Skipper never sees a token.
+//! Talks to GitHub through the user's own `gh`. Skipper never stores a token. With more
+//! than one account it only hands `gh` the token that `gh` itself keeps.
 
 use std::ffi::OsString;
 use std::fmt;
 use std::io::ErrorKind;
 use std::path::PathBuf;
-use std::process::Stdio;
+use std::process::{Output, Stdio};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -12,6 +13,7 @@ use skipper_protocol::Timestamp;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
+use crate::programs::find_program;
 use crate::store::now;
 
 const TIMEOUT: Duration = Duration::from_secs(30);
@@ -24,6 +26,14 @@ pub struct Gh {
     pub program: Option<PathBuf>,
     /// Added to the server's own environment.
     pub environment: Vec<(String, OsString)>,
+    /// The account to use, instead of the one that is active in `gh`.
+    pub login: Option<Login>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Login {
+    pub host: String,
+    pub account: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,6 +41,8 @@ pub enum Problem {
     /// `gh` is not installed.
     Missing,
     NotSignedIn,
+    /// GitHub no longer accepts the login that `gh` has.
+    SignInRejected,
     /// GitHub wants no more requests until then.
     Limited {
         until: Timestamp,
@@ -45,18 +57,28 @@ pub enum Problem {
 impl Problem {
     /// Whether every other request would end the same way.
     pub fn is_general(&self) -> bool {
-        !matches!(self, Self::NotFound | Self::Refused(_))
+        match self {
+            Self::Missing | Self::Limited { .. } | Self::Unreachable(_) => true,
+            // A company's own GitHub has a login of its own.
+            Self::NotSignedIn | Self::SignInRejected | Self::NotFound | Self::Refused(_) => false,
+        }
     }
 }
 
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Self::Missing => write!(f, "GitHub's program gh is not installed"),
-            Self::NotSignedIn => write!(f, "gh is not signed in"),
+            Self::Missing => write!(f, "GitHub's program gh is not installed on the server"),
+            Self::NotSignedIn => write!(f, "gh is not signed in on the server"),
+            Self::SignInRejected => {
+                write!(f, "GitHub does not accept the login of gh on the server")
+            }
             Self::Limited { .. } => write!(f, "GitHub's limit for requests is reached"),
             Self::Unreachable(detail) => write!(f, "GitHub cannot be reached: {detail}"),
-            Self::NotFound => write!(f, "GitHub does not show it to this user"),
+            Self::NotFound => write!(
+                f,
+                "GitHub does not show it to the account of gh on the server"
+            ),
             Self::Refused(message) => write!(f, "GitHub refused: {message}"),
         }
     }
@@ -99,6 +121,13 @@ impl Gh {
         response.reply().map(Some)
     }
 
+    /// Whose login is used.
+    pub async fn account(&self, host: &str) -> Result<String, Problem> {
+        let reply = self.get(host, "/user", &[], None).await?;
+        let login = reply.and_then(|reply| Some(reply.body["login"].as_str()?.to_owned()));
+        login.ok_or_else(|| Problem::Refused("it did not say whose login this is".into()))
+    }
+
     pub(super) async fn put(&self, host: &str, path: &str, body: &Value) -> Result<Reply, Problem> {
         let arguments = [
             "--method=PUT".to_owned(),
@@ -136,9 +165,61 @@ impl Gh {
         arguments: &[String],
         body: Option<&Value>,
     ) -> Result<Response, Problem> {
-        let mut child = Command::new(self.program())
-            .args(["api", "--include", "--hostname", host])
-            .args(arguments)
+        let mut command = self.command();
+        command.args(["api", "--include", "--hostname", host]);
+        command.args(arguments);
+        let login = self.login.as_ref().filter(|login| login.host == host);
+        if let Some(login) = login
+            && !self.has_outside_token()
+        {
+            let token = self.token(login).await?;
+            // `gh` looks at the second one for a company's own GitHub.
+            command.env("GH_TOKEN", &token);
+            command.env("GH_ENTERPRISE_TOKEN", &token);
+        }
+        let output = run(command, body).await?;
+        Response::parse(&output.stdout).ok_or_else(|| {
+            if output.status.code() == Some(4) {
+                Problem::NotSignedIn
+            } else {
+                Problem::Unreachable(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+            }
+        })
+    }
+
+    /// Fails when `gh` is not signed in to that account. It never takes another one.
+    async fn token(&self, login: &Login) -> Result<String, Problem> {
+        let mut command = self.command();
+        command.args(["auth", "token", "--hostname", &login.host]);
+        command.args(["--user", &login.account]);
+        let output = run(command, None).await?;
+        let token = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        if output.status.success() && !token.is_empty() {
+            Ok(token)
+        } else {
+            Err(Problem::NotSignedIn)
+        }
+    }
+
+    /// Whether the server was started with a token. It belongs to one account already.
+    pub(super) fn has_outside_token(&self) -> bool {
+        let names = [
+            "GH_TOKEN",
+            "GITHUB_TOKEN",
+            "GH_ENTERPRISE_TOKEN",
+            "GITHUB_ENTERPRISE_TOKEN",
+        ];
+        names.iter().any(|name| {
+            let own = self.environment.iter().find(|(own, _)| own == name);
+            let value = own.map(|(_, value)| value.clone());
+            let value = value.or_else(|| std::env::var_os(name));
+            value.is_some_and(|value| !value.is_empty())
+        })
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(find_program("gh", self.program.as_deref()));
+        command
             .envs(self.environment.iter().map(|(name, value)| (name, value)))
             .env("GH_PROMPT_DISABLED", "1")
             .env("GH_NO_UPDATE_NOTIFIER", "1")
@@ -149,46 +230,28 @@ impl Gh {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|error| match error.kind() {
-                ErrorKind::NotFound => Problem::Missing,
-                _ => Problem::Unreachable(format!("gh did not start: {error}")),
-            })?;
-        let input = child.stdin.take();
-        let finished = async {
-            if let (Some(mut input), Some(body)) = (input, body) {
-                // If gh is gone already, its output says why.
-                let _ = input.write_all(body.to_string().as_bytes()).await;
-            }
-            child.wait_with_output().await
-        };
-        let output = tokio::time::timeout(TIMEOUT, finished)
-            .await
-            .map_err(|_| Problem::Unreachable("it did not answer in time".into()))?
-            .map_err(|error| Problem::Unreachable(error.to_string()))?;
-        Response::parse(&output.stdout).ok_or_else(|| {
-            if output.status.code() == Some(4) {
-                Problem::NotSignedIn
-            } else {
-                Problem::Unreachable(String::from_utf8_lossy(&output.stderr).trim().to_owned())
-            }
-        })
+            .kill_on_drop(true);
+        command
     }
+}
 
-    /// Searched for every time, so that installing it needs no restart.
-    fn program(&self) -> PathBuf {
-        if let Some(program) = &self.program {
-            return program.clone();
+async fn run(mut command: Command, body: Option<&Value>) -> Result<Output, Problem> {
+    let mut child = command.spawn().map_err(|error| match error.kind() {
+        ErrorKind::NotFound => Problem::Missing,
+        _ => Problem::Unreachable(format!("gh did not start: {error}")),
+    })?;
+    let input = child.stdin.take();
+    let finished = async {
+        if let (Some(mut input), Some(body)) = (input, body) {
+            // If gh is gone already, its output says why.
+            let _ = input.write_all(body.to_string().as_bytes()).await;
         }
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        // A server that a service manager started has a short PATH.
-        std::env::split_paths(&path)
-            .chain(["/opt/homebrew/bin".into(), "/usr/local/bin".into()])
-            .map(|folder| folder.join("gh"))
-            .find(|program| program.is_file())
-            .unwrap_or_else(|| "gh".into())
-    }
+        child.wait_with_output().await
+    };
+    tokio::time::timeout(TIMEOUT, finished)
+        .await
+        .map_err(|_| Problem::Unreachable("it did not answer in time".into()))?
+        .map_err(|error| Problem::Unreachable(error.to_string()))
 }
 
 impl Response {
@@ -241,7 +304,7 @@ impl Response {
             || self.header("x-ratelimit-remaining") == Some("0")
             || message.to_ascii_lowercase().contains("rate limit");
         Err(match self.status {
-            401 => Problem::NotSignedIn,
+            401 => Problem::SignInRejected,
             429 => self.limit(),
             403 if is_limit => self.limit(),
             404 => Problem::NotFound,

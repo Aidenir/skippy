@@ -42,6 +42,8 @@ pub struct TestServer {
     delay_ms: u32,
     /// Replaces the environment of the server and its agents.
     environment: Option<Vec<(String, String)>>,
+    /// Where `gh` finds its login. Without it there is none.
+    github: Option<std::path::PathBuf>,
 }
 
 impl TestServer {
@@ -115,6 +117,7 @@ impl TestServer {
             process: None,
             delay_ms,
             environment,
+            github: None,
         }
     }
 
@@ -128,7 +131,16 @@ impl TestServer {
             process: None,
             delay_ms: 0,
             environment: None,
+            github: None,
         }
+    }
+
+    /// With the stand-in for GitHub that has its configuration here.
+    pub fn start_with_github(config: &std::path::Path) -> Self {
+        let mut server = Self::start(5);
+        server.github = Some(config.to_owned());
+        server.restart();
+        server
     }
 
     pub fn data_dir(&self) -> std::path::PathBuf {
@@ -158,6 +170,10 @@ impl TestServer {
             if let Some(path) = std::env::var_os(variable) {
                 program.arg(format!("--{agent}")).arg(path);
             }
+        }
+        self.keep_logins_apart(&mut program);
+        if self.github.is_some() {
+            program.args(["--github-host", "github.localhost", "--github-seconds", "1"]);
         }
         let process = program
             .arg("--data-dir")
@@ -211,16 +227,25 @@ impl TestServer {
     }
 
     pub fn command_line(&self, arguments: &[&str]) -> Option<String> {
-        let output = Program::new(env!("CARGO_BIN_EXE_skipper-server"))
+        let mut program = Program::new(env!("CARGO_BIN_EXE_skipper-server"));
+        self.keep_logins_apart(&mut program);
+        let output = program
             .arg("--data-dir")
             .arg(self.data_dir())
             .args(arguments)
             .output()
             .unwrap();
-        output
-            .status
-            .success()
-            .then(|| String::from_utf8(output.stdout).unwrap())
+        let text = String::from_utf8(output.stdout).unwrap();
+        output.status.success().then(|| text.trim().to_owned())
+    }
+
+    /// The user's own login must not reach the tests.
+    fn keep_logins_apart(&self, program: &mut Program) {
+        let no_login = self.folder.path().join("gh");
+        program.env("GH_CONFIG_DIR", self.github.as_ref().unwrap_or(&no_login));
+        for name in ["GH_TOKEN", "GITHUB_TOKEN"] {
+            program.env_remove(name);
+        }
     }
 
     /// A new pairing link, once the server is up.
@@ -477,6 +502,7 @@ pub struct App {
     pub tasks: BTreeMap<TaskId, ProjectTask>,
     pub worktrees: BTreeMap<WorktreeId, Worktree>,
     pub pull_requests: BTreeMap<PullRequestId, PullRequest>,
+    pub github: Option<Service>,
 }
 
 impl App {
@@ -494,6 +520,8 @@ impl App {
                 self.tasks = by_id(snapshot.tasks, |task| task.id.clone());
                 self.worktrees = by_id(snapshot.worktrees, |worktree| worktree.id.clone());
                 self.pull_requests = by_id(snapshot.pull_requests, |pull| pull.id.clone());
+                let mut services = snapshot.services.into_iter();
+                self.github = services.find(|service| service.id == ServiceId::GitHub);
             }
             ServerMessage::Event(event) => {
                 let cursor = self.cursor.as_mut().unwrap();
@@ -553,6 +581,9 @@ impl App {
             }
             Change::PullRequest(pull) => {
                 self.pull_requests.insert(pull.id.clone(), pull);
+            }
+            Change::Service(service) if service.id == ServiceId::GitHub => {
+                self.github = Some(service);
             }
             // No test looks at these yet.
             _ => {}

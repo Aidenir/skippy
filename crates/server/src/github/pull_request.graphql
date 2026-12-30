@@ -6,7 +6,6 @@ query ($owner: String!, $name: String!, $number: Int!, $checks: String, $threads
     rebaseMergeAllowed
     pullRequest(number: $number) {
       title
-      url
       state
       isDraft
       headRefName
