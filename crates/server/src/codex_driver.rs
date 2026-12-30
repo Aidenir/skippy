@@ -14,7 +14,9 @@ use skipper_protocol::{
 
 use crate::codex_options::Heard;
 use crate::codex_output::{State, read};
-use crate::driver::{AgentEvent, AskOptions, Beginning, Driver, Launch, Message, Phase, Start};
+use crate::driver::{
+    AgentEvent, AskOptions, Beginning, Driver, Judge, Launch, Message, Phase, Start,
+};
 use crate::plan_limits::{LimitsAnswer, LimitsQuestion, is_used_up};
 use crate::programs::{find_program, path_with, version_output};
 
@@ -285,6 +287,11 @@ impl Driver for CodexDriver {
         }
         *heard = json!(parts);
         parts.options()
+    }
+
+    fn judge(&self, instructions: &str, message: &str) -> Option<Judge> {
+        let launch = self.launch(&Start::default());
+        crate::codex_judge::judge(launch, instructions, message)
     }
 
     fn limits_question(&self, folder: &Path) -> Option<LimitsQuestion> {

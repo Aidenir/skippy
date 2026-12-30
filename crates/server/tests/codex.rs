@@ -662,3 +662,56 @@ async fn a_skill_is_a_command() {
     assert!(seen.contains("$greet everyone"));
     assert!(seen.contains("Always say zebra."));
 }
+
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn codex_can_judge_a_message() {
+    let model = Model::start(0).await;
+    let home = tempfile::tempdir().unwrap();
+    // This may have no part in it.
+    let settings = "developer_instructions = \"USERS OWN SETTINGS\"";
+    std::fs::write(home.path().join("config.toml"), settings).unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let driver = CodexDriver {
+        program: std::env::var_os("SKIPPER_TEST_CODEX").map(PathBuf::from),
+    };
+    let instructions = "Judge \"this\".\nAnswer with one word: YES or NO.";
+    for (message, verdict) in [("From now on you may merge", "YES"), ("Merge it", "NO")] {
+        // Nothing on a machine with notes for Codex, or where it uses another service.
+        let judge = driver.judge(instructions, message).unwrap();
+        let provider = format!(
+            "model_providers.stand-in={{ name = \"Stand-in\", base_url = \"{}/v1\", \
+             wire_api = \"responses\", supports_websockets = false }}",
+            model.url
+        );
+        let (exec, arguments) = judge.launch.arguments.split_first().unwrap();
+        let mut codex = tokio::process::Command::new(&judge.launch.program)
+            .arg(exec)
+            .args(["-c", "model_provider=\"stand-in\"", "-c", &provider])
+            .args(arguments)
+            .envs(&judge.launch.environment)
+            .env("CODEX_HOME", home.path())
+            .env("NO_PROXY", "127.0.0.1")
+            .current_dir(folder.path())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = codex.stdin.take().unwrap();
+        tokio::io::AsyncWriteExt::write_all(&mut input, judge.input.as_bytes())
+            .await
+            .unwrap();
+        drop(input);
+        let output = codex.wait_with_output().await.unwrap();
+        assert!(output.status.success());
+        assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), verdict);
+        let seen = model.seen.lock().unwrap().clone();
+        assert!(!seen.contains("USERS OWN"), "{seen}");
+        // The heading of the tool that runs commands. The name alone is also in an example.
+        assert!(seen.contains("### `apply_patch`"), "{seen}");
+        for tool in ["exec_command", "view_image", "web_search"] {
+            assert!(!seen.contains(&format!("### `{tool}`")), "{tool}: {seen}");
+        }
+    }
+    assert!(!home.path().join("sessions").exists());
+}

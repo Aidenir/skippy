@@ -16,6 +16,7 @@ mod claude_output;
 mod claude_tools;
 pub mod codex_driver;
 mod codex_gaps;
+mod codex_judge;
 mod codex_options;
 mod codex_output;
 mod codex_tools;
