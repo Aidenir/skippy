@@ -75,13 +75,14 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: built
+      # Before the keys are there. It is the exact commit and checksum in Package.swift.
+      - run: swift package resolve --package-path apps/mac
       - name: Sign
         env:
           UPDATE_KEY: ${{ secrets.UPDATE_KEY }}
           CERTIFICATE: ${{ secrets.CERTIFICATE }}
           CERTIFICATE_PASSWORD: ${{ secrets.CERTIFICATE_PASSWORD }}
         run: |
-          swift package resolve --package-path apps/mac
           SIGN_UPDATE=$(find "$PWD/apps/mac/.build/artifacts" -name sign_update -not -path '*old*' | head -1)
           export SIGN_UPDATE
           ditto -x -k built/unsigned-app/unsigned.zip app
