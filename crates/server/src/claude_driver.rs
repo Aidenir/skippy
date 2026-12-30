@@ -14,7 +14,7 @@ use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
 use crate::claude_output::{State, read};
-use crate::driver::{AgentEvent, Driver, Launch, RECOVERY_TEXT};
+use crate::driver::{AgentEvent, Driver, Launch, ProjectStart, RECOVERY_TEXT, Start};
 use crate::plan_limits::{LimitsAnswer, LimitsQuestion, is_used_up};
 use crate::programs::{find_program, version_output};
 
@@ -25,7 +25,11 @@ pub(crate) const ALLOW: &str = "allow";
 pub(crate) const DENY: &str = "deny";
 
 /// The user's own settings can allow commands, but a rule to ask goes before those.
-const ASK_ABOUT: &str = r#"--settings={"permissions":{"ask":["Bash","Monitor","mcp__*"]}}"#;
+/// That rule does not count for commands in Claude's own sandbox, if those are allowed there.
+const ASK_ABOUT: &str = concat!(
+    r#"--settings={"permissions":{"ask":["Bash","Monitor","mcp__*"]},"#,
+    r#""sandbox":{"autoAllowBashIfSandboxed":false}}"#
+);
 
 const LIMITS: &str = "limits";
 
@@ -55,6 +59,13 @@ impl ClaudeDriver {
     }
 }
 
+fn project_arguments(project: &ProjectStart) -> Vec<String> {
+    vec![
+        format!("--append-system-prompt={}", project.instructions),
+        format!("--mcp-config={}", project.tools.file),
+    ]
+}
+
 fn line(input: &Value) -> String {
     format!("{input}\n")
 }
@@ -82,7 +93,7 @@ impl Driver for ClaudeDriver {
         }
     }
 
-    fn launch(&self, folder: &str, resume: Option<&str>) -> Launch {
+    fn launch(&self, start: &Start) -> Launch {
         let mut arguments: Vec<String> = [
             "--print",
             "--input-format=stream-json",
@@ -98,8 +109,11 @@ impl Driver for ClaudeDriver {
         ]
         .map(str::to_owned)
         .into();
-        if let Some(resume) = resume {
+        if let Some(resume) = &start.resume {
             arguments.push(format!("--resume={resume}"));
+        }
+        if let Some(project) = &start.project {
+            arguments.extend(project_arguments(project));
         }
         Launch {
             program: self.program().to_string_lossy().into_owned(),
@@ -114,7 +128,7 @@ impl Driver for ClaudeDriver {
             without: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDECODE"]
                 .map(str::to_owned)
                 .into(),
-            folder: folder.to_owned(),
+            folder: start.folder.clone(),
         }
     }
 
@@ -184,7 +198,10 @@ impl Driver for ClaudeDriver {
     }
 
     fn limits_question(&self, folder: &Path) -> Option<LimitsQuestion> {
-        let mut launch = self.launch(&folder.to_string_lossy(), None);
+        let mut launch = self.launch(&Start {
+            folder: folder.to_string_lossy().into_owned(),
+            ..Start::default()
+        });
         // Without the user's hooks and tool servers, which have no part in this.
         launch.arguments = [
             "--print",

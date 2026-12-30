@@ -2,6 +2,7 @@
 
 pub mod access;
 pub mod agent_events;
+pub mod agent_tools;
 pub mod asks_first;
 pub mod background;
 pub mod chats;
@@ -16,6 +17,7 @@ pub mod connection;
 pub mod download;
 pub mod driver;
 pub mod fake_driver;
+pub mod git;
 pub mod github;
 pub mod holder;
 pub mod identity;
@@ -35,4 +37,5 @@ pub mod store;
 pub mod tasks;
 pub mod terminals;
 pub mod tickets;
+pub mod tools_program;
 pub mod worktrees;

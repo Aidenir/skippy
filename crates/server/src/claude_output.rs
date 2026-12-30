@@ -12,7 +12,7 @@ use skipper_protocol::{
     Subagent, ToolCall, ToolStatus, TurnEndReason, TurnStart, WorkStatus,
 };
 
-use crate::asks_first::{Verdict, check_command, check_tool, folder_after};
+use crate::asks_first::{Verdict, check_command, check_file, check_tool, folder_after};
 use crate::claude_driver::{ALLOW, DENY, allow, is_recovery, refuse};
 use crate::claude_tools as tools;
 use crate::driver::AgentEvent;
@@ -27,6 +27,8 @@ pub struct State {
     folder: String,
     /// Where Claude's shell is, if a command has moved it since the turn began.
     shell_folder: Option<String>,
+    /// Where the commands that still run would leave it.
+    moves: BTreeMap<String, String>,
     conversation: String,
     in_turn: bool,
     /// Messages Claude has picked up for a turn that has not begun yet.
@@ -162,6 +164,7 @@ impl State {
             "init" => {
                 self.folder = text_of(&message["cwd"]);
                 self.shell_folder = None;
+                self.moves.clear();
                 self.begin_turn(events);
             }
             "compact_boundary" => events.push(notice(
@@ -375,6 +378,16 @@ impl State {
                 continue;
             }
             let key = text_of(&result["tool_use_id"]);
+            if let Some(folder) = self.moves.remove(&key) {
+                // Claude's shell stays there, but not after a command that failed, and not
+                // outside the folders that Claude works in.
+                let is_reset = result.to_string().contains("Shell cwd was reset to");
+                if is_reset {
+                    self.shell_folder = None;
+                } else if result["is_error"] != true {
+                    self.shell_folder = Some(folder);
+                }
+            }
             if result["is_error"] == true {
                 self.end_subagent(&key, WorkStatus::Failed, events);
             } else if details["status"] == "completed" {
@@ -470,7 +483,7 @@ impl State {
         let input = request["input"].clone();
         let tool_call = text_of(&request["tool_use_id"]);
         // Claude asks about more than the user wants to be asked about.
-        let answer = match self.check(&tool, &input, request["agent_id"].is_string()) {
+        let answer = match self.check(&tool, &input, &tool_call, request["agent_id"].is_string()) {
             Verdict::Ask(acts) => Err(acts),
             Verdict::Go => Ok(allow(&key, &input)),
             Verdict::Refuse(reason) => Ok(refuse(&key, reason)),
@@ -502,28 +515,30 @@ impl State {
         self.requests.insert(key, Asked { input, tool_call });
     }
 
-    fn check(&mut self, tool: &str, input: &Value, is_subagent: bool) -> Verdict {
+    fn check(&mut self, tool: &str, input: &Value, call: &str, is_subagent: bool) -> Verdict {
         if ["AskUserQuestion", "ExitPlanMode"].contains(&tool) {
             return Verdict::Ask(Vec::new());
         }
         let start = Path::new(&self.folder);
         if let Some(command) = input["command"].as_str() {
-            // Claude's shell stays where the last command left it, unless that one failed.
+            // A subagent's shell always begins in the chat's folder.
             let moved = self.shell_folder.as_deref().filter(|_| !is_subagent);
             let folder = moved.map_or(start, Path::new);
-            let mut verdict = check_command(command, folder);
-            if verdict == Verdict::Go && folder != start {
-                verdict = check_command(command, start);
-            }
-            if !is_subagent && !matches!(verdict, Verdict::Refuse(_)) && command.contains("cd") {
+            let verdict = check_command(command, folder);
+            let stays = is_subagent || input["run_in_background"] == true;
+            if !stays && command.contains("cd") {
                 let after = folder_after(command, folder);
-                self.shell_folder = Some(after.to_string_lossy().into_owned());
+                let after = after.to_string_lossy().into_owned();
+                self.moves.insert(call.to_owned(), after);
             }
             verdict
         } else if tool.starts_with("mcp__") {
             check_tool(tool, input, start)
         } else {
-            Verdict::Go
+            let path = ["file_path", "notebook_path", "path"]
+                .iter()
+                .find_map(|name| input[name].as_str());
+            path.map_or(Verdict::Go, |path| check_file(path, start))
         }
     }
 

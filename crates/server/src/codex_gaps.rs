@@ -207,9 +207,18 @@ mod tests {
             prefix_rule(pattern=["git", "push"], decision="prompt")
             prefix_rule(pattern=["gh"], decision="forbidden")
         "#;
+        let folder = tempfile::tempdir().unwrap();
+        for arguments in [
+            vec!["init", "-q"],
+            vec!["remote", "add", "origin", "https://github.com/a/b.git"],
+        ] {
+            let mut git = std::process::Command::new("git");
+            let status = git.arg("-C").arg(folder.path()).args(arguments).status();
+            assert!(status.unwrap().success());
+        }
         let found: Vec<String> = allowed(rules)
             .iter()
-            .filter(|pattern| lets_through(pattern, Path::new("/work")))
+            .filter(|pattern| lets_through(pattern, folder.path()))
             .map(shown)
             .collect();
         let expected = [

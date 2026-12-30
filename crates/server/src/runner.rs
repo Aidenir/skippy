@@ -1,6 +1,7 @@
 //! Keeps each chat's agent going. One task per chat with something to do.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -13,8 +14,9 @@ use tracing::{error, info};
 use crate::agent_events::Session;
 use crate::driver::{Driver, Drivers, Phase};
 use crate::holder::{FromHolder, HolderFiles, ToHolder};
+use crate::identity::write_private;
 use crate::link::{Holders, Link, ending, read_lines};
-use crate::paths::DataDir;
+use crate::paths::{DataDir, create_private_dir};
 use crate::store::Store;
 
 /// Output that arrives within this time becomes one event per text.
@@ -70,7 +72,10 @@ impl Server {
         let mut runners = self.runners.lock();
         let has_work = self
             .store
-            .read(|tx| Ok(tx.live_session(chat)?.is_some() || tx.needs_agent(chat)?))
+            .read(|tx| {
+                Ok(tx.live_session(chat)?.is_some()
+                    || (tx.needs_agent(chat)? && !tx.is_held_back(chat)?))
+            })
             // Trying again is safer than dropping work.
             .unwrap_or(true);
         if !has_work {
@@ -112,15 +117,22 @@ impl Server {
     }
 
     fn start_agent(&self, chat: &ChatId) -> Result<(Session, Option<Child>)> {
-        let settings = self
+        let chat = self
             .store
             .read(|tx| tx.chat(chat))?
             .context("the chat is missing")?;
-        let driver = self.drivers.get(&settings.agent_id)?;
+        let driver = self.drivers.get(&chat.agent_id)?;
         // Saved first. If the server dies here, the next one sees that nothing started.
-        let (session, resume) = self.store.write(|tx| tx.create_session(chat, &*driver))?;
-        let launch = driver.launch(&settings.folder, resume.as_deref());
-        let child = self.holders.start(&self.files(&session), &launch)?;
+        let (session, start) = self
+            .store
+            .write(|tx| tx.create_session(&chat, &*driver, &self.holders.program, &self.dir))?;
+        let files = self.files(&session);
+        if let Some(project) = &start.project {
+            create_private_dir(&files.0)?;
+            let tools = &project.tools;
+            write_private(Path::new(&tools.file), &tools.to_json().to_string())?;
+        }
+        let child = self.holders.start(&files, &driver.launch(&start))?;
         Ok((session, Some(child)))
     }
 

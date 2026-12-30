@@ -44,8 +44,9 @@ Agents do not ask for permission, with these exceptions, which count for every c
 - merging a pull request, setting it to merge by itself or adding it to a merge queue
 - pushing to the repository's default branch, or deleting it
 - changing branch protection or rulesets
+- pairing a device with Skipper, changing the server, or opening its data folder outside `work/`
 
-Skipper reads each command for these, also inside longer commands and `sh -c`, and in `curl` to GitHub. A command that it cannot take apart waits only if it mentions one of them. This keeps an agent from merging by mistake. It is no protection against a program that hides what it does, such as a script file. For that, protect the branch on GitHub.
+Skipper reads each command for these, also inside longer commands and `sh -c`, and in `curl` to GitHub. When it cannot tell what a command does, such as one with an unknown variable, or one that hands text to another program, it asks if the command mentions a merge or a push. So a question can be unneeded. This keeps an agent from merging by mistake. It is no protection against a program that hides what it does, such as a script file. For that, protect the branch on GitHub.
 
 Skipper refuses deletions that are almost certainly a mistake, such as `rm -rf /` or `rm -rf "$X"/*`, and tells Claude why. An agent's own questions and plans always reach the user.
 
@@ -57,8 +58,8 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 
 `claude` runs the Claude Code that is installed on the machine, in its scripted mode. Claude Code uses its own login. Skipper never sees it, and offers no way to sign in: run `claude` once in a terminal for that. API keys in the server's environment are not passed on, so that Claude runs on the user's plan and not on a key.
 
-- **Permissions.** Claude Code asks Skipper before every command, before every tool of a connected server and before it changes files outside the folder, also if the user's own settings allow those. See "What waits for the user".
-- **Hooks.** Claude Code runs the hooks of the repository it works in without asking, so only start chats in folders you trust.
+- **Permissions.** Claude Code asks Skipper before every command, before every tool of a connected server and before it changes files outside the folder, also if the user's own settings or Claude's own sandbox allow those. See "What waits for the user".
+- **Hooks.** Claude Code runs the hooks of the repository it works in without asking, so only start chats in folders you trust. In projects, Skipper asks about each repository first.
 - **Messages during a turn** join it when Claude next uses a tool. Otherwise they wait for the next turn.
 - **Being cut off.** Skipper sends Claude a short message that tells it to continue. Claude Code saves a new conversation a moment after it begins. If it is killed before that, the chat stops as `failed` and the message has to be sent again.
 - **Paid extra usage.** A notice appears in the chat when Claude goes past the plan's limit and starts to use it. Nothing is stopped yet.
@@ -71,6 +72,7 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 `codex` runs the Codex that is installed on the machine, as `codex app-server`. Codex uses its own login and settings. Skipper never sees the login: run `codex` once in a terminal to sign in. API keys in the server's environment are not passed on.
 
 - **Permissions.** Codex runs without its sandbox and asks Skipper before every command and change. See "What waits for the user". Two settings in the user's own `~/.codex` go before that, and Skipper cannot see past them: a rule that allows a command, which "always allow" in Codex saves, and a connected server whose tools are set to `approve`. A notice in a new chat names those that could let such a thing through.
+- **Projects.** The project's instructions and Skipper's tools are part of the message that opens the conversation, so nothing in the user's `~/.codex` changes, and the tools' key is on no command line.
 - **Shells to type into.** Codex does not ask about what it types into a running command, so Skipper refuses commands that only open a shell.
 - **Messages during a turn** join it right away. Codex drops a message that it has not taken in when the turn is interrupted, so Skipper gives it again.
 - **Commands and subagents** can go on after their turn. A command then becomes a background shell. An interrupt stops the subagents that are working, but Codex lets running commands finish.
@@ -93,7 +95,29 @@ Claude Code marks this question as experimental. If it stops working after an up
 
 ## Projects
 
-The messages and tables for projects, tasks, tickets, pull requests, worktrees, terminals and plan limits exist. What they do is being built, and until then the commands fail with `unsupported`. Each has a file of its own in `crates/server/src`.
+A project has a chat of its own, which plans, and tasks, each with its own agent. `docs/protocol.md` has the details that apps need.
+
+- **Starting a task** creates its chat, and gives the agent the task's title, description and ticket as the first message. Text from a ticket is marked as written by others.
+- **A task's status** is worked out again whenever one of its chats, pull requests, subtasks or its ticket changes. Nobody sets it.
+- **Trust.** Skipper asks once about each repository, because its scripts and hooks can run on this machine. Until the user has decided, the project's agents do not start, and their chats show `needsYou`. In a refused repository no agent gets a worktree.
+
+### Worktrees
+
+An agent asks for a worktree, and the server makes it inside the task's folder, on a new branch from the newest state of the main branch. The user's own checkout is never touched. A task has at most one worktree for each repository.
+
+When the task is done or closed and its agents are quiet, the server removes the worktree. If files are not committed or commits are not pushed, it is `kept` instead, with the reason, and checked again every five minutes. Nothing is ever forced. Files that git ignores do go, and the branch stays in the repository.
+
+### Tools for agents
+
+Agents in a project get a few tools from Skipper, in `agent_tools.rs`: create, start and list tasks, get a worktree, report progress and register a pull request. The agent starts `skipper-server tools` for them, which speaks the Model Context Protocol and passes each call to the server through `tools.sock`.
+
+- Every agent process gets a new key. It opens only that agent's own project, and nothing once the agent has ended. The database only has its hash.
+- A call that the server did not answer is made again with the same id, so that restarting the server neither loses it nor does it twice.
+- Agents can start at most eight tasks at a time.
+
+Agents may use git and open pull requests without asking, and "What waits for the user" counts here too. These rules stop an agent that forgets, not one that tries, because it has the user's own access. Protecting the branch on GitHub is the stronger guard.
+
+Tickets, terminals, plan limits and merging are still being built. Their commands fail with `unsupported`.
 
 ## Pull requests
 
@@ -121,6 +145,8 @@ Everything is in `~/.skipper`, which only the user can read. `--data-dir` picks 
 | `certificate.pem`, `private-key.pem` | What devices recognise the server by. Without them, every device has to pair again. |
 | `linear-account.json`, `linear-key` | The connection to [Linear](linear.md). On a Mac the key is in the Keychain instead. |
 | `agents/` | The files of running agents |
+| `work/` | The folders that the agents of projects work in, with their worktrees |
+| `tools.sock` | Where agents reach their tools |
 | `backups/` | A daily copy of the database, for the last seven days, and one from before the last update |
 | `versions/`, `current` | The programs of this version and the one before it |
 

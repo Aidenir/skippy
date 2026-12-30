@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use common::model::Model;
-use common::{App, Client, TestServer, has_branch, repository, tool_server};
+use common::repository::{git, is_pushed, repository, unpushed};
+use common::{App, Client, TestServer, tool_server};
 use serde_json::{Value, json};
 use skipper_protocol::*;
 use skipper_server::codex_driver::CodexDriver;
@@ -181,7 +182,7 @@ async fn codex_only_asks_before_what_the_user_decides() {
     let more = format!("[mcp_servers.github]\ncommand = \"sh\"\nargs = [{github:?}]\n");
     let text = std::fs::read_to_string(&settings).unwrap() + &more;
     std::fs::write(&settings, text).unwrap();
-    let remote = repository(&server);
+    let repo = unpushed(&PathBuf::from(server.folder()));
     let device = server.pair().await;
     let mut client = server.connect(&device, App::default()).await;
     let chat = client.create_chat(&server, "codex").await;
@@ -209,7 +210,7 @@ async fn codex_only_asks_before_what_the_user_decides() {
 
     let request = asked(&mut client).await;
     assert_eq!(std::fs::read_to_string(&outside).unwrap(), "two\n");
-    assert!(has_branch(&remote, "mine"));
+    assert!(is_pushed(&repo, "mine"));
     assert_eq!(title(&request), "merge_pull_request (github) {}");
     client.answer(pick("deny")).await;
     let next = |app: &App, id: &RequestId| app.open_request().is_some_and(|open| open.id != *id);
@@ -225,12 +226,12 @@ async fn codex_only_asks_before_what_the_user_decides() {
 
     // The next one is answered by a server that did not see the question.
     client.until(|app| next(app, &request.id)).await;
-    assert!(!has_branch(&remote, "main"));
+    assert!(!is_pushed(&repo, "main"));
     server.restart();
     let mut client = server.connect(&device, client.leave()).await;
     assert_eq!(client.answer(pick("allow")).await, CommandOutcome::Done);
     client.until_idle(&chat).await;
-    assert!(has_branch(&remote, "main"));
+    assert!(is_pushed(&repo, "main"));
 
     let tools = tools(&client.app);
     let status: Vec<ToolStatus> = tools.iter().map(|tool| tool.status).collect();
@@ -246,6 +247,69 @@ async fn codex_only_asks_before_what_the_user_decides() {
         (diff.old_text.as_deref(), diff.new_text.as_str()),
         (Some("one\n"), "two\n")
     );
+}
+
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn a_task_in_a_project_uses_skippers_tools() {
+    let (_model, server, mut client, _) = begin(0).await;
+    let place = PathBuf::from(server.folder());
+    let folder = repository(&place, "website").to_string_lossy().into_owned();
+    let (_, chat) = client.create_project("codex", vec![folder]).await;
+    let trust = TrustRepository {
+        repository_id: client.app.repositories.keys().next().unwrap().clone(),
+        trusted: true,
+    };
+    client.command(Command::TrustRepository(trust)).await;
+
+    let skipper = |name: &str, input: Value| tool(Some("mcp__skipper"), name, &input);
+    let work = calls(&[
+        skipper("create_worktree", json!({ "repository": "website" })),
+        run("cd website && echo new > new.txt && git add -A && git commit -qm 'Add a file'"),
+        run("cd website && git push -q -u origin HEAD"),
+        skipper("report_progress", json!({ "text": "It is pushed" })),
+    ]);
+    let task = json!({ "title": "Change the website", "description": work });
+    client
+        .say(&chat, &calls(&[skipper("create_task", task)]))
+        .await;
+    let is_done = |app: &App| {
+        let mut tasks = app.tasks.values();
+        tasks.any(|task| task.progress.is_some() && task.status == TaskStatus::Paused)
+    };
+    client
+        .until(|app| app.open_request().is_some() || is_done(app))
+        .await;
+    assert_eq!(client.app.open_request(), None);
+    let worktree = client.app.worktrees.values().next().unwrap().clone();
+    let origin = place.join("website-origin.git");
+    let pushed = git(&origin, &["show", &format!("{}:new.txt", worktree.branch)]);
+    assert_eq!(pushed, "new");
+}
+
+#[tokio::test]
+#[ignore = "needs Codex"]
+async fn a_project_is_known_after_its_agent_was_killed() {
+    let (model, server, mut client, _) = begin(0).await;
+    let (_, chat) = client.create_project("codex", Vec::new()).await;
+    let knows = || model.seen.lock().unwrap().contains("The project is called");
+    client.say(&chat, "hello").await;
+    client.until(|app| app.said().len() == 1).await;
+    client.until_idle(&chat).await;
+    assert!(knows());
+
+    server.kill_agent();
+    let list = tool(Some("mcp__skipper"), "list_tasks", &json!({}));
+    client.say(&chat, &calls(&[list])).await;
+    let has_listed = |app: &App| {
+        let tools = tools(app);
+        tools
+            .iter()
+            .any(|tool| tool.status == ToolStatus::Succeeded)
+    };
+    client.until(has_listed).await;
+    client.until_idle(&chat).await;
+    assert!(knows());
 }
 
 #[tokio::test]
@@ -281,7 +345,7 @@ async fn settings_that_skip_the_question_are_told() {
 #[ignore = "needs Codex"]
 async fn a_subagent_shows_its_work_and_asks() {
     let (_model, server, mut client, chat) = begin(0).await;
-    let remote = repository(&server);
+    let repo = unpushed(&PathBuf::from(server.folder()));
     let work = calls(&[run("cd repo && git push -q origin main")]);
     let start = json!({ "message": work, "agent_type": "default" });
     let start = tool(Some("multi_agent_v1"), "spawn_agent", &start);
@@ -304,7 +368,7 @@ async fn a_subagent_shows_its_work_and_asks() {
         unreachable!();
     };
     assert_eq!(subagent.status, WorkStatus::Succeeded);
-    assert!(has_branch(&remote, "main"));
+    assert!(is_pushed(&repo, "main"));
     assert!(subagent.title.contains("git push"));
     let tool = &client.app.items[&request.tool_call_id.unwrap()];
     assert_eq!(tool.parent_id.as_ref(), Some(&id));

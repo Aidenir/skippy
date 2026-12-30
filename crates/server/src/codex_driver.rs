@@ -12,7 +12,7 @@ use skipper_protocol::{
 };
 
 use crate::codex_output::{State, read};
-use crate::driver::{AgentEvent, Beginning, Driver, Launch, Phase, RECOVERY_TEXT};
+use crate::driver::{AgentEvent, Beginning, Driver, Launch, Phase, RECOVERY_TEXT, Start};
 use crate::plan_limits::{LimitsAnswer, LimitsQuestion, is_used_up};
 use crate::programs::{find_program, path_with, version_output};
 
@@ -109,7 +109,7 @@ impl Driver for CodexDriver {
         }
     }
 
-    fn launch(&self, folder: &str, _resume: Option<&str>) -> Launch {
+    fn launch(&self, start: &Start) -> Launch {
         let program = self.program();
         Launch {
             environment: BTreeMap::from([("PATH".to_owned(), path_with(&program))]),
@@ -119,35 +119,44 @@ impl Driver for CodexDriver {
             without: ["OPENAI_API_KEY", "CODEX_API_KEY"]
                 .map(str::to_owned)
                 .into(),
-            folder: folder.to_owned(),
+            folder: start.folder.clone(),
         }
     }
 
-    fn begin(&self, folder: &str, resume: Option<&str>) -> Beginning {
+    fn begin(&self, start: &Start) -> Beginning {
         // Codex has to ask Skipper before everything it does, which says yes to nearly all.
         // The user is named as reviewer, because newer versions of Codex would otherwise
         // let a model decide.
         let mut open = json!({
-            "cwd": folder,
+            "cwd": start.folder,
             "sandbox": "danger-full-access",
             "approvalPolicy": "untrusted",
             "approvalsReviewer": "user",
         });
-        let method = match resume {
+        if let Some(project) = &start.project {
+            // Beside the user's own settings, and only for this process.
+            open["developerInstructions"] = project.instructions.as_str().into();
+            open["config"] = json!({ "mcp_servers.skipper": {
+                "command": project.tools.program,
+                "args": project.tools.arguments,
+                "env": project.tools.environment,
+            }});
+        }
+        let method = match &start.resume {
             Some(thread) => {
-                open["threadId"] = thread.into();
+                open["threadId"] = thread.as_str().into();
                 open["excludeTurns"] = true.into();
                 "thread/resume"
             }
             None => "thread/start",
         };
         let mut input = greeting() + &call(OPEN, method, &open);
-        if resume.is_none() {
+        if start.resume.is_none() {
             // For what these settings let through. Once per chat is enough.
-            input += &call(SETTINGS, "config/read", &json!({ "cwd": folder }));
+            input += &call(SETTINGS, "config/read", &json!({ "cwd": start.folder }));
         }
         Beginning {
-            state: State::new(folder, resume).save(),
+            state: State::new(&start.folder, start.resume.as_deref()).save(),
             input: Some(input),
         }
     }
@@ -222,7 +231,10 @@ impl Driver for CodexDriver {
 
     fn limits_question(&self, folder: &Path) -> Option<LimitsQuestion> {
         Some(LimitsQuestion {
-            launch: self.launch(&folder.to_string_lossy(), None),
+            launch: self.launch(&Start {
+                folder: folder.to_string_lossy().into_owned(),
+                ..Start::default()
+            }),
             input: greeting() + &call(LIMITS, "account/rateLimits/read", &json!({})),
         })
     }

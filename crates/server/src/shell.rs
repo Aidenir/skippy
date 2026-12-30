@@ -1,7 +1,7 @@
 //! Takes a shell command apart, far enough to see which programs it runs with what.
 //! It runs nothing. What it cannot know, such as an unknown variable, it says so.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One program with its arguments, as in `git push origin main`.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -11,6 +11,15 @@ pub struct Simple {
     pub input: Option<String>,
     /// Whether it reads from another program, a file or a here-document.
     pub is_fed: bool,
+    /// The subshells that it runs in, from the outermost. What changes in one, such as the
+    /// folder, is over at its end.
+    pub subshells: Vec<u32>,
+    /// Whether it may not run at all, as after `if` or `||`.
+    pub is_conditional: bool,
+    /// Whether it may run again after what comes later.
+    pub repeats: bool,
+    /// The files that it reads or writes with `<` and `>`.
+    pub files: Vec<Word>,
 }
 
 /// A here-document that starts on the next line.
@@ -33,25 +42,37 @@ pub struct Word {
 /// Every program that the command starts, in order, also those inside `$(...)`.
 /// Nothing if it cannot be taken apart.
 pub fn commands(text: &str) -> Option<Vec<Simple>> {
-    let mut parser = Parser {
-        rest: text.chars().collect(),
-        at: 0,
-        found: Vec::new(),
-        values: BTreeMap::from([(
-            "HOME".to_owned(),
-            Word {
-                text: "~".into(),
-                unsure: false,
-            },
-        )]),
-        waiting: Vec::new(),
-        depth: 0,
-    };
+    let mut parser = Parser::new(text, 0, BTreeSet::new());
+    parser.list(None)?;
+    if parser.varying.is_empty() {
+        return Some(parser.found);
+    }
+    // Which of its values a variable has where is not worked out, so it has none.
+    let mut parser = Parser::new(text, 0, parser.varying);
     parser.list(None)?;
     Some(parser.found)
 }
 
 const MAX_DEPTH: u32 = 20;
+
+/// Longer words are not kept, because variables could make them grow without end.
+const MAX_WORD: usize = 200_000;
+
+/// Stands for a blank that splits a word in two, from a variable without quotes.
+const SPLIT: char = '\u{e000}';
+
+/// Programs that give a variable another value.
+const SETTERS: &[&str] = &[
+    "read",
+    "unset",
+    "mapfile",
+    "readarray",
+    "getopts",
+    "printf",
+    "let",
+];
+
+const DECLARATIONS: &[&str] = &["export", "declare", "typeset", "local", "readonly"];
 
 /// Words that come before a command without being one.
 const KEYWORDS: &[&str] = &[
@@ -64,11 +85,71 @@ struct Parser {
     found: Vec<Simple>,
     /// Variables that were set to something known.
     values: BTreeMap<String, Word>,
+    /// Variables that get more than one value, or perhaps none.
+    varying: BTreeSet<String>,
     waiting: Vec<HereDocument>,
     depth: u32,
+    subshells: Vec<u32>,
+    last_subshell: u32,
+    /// How many `if`, `while` and so on it is inside.
+    blocks: u32,
+    loops: u32,
+    /// Whether a function was defined. What it does happens later, or never.
+    has_function: bool,
+    follows_or: bool,
 }
 
 impl Parser {
+    fn new(text: &str, depth: u32, varying: BTreeSet<String>) -> Self {
+        let home = Word {
+            text: "~".into(),
+            unsure: false,
+        };
+        Self {
+            rest: text.chars().collect(),
+            at: 0,
+            found: Vec::new(),
+            values: BTreeMap::from([("HOME".to_owned(), home)]),
+            varying,
+            waiting: Vec::new(),
+            depth,
+            subshells: Vec::new(),
+            last_subshell: 0,
+            blocks: 0,
+            loops: 0,
+            has_function: false,
+            follows_or: false,
+        }
+    }
+
+    fn is_conditional(&self) -> bool {
+        self.blocks > 0 || self.has_function || self.follows_or
+    }
+
+    fn set(&mut self, name: String, value: Word) {
+        let differs = self.values.get(&name).is_some_and(|known| *known != value);
+        if differs || self.is_conditional() {
+            self.varying.insert(name.clone());
+        }
+        self.values.insert(name, value);
+    }
+
+    fn keyword(&mut self, word: &str) {
+        match word {
+            "if" => self.blocks += 1,
+            "while" | "until" => {
+                self.blocks += 1;
+                self.loops += 1;
+            }
+            "fi" => self.blocks = self.blocks.saturating_sub(1),
+            "done" => {
+                self.blocks = self.blocks.saturating_sub(1);
+                self.loops = self.loops.saturating_sub(1);
+            }
+            _ => {}
+        }
+    }
+
     fn peek(&self) -> Option<char> {
         self.rest.get(self.at).copied()
     }
@@ -119,10 +200,15 @@ impl Parser {
                 ';' | '&' | '|' | '\n' => {
                     self.at += 1;
                     self.finish(own, std::mem::take(&mut words));
-                    // `||` only starts another command.
+                    // `||` only starts another command, and so does `&&`.
                     let is_pipe = next == '|' && !self.eat('|');
+                    let is_or = next == '|' && !is_pipe;
+                    let is_background = next == '&' && self.peek() != Some('>') && !self.eat('&');
                     if is_pipe {
                         self.eat('&');
+                    }
+                    if is_pipe || is_background {
+                        self.isolate(own);
                     }
                     if next == '\n' {
                         self.here_documents()?;
@@ -130,12 +216,27 @@ impl Parser {
                         self.eat('>');
                         self.target()?;
                     }
+                    // `a || b && c` can come to `c` without `b`.
+                    let ends = matches!(next, ';' | '\n') || is_background;
+                    self.follows_or = is_or || self.follows_or && !ends;
                     own = self.reserve();
                     self.found[own].is_fed = is_pipe;
+                    if is_pipe {
+                        self.isolate(own);
+                    }
                 }
                 '(' => {
                     self.at += 1;
-                    self.list(Some(')'))?;
+                    // `name()`, but not `list=()`
+                    if self.peek() == Some(')')
+                        && words.last().is_some_and(|word| !word.text.ends_with('='))
+                    {
+                        self.at += 1;
+                        self.has_function = true;
+                        words.clear();
+                    } else {
+                        self.subshell()?;
+                    }
                 }
                 // The end of a pattern in `case`, or of a function's name.
                 ')' => {
@@ -149,17 +250,61 @@ impl Parser {
                     let is_number = word.text.bytes().all(|byte| byte.is_ascii_digit());
                     let redirects = matches!(self.peek(), Some('<' | '>'));
                     let is_keyword = words.is_empty() && KEYWORDS.contains(&word.text.as_str());
-                    if !(is_number && redirects && !word.text.is_empty()) && !is_keyword {
-                        words.push(word);
+                    let defines = words.first().is_some_and(|word| word.text == "function");
+                    if is_keyword {
+                        self.keyword(&word.text);
+                        self.mark(own);
+                    } else if defines && word.text == "{" {
+                        self.has_function = true;
+                        words.clear();
+                    } else if !(is_number && redirects && !word.text.is_empty()) {
+                        let is_value = assignment(&word).is_some()
+                            && words.iter().all(|word| assignment(word).is_some());
+                        if is_value {
+                            words.push(word.whole());
+                        } else {
+                            words.extend(word.split());
+                        }
                     }
                 }
             }
         }
     }
 
+    /// Reads what follows `(`.
+    fn subshell(&mut self) -> Option<()> {
+        self.last_subshell += 1;
+        self.subshells.push(self.last_subshell);
+        let values = self.values.clone();
+        let follows_or = std::mem::take(&mut self.follows_or);
+        self.blocks += u32::from(follows_or);
+        self.list(Some(')'))?;
+        self.blocks = self.blocks.saturating_sub(u32::from(follows_or));
+        self.follows_or = follows_or;
+        self.values = values;
+        self.subshells.pop();
+        Some(())
+    }
+
+    /// A part of a pipe, and what runs in the background, have a subshell for themselves.
+    fn isolate(&mut self, own: usize) {
+        self.last_subshell += 1;
+        self.found[own].subshells.push(self.last_subshell);
+    }
+
     fn reserve(&mut self) -> usize {
-        self.found.push(Simple::default());
-        self.found.len() - 1
+        self.found.push(Simple {
+            subshells: self.subshells.clone(),
+            ..Simple::default()
+        });
+        let own = self.found.len() - 1;
+        self.mark(own);
+        own
+    }
+
+    fn mark(&mut self, own: usize) {
+        self.found[own].is_conditional = self.is_conditional();
+        self.found[own].repeats = self.loops > 0 || self.has_function;
     }
 
     fn finish(&mut self, own: usize, words: Vec<Word>) {
@@ -167,20 +312,28 @@ impl Parser {
         while let Some((name, value)) = words.peek().and_then(assignment) {
             words.next();
             if words.peek().is_none_or(|word| assignment(word).is_some()) {
-                self.values.insert(name, value);
+                self.set(name, value);
             }
         }
         let mut words: Vec<Word> = words.collect();
-        if words.first().is_some_and(|word| word.text == "export") {
+        let first = words.first().map(|word| word.text.clone());
+        let first = first.unwrap_or_default();
+        if DECLARATIONS.contains(&first.as_str()) {
             for (name, value) in words.iter().filter_map(assignment) {
-                self.values.insert(name, value);
+                self.set(name, value);
             }
         }
+        if SETTERS.contains(&first.as_str()) {
+            let names = words[1..].iter().map(|word| word.text.clone());
+            self.varying.extend(names);
+        }
         // `for name in ...` gives the name a value that is not looked into.
-        if words.first().is_some_and(|word| word.text == "for") {
+        if first == "for" || first == "select" {
             if let Some(name) = words.get(1) {
-                self.values.remove(&name.text);
+                self.varying.insert(name.text.clone());
             }
+            self.blocks += 1;
+            self.loops += 1;
             words.clear();
         }
         self.found[own].words = words;
@@ -190,13 +343,13 @@ impl Parser {
         let into = self.next() == Some('<');
         self.found[own].is_fed |= into;
         if into && self.eat('(') || !into && self.eat('(') {
-            return self.list(Some(')'));
+            return self.subshell();
         }
         if into && self.eat('<') {
             if self.eat('<') {
                 self.blanks();
                 let word = self.word()?;
-                self.found[own].input = Some(word.text);
+                self.found[own].input = Some(word.whole().text);
                 return Some(());
             }
             let strips_tabs = self.eat('-');
@@ -216,7 +369,10 @@ impl Parser {
         while matches!(self.peek(), Some('>' | '&' | '|')) {
             self.at += 1;
         }
-        self.target()
+        self.blanks();
+        let file = self.word()?.whole();
+        self.found[own].files.push(file);
+        Some(())
     }
 
     fn target(&mut self) -> Option<()> {
@@ -318,6 +474,8 @@ impl Parser {
             text: String::new(),
             unsure: false,
         };
+        // Where a `{` without quotes is.
+        let mut brace = None;
         while let Some(next) = self.peek() {
             match next {
                 ' ' | '\t' | '\n' | ';' | '&' | '|' | '(' | ')' | '<' | '>' => break,
@@ -336,10 +494,28 @@ impl Parser {
                     self.at += 1;
                     self.double_quoted(&mut word)?;
                 }
-                '$' | '`' => self.expansion(&mut word)?,
+                '$' | '`' => {
+                    let mut value = Word {
+                        text: String::new(),
+                        unsure: false,
+                    };
+                    self.expansion(&mut value)?;
+                    let blank = [' ', '\t', '\n'];
+                    value.text = value.text.replace(blank, &SPLIT.to_string());
+                    word.add(&value);
+                }
                 _ => {
                     self.at += 1;
+                    if next == '{' {
+                        brace = Some(word.text.len());
+                    }
                     word.text.push(next);
+                    // `{a,b}` becomes several words.
+                    if next == '}'
+                        && let Some(inside) = brace.and_then(|start| word.text.get(start..))
+                    {
+                        word.unsure |= inside.contains(',') || inside.contains("..");
+                    }
                 }
             }
         }
@@ -380,11 +556,40 @@ impl Parser {
     }
 
     fn expansion(&mut self, word: &mut Word) -> Option<()> {
+        self.depth += 1;
+        if self.depth > MAX_DEPTH {
+            return None;
+        }
+        self.expand(word)?;
+        self.depth -= 1;
+        Some(())
+    }
+
+    fn expand(&mut self, word: &mut Word) -> Option<()> {
         if self.next() == Some('`') {
-            let start = self.at;
-            while self.next()? != '`' {}
-            let inner: String = self.rest[start..self.at - 1].iter().collect();
-            self.found.extend(commands(&inner)?);
+            let mut inner = String::new();
+            loop {
+                match self.next()? {
+                    '`' => break,
+                    '\\' => match self.next()? {
+                        next @ ('`' | '\\' | '$') => inner.push(next),
+                        next => inner.extend(['\\', next]),
+                    },
+                    next => inner.push(next),
+                }
+            }
+            let mut parser = Parser::new(&inner, self.depth, self.varying.clone());
+            parser.list(None)?;
+            let mut found = parser.found;
+            self.last_subshell += 1;
+            for simple in &mut found {
+                let outside = self.subshells.iter().copied().chain([self.last_subshell]);
+                // Their own numbers start again at one.
+                simple.subshells = outside.chain(simple.subshells.iter().copied()).collect();
+                simple.is_conditional |= self.is_conditional();
+                simple.repeats |= self.loops > 0 || self.has_function;
+            }
+            self.found.extend(found);
             word.add(&output_of(&inner));
             return Some(());
         }
@@ -401,7 +606,7 @@ impl Parser {
                     word.add(&unknown());
                     return Some(());
                 }
-                self.list(Some(')'))?;
+                self.subshell()?;
                 let inner: String = self.rest[start..self.at - 1].iter().collect();
                 word.add(&output_of(&inner));
             }
@@ -414,7 +619,21 @@ impl Parser {
             }
             Some('\'') => {
                 self.at += 1;
-                self.quoted(word)?;
+                loop {
+                    match self.next()? {
+                        '\'' => break,
+                        // What it stands for is not worked out.
+                        '\\' => {
+                            self.next()?;
+                            word.add(&unknown());
+                        }
+                        next => word.text.push(next),
+                    }
+                }
+            }
+            Some('"') => {
+                self.at += 1;
+                self.double_quoted(word)?;
             }
             Some(next) if next.is_ascii_alphanumeric() || "_@*?#$!-".contains(next) => {
                 let mut name = String::new();
@@ -436,12 +655,38 @@ impl Parser {
     }
 
     fn value(&self, name: &str) -> Word {
-        self.values.get(name).cloned().unwrap_or_else(unknown)
+        let known = self
+            .values
+            .get(name)
+            .filter(|_| !self.varying.contains(name));
+        known.cloned().unwrap_or_else(unknown)
     }
 }
 
 impl Word {
+    /// With blanks where variables without quotes had them.
+    fn whole(mut self) -> Self {
+        self.text = self.text.replace(SPLIT, " ");
+        self
+    }
+
+    fn split(self) -> Vec<Self> {
+        if !self.text.contains(SPLIT) {
+            return vec![self];
+        }
+        let parts = self.text.split(SPLIT).filter(|part| !part.is_empty());
+        let part = |text: &str| Self {
+            text: text.to_owned(),
+            unsure: self.unsure,
+        };
+        parts.map(part).collect()
+    }
+
     fn add(&mut self, other: &Self) {
+        if self.text.len() + other.text.len() > MAX_WORD {
+            *self = unknown();
+            return;
+        }
         self.text.push_str(&other.text);
         self.unsure |= other.unsure;
     }
@@ -454,21 +699,19 @@ fn unknown() -> Word {
     }
 }
 
-/// The usual ways to ask for the current branch mean the same as `HEAD`.
+/// What a few common questions to git give, in a form that means the same.
 fn output_of(command: &str) -> Word {
-    let known = matches!(
-        command.split_whitespace().collect::<Vec<_>>().as_slice(),
+    let words: Vec<&str> = command.split_whitespace().collect();
+    let known = match words.as_slice() {
         ["git", "branch", "--show-current"]
-            | ["git", "rev-parse", "--abbrev-ref", "HEAD"]
-            | ["git", "symbolic-ref", "--short", "HEAD"]
-    );
-    if known {
-        Word {
-            text: "HEAD".into(),
-            unsure: false,
-        }
-    } else {
-        unknown()
+        | ["git", "rev-parse", "--abbrev-ref", "HEAD"]
+        | ["git", "symbolic-ref", "--short", "HEAD"] => "HEAD",
+        ["git", "rev-parse", "--show-toplevel"] | ["pwd"] => ".",
+        _ => return unknown(),
+    };
+    Word {
+        text: known.into(),
+        unsure: false,
     }
 }
 
@@ -561,6 +804,50 @@ mod tests {
         for text in ["a 'b", "a \"b", "a $(b", "(a", "cat <<EOF\nb", "a `b"] {
             assert_eq!(words(text), None, "{text}");
         }
-        assert_eq!(words(&"$(".repeat(5000)), None);
+        for opening in ["$(", "${", "(", "`${", "\"$(", "$(( ", "<<<${", "<("] {
+            let text = format!("a {}", opening.repeat(20_000));
+            assert_eq!(words(&text), None, "{opening}");
+        }
+    }
+
+    #[test]
+    fn a_variable_cannot_grow_without_end() {
+        let doubled = |(from, to)| format!("{to}=\"${from}${from}\"; ");
+        let names: Vec<String> = (0..60).map(|number| format!("V{number}")).collect();
+        let pairs = names.iter().zip(&names[1..]);
+        let steps: String = pairs.map(doubled).collect();
+        let found = words(&format!("V0=aaaaaaaa; {steps} a $V59")).unwrap();
+        assert!(found[0].len() < 1000);
+    }
+
+    #[test]
+    fn a_variable_with_several_values_is_unknown() {
+        for text in [
+            "A=x; if b; then A=y; fi; c $A",
+            "if b; then A=x; fi; c $A",
+            "A=x; b || A=y; c $A",
+            "A=x; read A; c $A",
+            "f() { c $A; }; A=x; f",
+            "for A in x y; do c $A; done",
+        ] {
+            let found = words(text).unwrap();
+            assert!(found.contains(&"c|*?".to_owned()), "{text} {found:?}");
+        }
+        assert_eq!(words("A=x; (A=x; b); c $A").unwrap(), ["b", "c|x"]);
+    }
+
+    #[test]
+    fn a_word_can_become_several() {
+        for (text, expected) in [
+            ("A='b c'; $A d", "b|c|d"),
+            ("A='b c'; a \"$A\"", "a|b c"),
+            ("a {b,c}", "a|{b,c}?"),
+            ("a '{b,c}' {b}", "a|{b,c}|{b}"),
+            ("a $'b\\x41' $\"c\"", "a|b*41?|c"),
+        ] {
+            assert_eq!(words(text).unwrap(), [expected], "{text}");
+        }
+        let function = "m() { a b; }; function n { c; }; m";
+        assert_eq!(words(function).unwrap(), ["a|b", "c", "m"]);
     }
 }

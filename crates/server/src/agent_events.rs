@@ -1,15 +1,18 @@
 //! Turns what agents do into chats, and keeps track of their processes.
 
+use std::path::Path;
+
 use anyhow::{Context, Result};
 use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 use skipper_protocol::{
-    AgentId, AgentText, ChatId, ChatStatus, Delivery, Item, ItemContent, ItemId, Notice,
+    AgentId, AgentText, Chat, ChatId, ChatStatus, Delivery, Item, ItemContent, ItemId, Notice,
     NoticeLevel, Request, RequestId, RequestState, ToolStatus, Turn, TurnEnd, TurnEndReason,
     TurnId, TurnStart, WorkStatus,
 };
 
-use crate::driver::{AgentEvent, Beginning, Driver, Phase};
+use crate::driver::{AgentEvent, Beginning, Driver, Phase, Start};
+use crate::paths::DataDir;
 use crate::store::{Tx, new_id};
 
 /// One run of an agent process.
@@ -85,42 +88,61 @@ impl Tx<'_> {
         )
     }
 
+    /// Whether the chat has something to do, but its agent may not start until the user
+    /// has decided on a repository.
+    pub fn is_held_back(&self, chat: &ChatId) -> Result<bool> {
+        let project = self.chat(chat)?.and_then(|chat| chat.project_id);
+        Ok(match project {
+            Some(project) => {
+                self.live_session(chat)?.is_none()
+                    && self.needs_agent(chat)?
+                    && self.waits_for_trust(&project)?
+            }
+            None => false,
+        })
+    }
+
     /// An archived chat that has nothing left to do does not need its process.
     pub fn is_done_with_agent(&self, chat: &ChatId) -> Result<bool> {
         let chat = self.chat(chat)?.context("the chat is missing")?;
         Ok(chat.archived && chat.status == ChatStatus::Idle)
     }
 
-    /// Registers a new process. Returns it with the conversation it should continue.
+    /// Registers a new process. Returns it with what to start it for.
     pub fn create_session(
         &self,
-        chat: &ChatId,
+        chat: &Chat,
         driver: &dyn Driver,
-    ) -> Result<(Session, Option<String>)> {
+        program: &Path,
+        dir: &DataDir,
+    ) -> Result<(Session, Start)> {
         let (resume_id, recover): (Option<String>, bool) = self.sql.query_row(
             "SELECT resume_id, recover FROM chats WHERE id = ?1",
-            [&chat.0],
+            [&chat.id.0],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
-        let folder = self.chat(chat)?.context("the chat is missing")?.folder;
-        let Beginning { state, input } = driver.begin(&folder, resume_id.as_deref());
-        let session = Session {
+        let mut session = Session {
             // Short, because it is part of a socket's path.
             id: new_id().split_off(20),
-            chat_id: chat.clone(),
+            chat_id: chat.id.clone(),
             agent_id: driver.agent().id,
             offset: 0,
-            driver_state: state,
+            driver_state: Value::Null,
         };
         self.run(
-            "INSERT INTO sessions (id, chat_id, agent_id, live, driver_state)
-             VALUES (?1, ?2, ?3, 1, ?4)",
-            params![
-                session.id,
-                chat.0,
-                session.agent_id.0,
-                session.driver_state.to_string()
-            ],
+            "INSERT INTO sessions (id, chat_id, agent_id, live) VALUES (?1, ?2, ?3, 1)",
+            params![session.id, chat.id.0, session.agent_id.0],
+        )?;
+        let start = Start {
+            folder: chat.folder.clone(),
+            resume: resume_id,
+            project: self.project_start(chat, &session.id, program, dir)?,
+        };
+        let Beginning { state, input } = driver.begin(&start);
+        session.driver_state = state;
+        self.run(
+            "UPDATE sessions SET driver_state = ?2 WHERE id = ?1",
+            [&session.id, &session.driver_state.to_string()],
         )?;
         if let Some(input) = input {
             self.add_input(&session.id, &input)?;
@@ -129,7 +151,7 @@ impl Tx<'_> {
         if recover && let Some(input) = driver.recover(&session.driver_state) {
             self.add_input(&session.id, &input)?;
         }
-        Ok((session, resume_id))
+        Ok((session, start))
     }
 
     // Input
@@ -520,7 +542,9 @@ impl Tx<'_> {
     pub fn chat_status(&self, chat: &ChatId) -> Result<ChatStatus> {
         let id = [&chat.0];
         Ok(
-            if self.exists("SELECT 1 FROM requests WHERE chat_id = ?1 AND open", id)? {
+            if self.exists("SELECT 1 FROM requests WHERE chat_id = ?1 AND open", id)?
+                || self.is_held_back(chat)?
+            {
                 ChatStatus::NeedsYou
             } else if self.exists("SELECT 1 FROM chats WHERE id = ?1 AND failed", id)? {
                 ChatStatus::Failed
@@ -541,6 +565,9 @@ impl Tx<'_> {
             chat.status = status;
             chat.updated_at = self.now;
             self.put_chat(&chat)?;
+            if let Some(task) = &chat.task_id {
+                self.refresh_task(task)?;
+            }
         }
         Ok(())
     }

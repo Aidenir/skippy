@@ -14,7 +14,7 @@ use skipper_protocol::{
     ToolStatus, TurnEndReason, TurnStart, WorkStatus,
 };
 
-use crate::asks_first::{Verdict, check_command, check_tool, opens_shell};
+use crate::asks_first::{Verdict, check_command, check_file, check_tool, opens_shell};
 use crate::claude_tools::on_one_line;
 use crate::codex_driver::{
     ACCESS, COMMAND, FILES, INITIALIZE, MESSAGE, OPEN, QUESTIONS, RECOVER, SETTINGS, TOOL_SERVER,
@@ -770,7 +770,18 @@ impl State {
                 }
                 check_command(&command, Path::new(folder))
             }
-            COMMAND | FILES | ACCESS => Verdict::Go,
+            FILES => {
+                let item = params["itemId"]
+                    .as_str()
+                    .and_then(|item| self.tools.get(item));
+                let mut files = item.iter().flat_map(|tool| &tool.call.locations);
+                if files.any(|file| check_file(&file.path, Path::new(&self.folder)) != Verdict::Go)
+                {
+                    return Verdict::Refuse("These files belong to Skipper.");
+                }
+                Verdict::Go
+            }
+            COMMAND | ACCESS => Verdict::Go,
             TOOL_SERVER if is_plain_question(params) => {
                 // Without a call, it is the tool server itself that wants to know something.
                 let about = &params["_meta"];
