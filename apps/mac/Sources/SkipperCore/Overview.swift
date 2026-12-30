@@ -12,6 +12,7 @@ public struct Overview: Sendable, Equatable {
     public private(set) var tickets: [TicketId: Ticket] = [:]
     public private(set) var pullRequests: [PullRequestId: PullRequest] = [:]
     public private(set) var worktrees: [WorktreeId: Worktree] = [:]
+    public private(set) var terminals: [TerminalId: Terminal] = [:]
     public private(set) var planLimits: [AgentId: PlanLimits] = [:]
     public private(set) var services: [ServiceId: Service] = [:]
 
@@ -32,6 +33,7 @@ public struct Overview: Sendable, Equatable {
         tickets = byId(snapshot.tickets, \.id)
         pullRequests = byId(snapshot.pullRequests, \.id)
         worktrees = byId(snapshot.worktrees, \.id)
+        terminals = byId(snapshot.terminals, \.id)
         planLimits = byId(snapshot.planLimits, \.agentId)
         services = byId(snapshot.services, \.id)
     }
@@ -50,9 +52,11 @@ public struct Overview: Sendable, Equatable {
         case .pullRequest(let pullRequest): pullRequests[pullRequest.id] = pullRequest
         case .worktree(let worktree):
             worktrees[worktree.id] = worktree.state == .removed ? nil : worktree
+        case .terminal(let terminal):
+            terminals[terminal.id] = terminal.state == .closed ? nil : terminal
         case .planLimits(let limits): planLimits[limits.agentId] = limits
         case .service(let service): services[service.id] = service
-        case .item, .textAppended, .terminal: break
+        case .item, .textAppended: break
         }
     }
 

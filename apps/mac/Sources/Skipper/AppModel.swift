@@ -61,6 +61,8 @@ final class AppModel {
     var showsSidebar = true
     var showsChatSidebar = true
     var drafts: [ChatId: String] = [:]
+    /// Takes the keyboard as soon as it is on screen.
+    var newTerminal: TerminalId?
     let preferences = Preferences()
 
     @ObservationIgnored private let file = ServerFile.standard
@@ -333,6 +335,7 @@ final class AppModel {
 @MainActor @Observable
 final class Preferences {
     private(set) var pinned: Set<ChatId>
+    private var layouts: [ChatId: PanelNode] = [:]
 
     init() {
         pinned = Set(UserDefaults.standard.stringArray(forKey: "pinnedChats") ?? [])
@@ -344,9 +347,20 @@ final class Preferences {
     }
 
     func layout(for id: ChatId) -> PanelNode {
+        if let layout = layouts[id] { return layout }
         guard let data = UserDefaults.standard.data(forKey: "layout-\(id)"),
             let layout = try? JSONDecoder().decode(PanelNode.self, from: data)
         else { return .standard }
         return layout
+    }
+
+    func setLayout(_ layout: PanelNode, for id: ChatId) {
+        layouts[id] = layout
+        let key = "layout-\(id)"
+        if layout == .standard {
+            UserDefaults.standard.removeObject(forKey: key)
+        } else if let data = try? JSONEncoder().encode(layout) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
     }
 }

@@ -9,9 +9,12 @@ import SkipperProtocol
 public actor FakeServer {
     public typealias ConnectionId = Int
 
-    private struct Connection {
+    struct Connection {
         /// Nil ends the connection.
         let send: @Sendable (ServerMessage?) -> Void
+        let sendFrame: @Sendable (TerminalFrame) -> Void
+        /// The terminals it is attached to.
+        var channels: [UInt32: TerminalId] = [:]
         let challenge: String
         var deviceId: DeviceId?
         var isSubscribed = false
@@ -29,7 +32,7 @@ public actor FakeServer {
 
     private var codes: Set<String> = []
     private var devices: [DeviceId: PairedDevice] = [:]
-    private var connections: [ConnectionId: Connection] = [:]
+    var connections: [ConnectionId: Connection] = [:]
     private var nextConnection = 1
     private var results: [CommandId: CommandOutcome] = [:]
 
@@ -49,6 +52,7 @@ public actor FakeServer {
     var pullRequests: [PullRequestId: PullRequest] = [:]
     var planLimits: [PlanLimits] = []
     var services: [ServiceId: Service] = [:]
+    var terminals: [TerminalId: FakeTerminal] = [:]
     /// What the fake Linear has. A ticket moves to `tickets` when a project uses it.
     var linear: [Ticket] = []
     private var work: [ChatId: Task<Void, Never>] = [:]
@@ -77,11 +81,15 @@ public actor FakeServer {
         return code
     }
 
-    public func connect(_ send: @escaping @Sendable (ServerMessage?) -> Void) -> ConnectionId {
+    public func connect(
+        _ send: @escaping @Sendable (ServerMessage?) -> Void,
+        frames: @escaping @Sendable (TerminalFrame) -> Void
+    ) -> ConnectionId {
         let id = nextConnection
         nextConnection += 1
         let challenge = UUID().uuidString
-        connections[id] = Connection(send: send, challenge: challenge)
+        connections[id] = Connection(
+            send: send, sendFrame: frames, challenge: challenge)
         send(
             .hello(
                 Hello(
@@ -100,7 +108,21 @@ public actor FakeServer {
         connections = [:]
     }
 
-    public func receive(_ message: ClientMessage, from id: ConnectionId) {
+    /// Returns whether the message made sense.
+    public func receive(_ message: TransportMessage, from id: ConnectionId) -> Bool {
+        switch message {
+        case .text(let data):
+            guard let message = try? JSONDecoder().decode(ClientMessage.self, from: data)
+            else { return false }
+            receive(message, from: id)
+        case .binary(let data):
+            guard let frame = TerminalFrame(data) else { return false }
+            receive(frame, from: id)
+        }
+        return true
+    }
+
+    private func receive(_ message: ClientMessage, from id: ConnectionId) {
         guard let connection = connections[id] else { return }
         switch (message, connection.deviceId) {
         case (.pair(let pair), nil): register(pair, on: id)
@@ -114,6 +136,8 @@ public actor FakeServer {
         case (.query(let call), .some(let deviceId)):
             let outcome = answer(call.query, for: deviceId)
             connection.send(.queryResult(QueryResult(id: call.id, outcome: outcome)))
+        case (.attachTerminal(let attach), .some): self.attach(attach, on: id)
+        case (.detachTerminal(let detach), .some): self.detach(detach, on: id)
         default: refuse(id, .badMessage)
         }
     }
@@ -175,7 +199,8 @@ public actor FakeServer {
                         projects: Array(projects.values),
                         repositories: Array(repositories.values), tasks: Array(tasks.values),
                         tickets: Array(tickets.values),
-                        pullRequests: Array(pullRequests.values), worktrees: [], terminals: [],
+                        pullRequests: Array(pullRequests.values), worktrees: [],
+                        terminals: terminals.values.map(\.terminal),
                         planLimits: planLimits, services: Array(services.values))))
         }
         send(.caughtUp)
@@ -245,6 +270,9 @@ public actor FakeServer {
                     id: .linear, state: isConnected ? .connected : .signedOut,
                     account: isConnected ? "you@example.com" : nil))
             return .done
+        case .openTerminal(let open): return openTerminal(open)
+        case .resizeTerminal(let resize): return resizeTerminal(resize)
+        case .closeTerminal(let close): return closeTerminal(close)
         case .renameChat(let rename):
             return change(rename.chatId) { $0.with(title: rename.title) }
         case .archiveChat(let archive):

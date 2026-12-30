@@ -111,8 +111,11 @@ public final class WebSocketTransport: Transport {
         }
     }
 
-    public func send(_ message: Data) {
-        send(message, NWProtocolWebSocket.Metadata(opcode: .text))
+    public func send(_ message: TransportMessage) {
+        switch message {
+        case .text(let data): send(data, NWProtocolWebSocket.Metadata(opcode: .text))
+        case .binary(let data): send(data, NWProtocolWebSocket.Metadata(opcode: .binary))
+        }
     }
 
     private func send(_ message: Data?, _ metadata: NWProtocolWebSocket.Metadata) {
@@ -124,13 +127,13 @@ public final class WebSocketTransport: Transport {
             })
     }
 
-    public func receive() async throws -> Data {
+    public func receive() async throws -> TransportMessage {
         while true {
             let (data, opcode) = try await receiveFrame()
             switch opcode {
-            case .text: return data
+            case .text: return .text(data)
+            case .binary: return .binary(data)
             case .close: throw TransportError.closed
-            // Binary frames are for terminals, which this version does not have.
             default: continue
             }
         }

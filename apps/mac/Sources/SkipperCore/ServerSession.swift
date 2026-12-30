@@ -58,6 +58,7 @@ public final class ServerSession {
     @ObservationIgnored private var openChats: Set<ChatId> = []
     @ObservationIgnored private var commands: [PendingCommand] = []
     @ObservationIgnored private var queries: [QueryId: ChatItemsQuery] = [:]
+    @ObservationIgnored var terminals = TerminalChannels()
     @ObservationIgnored private var searches: [QueryId: (QueryOutcome) -> Void] = [:]
 
     private struct PendingCommand {
@@ -151,12 +152,17 @@ public final class ServerSession {
         // The server ignores the ones it already did, because they keep their ids.
         for command in commands { transport.send(.command(command.call)) }
         while true {
-            try handle(try await transport.receiveMessage())
+            switch try await transport.receive() {
+            case .text(let data):
+                try handle(JSONDecoder().decode(ServerMessage.self, from: data))
+            case .binary(let frame): showTerminal(frame)
+            }
         }
     }
 
     private func disconnected() {
         transport = nil
+        terminals.disconnected()
         queries = [:]
         let waiting = searches.values
         searches = [:]
@@ -171,11 +177,11 @@ public final class ServerSession {
         case .caughtUp:
             status = .online
             for chatId in openChats { loadIfNeeded(chatId) }
+            startTerminals()
         case .commandResult(let result): finish(result)
         case .queryResult(let result): finish(result)
         case .refused(let refused): throw ConnectError.refused(refused.reason)
-        // The app does not show terminals yet.
-        case .terminalDetached: break
+        case .terminalDetached(let detached): terminalDetached(detached)
         case .hello, .paired, .welcome: throw ConnectError.unexpectedMessage
         }
     }
@@ -330,7 +336,7 @@ public final class ServerSession {
         }
     }
 
-    private func enqueue(
+    func enqueue(
         _ call: CommandCall, finish: @escaping (CommandOutcome) -> Void
     ) {
         if case .stopped(let reason) = status {
@@ -338,6 +344,16 @@ public final class ServerSession {
         }
         commands.append(PendingCommand(call: call, finish: finish))
         transport?.send(.command(call))
+    }
+
+    // MARK: Terminals
+
+    func send(_ message: ClientMessage) {
+        transport?.send(message)
+    }
+
+    func send(_ frame: TerminalFrame) {
+        transport?.send(.binary(frame.encoded()))
     }
 
     private func finish(_ result: CommandResult) {

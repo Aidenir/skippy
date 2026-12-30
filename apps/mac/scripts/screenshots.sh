@@ -19,6 +19,7 @@ shoot() {
 }
 
 shoot chat --example
+shoot terminal --example --run newTerminal
 shoot tasks --example --run toggleTasks
 shoot needs-you --example --run showNeedsYou
 shoot new-project --example --run newProject

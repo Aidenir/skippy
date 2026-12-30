@@ -86,6 +86,21 @@ private func wait(until condition: () -> Bool) async throws {
                 == session.timeline(for: chatId).timeline?.items)
     }
 
+    @Test func terminalBytesGoBothWays() async throws {
+        let (session, _) = try await pairedSession()
+        defer { session.stop(); listener.stop() }
+        let id = try #require(await listener.server.addTerminal(at: .folder("/work")))
+        try await wait { session.overview.terminals[id] != nil }
+        var text = ""
+        let attachment = session.attach(to: id) {
+            text += String(decoding: $0.bytes, as: UTF8.self)
+        }
+        attachment.resize(to: .standard)
+        try await wait { text.hasSuffix("$ ") }
+        attachment.send(Data("ls\r".utf8))
+        try await wait { text.contains("ls: not run") }
+    }
+
     @Test func requestsAreAnswered() async throws {
         let (session, chatId) = try await pairedSession()
         defer { session.stop(); listener.stop() }

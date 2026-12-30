@@ -6,6 +6,7 @@ import SwiftUI
 /// Menus and shortcuts read this list, and so will the command palette.
 enum AppAction: String, CaseIterable, Identifiable {
     case newProject, newChat, newTask, rename, pin, archive, stopAgent
+    case newTerminal, closeTerminal
     case showNeedsYou, toggleTasks, showAllProjects, showAllChats
     case toggleSidebar, toggleChatSidebar
     case connections, addServer, nextServer, openExample, removeServer
@@ -22,7 +23,9 @@ enum AppAction: String, CaseIterable, Identifiable {
 
     var menu: Menu {
         switch self {
-        case .newProject, .newChat, .newTask, .rename, .pin, .archive, .stopAgent: .work
+        case .newProject, .newChat, .newTask, .rename, .pin, .archive, .stopAgent, .newTerminal,
+            .closeTerminal:
+            .work
         case .showNeedsYou, .toggleTasks, .showAllProjects, .showAllChats, .toggleSidebar,
             .toggleChatSidebar:
             .view
@@ -36,6 +39,8 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .newChat: KeyboardShortcut("n", modifiers: [.command, .shift])
         case .newTask: KeyboardShortcut("n", modifiers: [.command, .option])
         case .stopAgent: KeyboardShortcut(".")
+        case .newTerminal: KeyboardShortcut("`", modifiers: .control)
+        case .closeTerminal: KeyboardShortcut("w", modifiers: [.command, .shift])
         case .showNeedsYou: KeyboardShortcut("0")
         case .toggleTasks: KeyboardShortcut("t", modifiers: [.command, .shift])
         case .showAllProjects: KeyboardShortcut("p", modifiers: [.command, .shift])
@@ -56,6 +61,8 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .pin: "\(isPinned(in: model) ? "Unpin" : "Pin") \(kind(in: model))"
         case .archive: "Archive \(kind(in: model))…"
         case .stopAgent: "Stop Agent…"
+        case .newTerminal: "New Terminal"
+        case .closeTerminal: "Close Terminal…"
         case .showNeedsYou: "Show Needs You"
         case .toggleTasks: model.showsTasks ? "Show Project Chat" : "Show All Tasks"
         case .showAllProjects: "Show All Projects"
@@ -91,6 +98,8 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .pin: model.project.map { _ in isOnline } ?? (model.chat?.projectId == nil && model.chat != nil)
         case .toggleTasks: model.project != nil
         case .stopAgent: isOnline && model.canStop
+        case .newTerminal: isOnline && model.chat != nil
+        case .closeTerminal: isOnline && model.frontTerminal != nil
         case .nextServer: model.sessions.count > 1
         case .showNeedsYou, .showAllProjects, .showAllChats, .connections, .removeServer:
             model.session != nil
@@ -119,6 +128,8 @@ enum AppAction: String, CaseIterable, Identifiable {
                 model.confirmArchive(chat)
             }
         case .stopAgent: if let chat = model.chat { model.confirmStop(chat) }
+        case .newTerminal: if let chat = model.chat { model.openTerminal(beside: chat) }
+        case .closeTerminal: if let id = model.frontTerminal { model.confirmClose(id) }
         case .showNeedsYou: model.destination = .needsYou
         case .toggleTasks:
             if let project = model.project {
