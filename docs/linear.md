@@ -1,8 +1,6 @@
 # Linear
 
-A project can start from a Linear ticket. The server imports the ticket with its subtickets, keeps its copy up to date, and writes back what it did. The code is in `crates/server/src/linear`.
-
-It is not connected to projects yet, so for now the server only has the commands below.
+A project can start from a Linear ticket. The server imports the ticket with its subtickets, keeps its copy up to date, and writes back what it did. The code in `crates/server/src/linear` knows only Linear. `tickets.rs` holds what tickets mean for projects and tasks, and `linear_service.rs` connects the two.
 
 ## The key
 
@@ -16,12 +14,22 @@ On a Mac the key is in the Keychain. Elsewhere it is in `~/.skipper/linear-key`,
 
 The Keychain knows the program by its signature. After a build with another signature, macOS asks whether it may read the key.
 
+An app can send a key too, with `ConnectLinear`. It is checked and kept in the same way, and no app can read it back.
+
+## Projects and tasks
+
+- A project that starts from a ticket is there at once. Its title and tasks come when the server has read the ticket, which can be later if Linear does not answer.
+- Each subticket becomes a task, and so do the ones below it. A ticket without subtickets becomes one task itself.
+- A subticket that is added later becomes a task too. One that is deleted or archived keeps its task.
+- Tickets of teammates also become tasks, so that the project shows all of the work.
+- If someone completes or cancels a ticket in Linear, its task follows, unless an agent is working on it or it has a pull request.
+
 ## Reading
 
 - About once a minute the server asks for known tickets, and those directly below them, that changed since the last time. That is one request for up to 200 tickets, unless many changed.
 - Once an hour it reads all of them, because Linear does not report deleted tickets as changed.
 - Each time it asks for the last five minutes again. A change can otherwise be missed if Linear saved it while the last answer was on its way.
-- A ticket's text is written by other people. An agent has to get it marked as such.
+- A ticket's title, address and text are written by other people. Agents only get them inside `<ticket>`, with a warning. Elsewhere they see the ticket's key, also in the names of branches. An agent can read the ticket again with `read_ticket`, because it may have changed, or not have been there yet.
 
 ## Writing
 
@@ -30,7 +38,17 @@ Skipper writes two things: the state, and links to pull requests. Just before ea
 - **Only tickets assigned to the user.** Others are never changed, and neither are tickets without an assignee.
 - **The latest change wins.** If someone changed the state after Skipper decided on its own, theirs stays.
 - **Only forward.** A ticket that is further along stays there. A closed one is never opened again.
+- **Each step is asked for once.** If the user moves a ticket back, more work on the same task does not move it again.
 - **Links are added once.** Linear's own GitHub connection may have added the same link, and that one is kept.
+
+| What happens to a task | Its ticket |
+| --- | --- |
+| An agent starts on it | In progress, and the tickets above it too |
+| It has an open pull request | In review |
+| A pull request is merged and none is open, or the user marks the task as done | Done |
+| The user cancels it | Stays as it is |
+
+A ticket with subtickets is never set to done because of them, as only a person knows whether that was all.
 
 States have other names in each team, so Skipper chooses by kind. "In review" has no kind in Linear. It is the started state with "review" in its name, and without one the ticket stays in progress.
 

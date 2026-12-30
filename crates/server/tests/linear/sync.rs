@@ -11,7 +11,6 @@ use skipper_server::linear::{Account, Key, Keys, Linear, LinearError, Outcome, R
 use skipper_server::paths::DataDir;
 use skipper_server::store::now;
 use tempfile::TempDir;
-use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 use crate::stand_in::{StandIn, Trouble};
@@ -36,6 +35,10 @@ struct Memory(Arc<Mutex<Saved>>);
 impl Tickets for Memory {
     fn known(&self) -> Result<Vec<Known>> {
         Ok(self.0.lock().unwrap().known.values().cloned().collect())
+    }
+
+    fn unread(&self) -> Result<Vec<String>> {
+        Ok(Vec::new())
     }
 
     fn read_until(&self) -> Result<Option<Timestamp>> {
@@ -80,6 +83,7 @@ struct Setup {
     stand_in: StandIn,
     memory: Memory,
     syncer: Arc<Syncer<Memory>>,
+    keys: Keys,
     task: Option<JoinHandle<()>>,
     _folder: TempDir,
 }
@@ -115,17 +119,13 @@ impl Setup {
             saved.known.insert(known.ticket.id.clone(), known);
         }
         stand_in.world().requests.clear();
-        let syncer = Arc::new(Syncer {
-            tickets: memory.clone(),
-            keys,
-            endpoint: stand_in.url.clone(),
-            pace,
-            wake: Notify::new(),
-        });
+        let url = stand_in.url.clone();
+        let syncer = Arc::new(Syncer::new(memory.clone(), keys.clone(), url, pace));
         Self {
             stand_in,
             memory,
             syncer,
+            keys,
             task: None,
             _folder: folder,
         }
@@ -201,7 +201,7 @@ impl Setup {
 impl Drop for Setup {
     fn drop(&mut self) {
         self.stop();
-        let _ = self.syncer.keys.remove();
+        let _ = self.keys.remove();
     }
 }
 
@@ -439,13 +439,13 @@ async fn a_removed_key_stops_everything_until_there_is_a_new_one() {
 
     setup.stand_in.world().key_removed = false;
     let key = Key::new(crate::stand_in::KEY).unwrap();
-    setup.syncer.keys.save(&key, &account(2)).unwrap();
+    setup.keys.save(&key, &account(2)).unwrap();
     setup
         .until("connected", |saved| {
             saved.connections.last() == Some(&Connection::Connected(account(2)))
         })
         .await;
-    setup.syncer.keys.remove().unwrap();
+    setup.keys.remove().unwrap();
     setup
         .until("disconnected", |saved| {
             saved.connections.last() == Some(&Connection::NotConnected)

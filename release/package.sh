@@ -83,4 +83,6 @@ done
 printf '{\n  "version": "%s",\n  "programs": {%s\n  }\n}\n' "$version" "$programs" \
     >"$output/server.json"
 signature "$output/server.json" >"$output/server.json.sig"
+sed "s|@PUBLIC_KEY@|$(cat "$scripts/../../../release/public-key.txt")|" \
+    "$scripts/../../../release/install-linux.sh" >"$output/install-linux.sh"
 chmod 644 "$output"/*
