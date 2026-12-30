@@ -50,6 +50,10 @@ public struct Timeline: Sendable, Equatable {
         items.insert(item, at: index)
     }
 
+    public mutating func remove(_ itemId: ItemId) {
+        items.removeAll { $0.id == itemId }
+    }
+
     public mutating func append(_ change: TextAppended) {
         guard let index = items.lastIndex(where: { $0.id == change.itemId }) else { return }
         items[index] = items[index].appending(change.text)

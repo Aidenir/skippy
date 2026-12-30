@@ -28,7 +28,9 @@ use skipper_server::listener::{check_address, listen};
 use skipper_server::paths::DataDir;
 use skipper_server::plan_limits;
 use skipper_server::runner::{Runners, Server};
+use skipper_server::setup::look_after_setups;
 use skipper_server::store::Store;
+use skipper_server::web_pages::look_after_web_pages;
 use skipper_server::worktrees::look_after_worktrees;
 use tokio::net::{TcpListener, UnixListener};
 use tokio::signal::unix::{SignalKind, signal};
@@ -336,6 +338,8 @@ async fn run(
         tokio::spawn(plan_limits::watch(server.clone()));
     }
     tokio::spawn(look_after_worktrees(server.clone()));
+    tokio::spawn(look_after_setups(server.clone()));
+    tokio::spawn(look_after_web_pages(server.clone()));
     let linear = server.clone();
     tokio::spawn(async move { linear.linear.run().await });
     tokio::spawn(github::connect(server.clone(), github));

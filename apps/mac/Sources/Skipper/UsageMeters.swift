@@ -29,7 +29,11 @@ private struct UsageMeter: View {
                     Circle().fill(color).frame(width: 6, height: 6)
                     Text(usage.name).font(.system(size: 11, weight: .medium))
                 } trailing: {
-                    Text(resets("Week resets", usage.week) ?? "no weekly limit")
+                    if usage.usesPaidExtra {
+                        Text("Costs extra now").foregroundStyle(Theme.orange)
+                    } else {
+                        Text(resets("Week resets", usage.week) ?? "no weekly limit")
+                    }
                 }
                 line {
                     Text("Session").foregroundStyle(Theme.muted)
@@ -66,10 +70,12 @@ private struct UsageMeter: View {
                 .stroke(color, lineWidth: 2.6)
                 .rotationEffect(.degrees(-90))
             if let week = usage.week {
-                Capsule().fill(Theme.text)
-                    .frame(width: 1.8, height: 5)
-                    .offset(y: -13.5)
-                    .rotationEffect(.degrees(week.elapsed(at: now) * 360))
+                if let elapsed = week.elapsed(at: now) {
+                    Capsule().fill(Theme.text)
+                        .frame(width: 1.8, height: 5)
+                        .offset(y: -13.5)
+                        .rotationEffect(.degrees(elapsed * 360))
+                }
                 Text(percent(week)).font(.system(size: 8.5, weight: .medium))
             }
         }
@@ -83,9 +89,11 @@ private struct UsageMeter: View {
             ZStack(alignment: .leading) {
                 Capsule().fill(Theme.track).frame(height: 3)
                 Capsule().fill(color).frame(width: space.size.width * limit.used, height: 3)
-                Capsule().fill(Theme.text)
-                    .frame(width: 2, height: 9)
-                    .offset(x: (space.size.width - 2) * limit.elapsed(at: now))
+                if let elapsed = limit.elapsed(at: now) {
+                    Capsule().fill(Theme.text)
+                        .frame(width: 2, height: 9)
+                        .offset(x: (space.size.width - 2) * elapsed)
+                }
             }
         }
         .frame(height: 9)
@@ -97,6 +105,9 @@ private struct UsageMeter: View {
     }
 
     private func resets(_ words: String, _ limit: AgentUsage.Limit?) -> String? {
-        limit.map { "\(words) in \(shortDuration($0.resetsAt.timeIntervalSince(now)))" }
+        limit.map { limit in
+            guard let resetsAt = limit.resetsAt else { return "" }
+            return "\(words) in \(shortDuration(resetsAt.timeIntervalSince(now)))"
+        }
     }
 }

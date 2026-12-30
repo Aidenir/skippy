@@ -3,9 +3,9 @@
 use anyhow::Result;
 use rusqlite::params;
 use skipper_protocol::{
-    AddPullRequest, Change, CommandOutcome, FailureReason, GitHubRepository, MergeProgress,
-    MergePullRequest, ProjectTask, PullRequest, PullRequestAdded, PullRequestId, PullRequestState,
-    TaskId,
+    AddPullRequest, Change, CommandOutcome, DismissOutsideMerge, FailureReason, GitHubRepository,
+    MergeProgress, MergePullRequest, ProjectTask, PullRequest, PullRequestAdded, PullRequestId,
+    PullRequestState, TaskId,
 };
 
 use crate::chats::failed;
@@ -117,6 +117,37 @@ impl Tx<'_> {
             self.refresh_task(&old)?;
         }
         Ok(pull)
+    }
+
+    /// The commit that Skipper tried to merge, unless that certainly failed.
+    pub(crate) fn tried_commit(&self, id: &PullRequestId) -> Result<Option<String>> {
+        let mut found = self
+            .sql
+            .prepare_cached("SELECT tried_commit FROM pull_requests WHERE id = ?1")?;
+        Ok(found.query_row([&id.0], |row| row.get(0))?)
+    }
+
+    pub(crate) fn set_tried_commit(&self, id: &PullRequestId, commit: Option<&str>) -> Result<()> {
+        self.run(
+            "UPDATE pull_requests SET tried_commit = ?2 WHERE id = ?1",
+            params![id.0, commit],
+        )?;
+        Ok(())
+    }
+
+    pub(crate) fn dismiss_outside_merge(
+        &self,
+        command: &DismissOutsideMerge,
+    ) -> Result<CommandOutcome> {
+        let Some(mut pull) = self.pull_request(&command.pull_request_id)? else {
+            let message = "That pull request does not exist.";
+            return Ok(failed(FailureReason::NotFound, message));
+        };
+        if pull.outside_merge.take().is_some() {
+            pull.updated_at = self.now;
+            self.put_pull_request(&pull)?;
+        }
+        Ok(CommandOutcome::Done)
     }
 
     /// Saves that the user wants this merged. `github` does it.

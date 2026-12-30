@@ -6,26 +6,64 @@ public struct Overview: Sendable, Equatable {
     public private(set) var chats: [ChatId: Chat] = [:]
     public private(set) var runningTurns: [TurnId: Turn] = [:]
     public private(set) var openRequests: [RequestId: Request] = [:]
+    public private(set) var projects: [ProjectId: Project] = [:]
+    public private(set) var repositories: [RepositoryId: Repository] = [:]
+    public private(set) var tasks: [TaskId: ProjectTask] = [:]
+    public private(set) var tickets: [TicketId: Ticket] = [:]
+    public private(set) var pullRequests: [PullRequestId: PullRequest] = [:]
+    public private(set) var worktrees: [WorktreeId: Worktree] = [:]
+    public private(set) var planLimits: [AgentId: PlanLimits] = [:]
+    public private(set) var services: [ServiceId: Service] = [:]
+    public private(set) var settings = ServerSettings(
+        startFolder: nil, defaultAgentId: nil, agentDefaults: [])
 
     public init() {}
 
-    public mutating func replace(with snapshot: Snapshot) {
-        chats = Dictionary(snapshot.chats.map { ($0.id, $0) }) { $1 }
-        runningTurns = Dictionary(snapshot.runningTurns.map { ($0.id, $0) }) { $1 }
-        openRequests = Dictionary(snapshot.openRequests.map { ($0.id, $0) }) { $1 }
+    public init(_ snapshot: Snapshot) {
+        func byId<Id: Hashable, Value>(
+            _ values: [Value], _ id: KeyPath<Value, Id>
+        ) -> [Id: Value] {
+            Dictionary(values.map { ($0[keyPath: id], $0) }) { $1 }
+        }
+        chats = byId(snapshot.chats, \.id)
+        runningTurns = byId(snapshot.runningTurns, \.id)
+        openRequests = byId(snapshot.openRequests, \.id)
+        projects = byId(snapshot.projects, \.id)
+        repositories = byId(snapshot.repositories, \.id)
+        tasks = byId(snapshot.tasks, \.id)
+        tickets = byId(snapshot.tickets, \.id)
+        pullRequests = byId(snapshot.pullRequests, \.id)
+        worktrees = byId(snapshot.worktrees, \.id)
+        planLimits = byId(snapshot.planLimits, \.agentId)
+        services = byId(snapshot.services, \.id)
+        settings = snapshot.settings
     }
 
-    public mutating func update(_ chat: Chat) {
-        chats[chat.id] = chat
+    /// Items and their text belong to a `Timeline` instead.
+    public mutating func apply(_ change: Change) {
+        switch change {
+        case .chat(let chat): chats[chat.id] = chat
+        case .turn(let turn): runningTurns[turn.id] = turn.end == nil ? turn : nil
+        case .request(let request):
+            openRequests[request.id] = request.state == .open ? request : nil
+        case .project(let project): projects[project.id] = project
+        case .repository(let repository): repositories[repository.id] = repository
+        case .task(let task): tasks[task.id] = task
+        case .ticket(let ticket): tickets[ticket.id] = ticket
+        case .pullRequest(let pullRequest): pullRequests[pullRequest.id] = pullRequest
+        case .worktree(let worktree):
+            worktrees[worktree.id] = worktree.state == .removed ? nil : worktree
+        case .planLimits(let limits): planLimits[limits.agentId] = limits
+        case .service(let service): services[service.id] = service
+        case .settings(let settings): self.settings = settings
+        // The app does not show these yet, or a `Timeline` does.
+        case .item, .itemRemoved, .textAppended, .terminal, .decision, .webPage, .standingAnswer,
+            .standingAnswerRemoved:
+            break
+        }
     }
 
-    public mutating func update(_ turn: Turn) {
-        runningTurns[turn.id] = turn.end == nil ? turn : nil
-    }
-
-    public mutating func update(_ request: Request) {
-        openRequests[request.id] = request.state == .open ? request : nil
-    }
+    // MARK: Chats
 
     public func requests(in chatId: ChatId) -> [Request] {
         requestsByAge.filter { $0.chatId == chatId }
@@ -45,14 +83,146 @@ public struct Overview: Sendable, Equatable {
         chats.values.filter { !$0.archived }
             .sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) }
     }
+
+    /// Chats outside projects.
+    public var quickChats: [Chat] { chatsByActivity.filter { $0.projectId == nil } }
+
+    // MARK: Projects
+
+    /// Newest activity first, without archived projects.
+    public var projectsByActivity: [Project] {
+        projects.values.filter { !$0.archived }
+            .sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) }
+    }
+
+    /// The project that a chat belongs to.
+    public func project(of chat: Chat) -> Project? {
+        chat.projectId.flatMap { projects[$0] }
+    }
+
+    /// In the order they were made, without those under another task.
+    public func tasks(in projectId: ProjectId) -> [ProjectTask] {
+        tasksByAge.filter {
+            $0.projectId == projectId && $0.parentId.flatMap { tasks[$0] } == nil
+        }
+    }
+
+    public func subtasks(of taskId: TaskId) -> [ProjectTask] {
+        tasksByAge.filter { $0.parentId == taskId }
+    }
+
+    /// Tasks followed by their subtasks, with how deep each one is.
+    public func taskRows(in projectId: ProjectId) -> [TaskRow] {
+        var seen: Set<TaskId> = []
+        func rows(_ tasks: [ProjectTask], _ depth: Int) -> [TaskRow] {
+            tasks.filter { seen.insert($0.id).inserted }.flatMap {
+                [TaskRow(task: $0, depth: depth)] + rows(subtasks(of: $0.id), depth + 1)
+            }
+        }
+        return rows(tasks(in: projectId), 0)
+    }
+
+    private var tasksByAge: [ProjectTask] {
+        tasks.values.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+    }
+
+    /// Newest activity first.
+    public func chats(of taskId: TaskId) -> [Chat] {
+        chats.values.filter { $0.taskId == taskId }
+            .sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) }
+    }
+
+    /// Oldest first.
+    public func pullRequests(of taskId: TaskId) -> [PullRequest] {
+        pullRequests.values.filter { $0.taskId == taskId }.sorted { $0.number < $1.number }
+    }
+
+    public func repositories(of project: Project) -> [Repository] {
+        project.repositoryIds.compactMap { repositories[$0] }
+    }
+
+    /// What is going on in a project, as one status. Nil when nothing is.
+    public func status(of project: Project) -> TaskStatus? {
+        let chats = self.chats.values.filter { $0.projectId == project.id && !$0.archived }
+        let tasks = self.tasks.values.filter { $0.projectId == project.id }.map(\.status)
+        if chats.contains(where: { $0.status == .needsYou || $0.status == .failed })
+            || tasks.contains(.needsYou)
+        {
+            return .needsYou
+        }
+        if tasks.contains(.readyToMerge) { return .readyToMerge }
+        return chats.contains { $0.status == .working } ? .working : nil
+    }
+
+    // MARK: What needs the user
+
+    /// Repositories to decide on, then questions, then what can be merged.
+    public var needsYou: [Attention] {
+        let projects = projectsByActivity
+        let undecided = projects.flatMap(repositories(of:)).filter { $0.trust == .undecided }
+        var seen: Set<RepositoryId> = []
+        let active = Set(projects.map(\.id))
+        let ready = pullRequests.values
+            .filter { active.contains($0.projectId) && $0.isReady }
+            .sorted { ($0.updatedAt, $0.id) < ($1.updatedAt, $1.id) }
+        var all: [Attention] = []
+        for repository in undecided where seen.insert(repository.id).inserted {
+            all.append(.trust(repository))
+        }
+        all += requestsByAge.map { .request($0) }
+        all += ready.map { .merge($0) }
+        return all
+    }
 }
 
-extension Chat {
-    private static let quietAfter: TimeInterval = 7 * 24 * 60 * 60
+public struct TaskRow: Sendable, Equatable, Identifiable {
+    public let task: ProjectTask
+    public let depth: Int
 
+    public var id: TaskId { task.id }
+}
+
+/// Something that waits for the user.
+public enum Attention: Sendable, Equatable, Identifiable {
+    /// Whether agents may start in a repository.
+    case trust(Repository)
+    case request(Request)
+    case merge(PullRequest)
+
+    public var id: String {
+        switch self {
+        case .trust(let repository): "trust-\(repository.id)"
+        case .request(let request): "request-\(request.id)"
+        case .merge(let pullRequest): "merge-\(pullRequest.id)"
+        }
+    }
+}
+
+private let quietAfter: TimeInterval = 7 * 24 * 60 * 60
+
+extension Chat {
     /// Quiet chats leave the sidebar after a week, and return when they need attention.
     public func isActive(now: Date) -> Bool {
-        status != .idle || now.timeIntervalSince(updatedAt.date) < Self.quietAfter
+        status != .idle || now.timeIntervalSince(updatedAt.date) < quietAfter
+    }
+
+    /// A chat has no title until its first message.
+    public var name: String { title.isEmpty ? "New chat" : title }
+}
+
+extension Project {
+    public var name: String { title.isEmpty ? "New project" : title }
+}
+
+extension Overview {
+    public func isActive(_ project: Project, now: Date) -> Bool {
+        status(of: project) != nil || now.timeIntervalSince(project.updatedAt.date) < quietAfter
+    }
+
+    /// The project's name for its own chat, and the chat's name for any other.
+    public func name(of chat: Chat) -> String {
+        guard let project = project(of: chat), project.chatId == chat.id else { return chat.name }
+        return project.name
     }
 }
 

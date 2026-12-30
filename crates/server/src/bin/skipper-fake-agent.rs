@@ -6,6 +6,7 @@
 //! - `permission` asks before it runs a tool. `subagent` does so from a subagent.
 //! - `question` asks a question.
 //! - `shell` leaves a shell running, and starts a turn by itself when that ends.
+//! - `website` starts a small web page, and keeps it until the agent ends.
 //! - `crash` dies in the middle of the turn, and `crash twice` does so again after it
 //!   was started anew.
 //!
@@ -112,6 +113,19 @@ fn say(event: &AgentEvent) {
     let _ = serde_json::to_writer(&mut out, event);
     let _ = out.write_all(b"\n");
     let _ = out.flush();
+}
+
+fn serve_website() {
+    let Ok(listener) = std::net::TcpListener::bind("127.0.0.1:0") else {
+        return;
+    };
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let _ = std::io::Read::read(&mut stream, &mut [0; 4096]);
+            let page = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<h1>Hello</h1>";
+            let _ = stream.write_all(page.as_bytes());
+        }
+    });
 }
 
 impl Agent {
@@ -287,6 +301,9 @@ impl Agent {
         }
         if has("question") {
             self.ask_question()?;
+        }
+        if has("website") {
+            serve_website();
         }
         if has("shell") && self.shell.is_none() {
             let key = self.key();

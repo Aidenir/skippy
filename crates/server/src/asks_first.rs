@@ -19,7 +19,7 @@ use std::sync::OnceLock;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::shell::{Simple, Word, commands};
+use crate::shell_words::{Simple, Word, commands};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
