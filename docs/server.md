@@ -66,6 +66,7 @@ Everything is in `~/.skipper`, which only the user can read. `--data-dir` picks 
 | --- | --- |
 | `skipper.db` | The database |
 | `certificate.pem`, `private-key.pem` | What devices recognise the server by. Without them, every device has to pair again. |
+| `linear-account.json`, `linear-key` | The connection to [Linear](linear.md). On a Mac the key is in the Keychain instead. |
 | `agents/` | The files of running agents |
 | `backups/` | A daily copy of the database, for the last seven days, and one from before the last update |
 | `versions/`, `current` | The programs of this version and the one before it |

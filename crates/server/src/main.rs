@@ -1,3 +1,4 @@
+use std::io::IsTerminal;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -13,6 +14,7 @@ use skipper_server::driver::Drivers;
 use skipper_server::fake_driver::FakeDriver;
 use skipper_server::identity::Identity;
 use skipper_server::install::{Installer, Outcome, Trial, read_json, write_json};
+use skipper_server::linear::{ENDPOINT, Key, Keys, Linear};
 use skipper_server::link::Holders;
 use skipper_server::listener::{check_address, listen};
 use skipper_server::paths::DataDir;
@@ -83,9 +85,28 @@ enum Action {
     },
     /// Stop the server in the background for good. Its data stays.
     Uninstall,
+    /// Connect this server to Linear, or see whether it is.
+    Linear {
+        #[command(subcommand)]
+        action: LinearAction,
+    },
     /// Own one agent. The server starts this by itself.
     #[command(hide = true)]
     Hold { folder: PathBuf },
+}
+
+#[derive(Subcommand)]
+enum LinearAction {
+    /// Ask for a personal API key, check it and keep it on this machine.
+    Connect {
+        /// Another address than Linear's, for development.
+        #[arg(long, default_value = ENDPOINT, hide = true)]
+        url: String,
+    },
+    /// Show whose key is in use. The key itself is never shown.
+    Status,
+    /// Forget the key.
+    Disconnect,
 }
 
 fn main() -> Result<()> {
@@ -132,6 +153,7 @@ fn main() -> Result<()> {
             service.stop()?;
             service.remove()
         }
+        Action::Linear { action } => linear(&dir, action),
         Action::Hold { .. } => Ok(()),
     }
 }
@@ -178,7 +200,8 @@ fn update(dir: &DataDir, from: &str) -> Result<()> {
         address: from.to_owned(),
         public_key: download::public_key()?,
     };
-    match releases.download_newer(&own, folder.path())? {
+    let download = releases.download_newer(&own, folder.path());
+    match tokio::runtime::Runtime::new()?.block_on(download)? {
         Some(program) => install(dir, &program, false, Vec::new()),
         None => {
             println!("There is nothing newer than {own}.");
@@ -337,4 +360,34 @@ fn pair(dir: &DataDir, address: Option<String>) -> Result<()> {
     };
     println!("{link}");
     Ok(())
+}
+
+fn linear(dir: &DataDir, action: LinearAction) -> Result<()> {
+    let keys = Keys::new(dir);
+    match action {
+        LinearAction::Connect { url } => {
+            let key = Key::new(&read_key()?).context("that is not a key")?;
+            let client = Linear::new(&key, &url)?;
+            let account = tokio::runtime::Runtime::new()?.block_on(client.account())?;
+            keys.save(&key, &account)?;
+            println!("Connected to {} as {}", account.workspace, account.user);
+        }
+        LinearAction::Status => match keys.account()? {
+            Some(account) => println!("Connected to {} as {}", account.workspace, account.user),
+            None => println!("Not connected"),
+        },
+        LinearAction::Disconnect => keys.remove()?,
+    }
+    Ok(())
+}
+
+/// Never takes the key as an argument, which other programs could see.
+fn read_key() -> Result<String> {
+    if std::io::stdin().is_terminal() {
+        eprintln!("Create a personal API key in Linear, under Settings > Security & access.");
+        return Ok(rpassword::prompt_password("Key (not shown): ")?);
+    }
+    let mut key = String::new();
+    std::io::stdin().read_line(&mut key)?;
+    Ok(key)
 }

@@ -4,22 +4,18 @@
 //! was downloaded runs, or is even marked as a program, before it matches that list.
 
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use aws_lc_rs::signature::{ED25519, UnparsedPublicKey};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
+use reqwest::Client;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio_rustls::rustls;
-use ureq::Agent;
-use ureq::tls::TlsConfig;
 
 use crate::identity::hex;
 
@@ -30,8 +26,8 @@ const PUBLIC_KEY: &str = include_str!("../../../release/public-key.txt");
 /// The name this build has in the list.
 const TARGET: &str = env!("SKIPPER_TARGET");
 
-const MAX_LIST_BYTES: u64 = 64 * 1024;
-const MAX_PROGRAM_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_LIST_BYTES: usize = 64 * 1024;
+const MAX_PROGRAM_BYTES: usize = 256 * 1024 * 1024;
 
 /// `server.json` in a release. `server.json.sig` has its signature.
 #[derive(Debug, Serialize, Deserialize)]
@@ -59,10 +55,13 @@ pub fn public_key() -> Result<Vec<u8>> {
 
 impl Releases {
     /// Returns a checked program, or nothing when there is no newer one.
-    pub fn download_newer(&self, own: &Version, folder: &Path) -> Result<Option<PathBuf>> {
-        let agent = agent()?;
-        let list = self.get(&agent, "server.json", MAX_LIST_BYTES)?;
-        let signature = self.get(&agent, "server.json.sig", MAX_LIST_BYTES)?;
+    pub async fn download_newer(&self, own: &Version, folder: &Path) -> Result<Option<PathBuf>> {
+        let client = Client::builder()
+            .connect_timeout(Duration::from_secs(30))
+            .timeout(Duration::from_secs(15 * 60))
+            .build()?;
+        let list = self.get(&client, "server.json", MAX_LIST_BYTES).await?;
+        let signature = self.get(&client, "server.json.sig", MAX_LIST_BYTES).await?;
         let signature = STANDARD
             .decode(signature.trim_ascii())
             .context("the signature of the release cannot be read")?;
@@ -80,7 +79,7 @@ impl Releases {
             .programs
             .get(TARGET)
             .with_context(|| format!("the release has no server for {TARGET}"))?;
-        let bytes = self.get(&agent, &program.file, MAX_PROGRAM_BYTES)?;
+        let bytes = self.get(&client, &program.file, MAX_PROGRAM_BYTES).await?;
         if hex(&Sha256::digest(&bytes)) != program.sha256 {
             bail!("the download is not what Skipper released, so it was not used");
         }
@@ -90,32 +89,18 @@ impl Releases {
         Ok(Some(path))
     }
 
-    fn get(&self, agent: &Agent, file: &str, limit: u64) -> Result<Vec<u8>> {
+    async fn get(&self, client: &Client, file: &str, limit: usize) -> Result<Vec<u8>> {
         let address = format!("{}/{file}", self.address);
+        let failed = || format!("could not download {address}");
+        let answer = client.get(&address).send().await.with_context(failed)?;
+        let mut answer = answer.error_for_status().with_context(failed)?;
         let mut bytes = Vec::new();
-        agent
-            .get(&address)
-            .call()
-            .with_context(|| format!("could not download {address}"))?
-            .into_body()
-            .into_with_config()
-            .limit(limit)
-            .reader()
-            .read_to_end(&mut bytes)
-            .with_context(|| format!("could not download {address}"))?;
+        while let Some(part) = answer.chunk().await.with_context(failed)? {
+            bytes.extend_from_slice(&part);
+            if bytes.len() > limit {
+                bail!("{address} is far larger than it should be");
+            }
+        }
         Ok(bytes)
     }
-}
-
-fn agent() -> Result<Agent> {
-    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    let tls = TlsConfig::builder()
-        .unversioned_rustls_crypto_provider(provider)
-        .build();
-    Ok(Agent::config_builder()
-        .tls_config(tls)
-        .timeout_connect(Some(Duration::from_secs(30)))
-        .timeout_global(Some(Duration::from_secs(15 * 60)))
-        .build()
-        .into())
 }

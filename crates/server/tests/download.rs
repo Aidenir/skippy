@@ -69,7 +69,11 @@ fn only_a_signed_newer_server_is_used() {
         public_key: key.public_key().as_ref().to_vec(),
     };
     let folder = tempfile::tempdir().unwrap();
-    let download = |own: &str| releases.download_newer(&own.parse().unwrap(), folder.path());
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let download = |own: &str| {
+        let own = own.parse().unwrap();
+        runtime.block_on(releases.download_newer(&own, folder.path()))
+    };
 
     let path = download("1.1.9").unwrap().unwrap();
     assert_eq!(std::fs::read(&path).unwrap(), program);
