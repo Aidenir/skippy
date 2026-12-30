@@ -86,7 +86,8 @@ private func serve(_ connection: NWConnection, with server: FakeServer, on queue
             connection.send(
                 content: data, contentContext: context, isComplete: true,
                 completion: .contentProcessed { error in
-                    if error != nil || data == nil { connection.cancel() }
+                    // After a close, the other side leaves once it has read everything.
+                    if error != nil { connection.cancel() }
                 })
         }
         for await message in messages { await server.receive(message, from: id) }

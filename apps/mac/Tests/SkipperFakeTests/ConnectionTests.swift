@@ -146,6 +146,26 @@ private func wait(until condition: () -> Bool) async throws {
         }
     }
 
+    @Test func aRefusalArrivesBeforeTheConnectionCloses() async throws {
+        let address = try await listener.start()
+        defer { listener.stop() }
+        let text = await listener.pairingLink(at: address)
+        let link = try #require(PairingLink(text + "0"))
+        var others: [String] = []
+        for _ in 0..<200 {
+            do {
+                _ = try await pair(
+                    with: link, deviceName: "Test", key: .makeSoftware(), connect: connect)
+                others.append("paired")
+            } catch ConnectError.refused(.pairingFailed) {
+                continue
+            } catch {
+                others.append("\(error)")
+            }
+        }
+        #expect(others == [])
+    }
+
     @Test func aServerThatIsOffIsReported() async throws {
         let transport = try connect("127.0.0.1:1", String(repeating: "0", count: 64))
         await #expect {

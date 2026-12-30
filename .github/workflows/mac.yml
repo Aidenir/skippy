@@ -31,6 +31,22 @@ jobs:
       - run: cargo build --locked
       - run: swift --version
       - run: swift build --build-tests --package-path apps/mac -Xswiftc -warnings-as-errors
+      # Temporary, to see which side loses the reason for a refusal.
+      - run: |
+          git fetch -q --depth 1 origin 61735a9f3c13d1aeecd2cbef913e1acc8033dda0
+          client=apps/mac/Sources/SkipperCore/WebSocketTransport.swift
+          server=apps/mac/Sources/SkipperFake/Listener.swift
+          try() {
+            for i in 1 2 3; do
+              swift test --package-path apps/mac --filter aRefusalArrives > out.txt 2>&1 || true
+              echo "VARIANT $1: $(grep -oE '"(closed|paired|unreach)[^"]*"' out.txt | sort | uniq -c | tr '\n' ' ') $(grep 'Test run with' out.txt)"
+            done
+          }
+          git checkout -q FETCH_HEAD -- $client $server; try "neither fixed"
+          git checkout -q HEAD -- $client; try "client fixed"
+          git checkout -q FETCH_HEAD -- $client; git checkout -q HEAD -- $server; try "server fixed"
+          git checkout -q HEAD -- $client $server; try "both fixed"
+        timeout-minutes: 12
       - run: swift test --package-path apps/mac -Xswiftc -warnings-as-errors
         env:
           SKIPPER_SERVER: ${{ github.workspace }}/target/debug/skipper-server
