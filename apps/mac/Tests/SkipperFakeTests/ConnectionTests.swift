@@ -5,10 +5,6 @@ import Testing
 
 @testable import SkipperFake
 
-private let connect: TransportFactory = {
-    try WebSocketTransport(address: $0, fingerprint: $1)
-}
-
 private struct TimedOut: Error {}
 
 @MainActor
@@ -18,6 +14,12 @@ private func wait(until condition: () -> Bool) async throws {
         try await Task.sleep(for: .milliseconds(10))
     }
     throw TimedOut()
+}
+
+#if canImport(Network)
+
+private let connect: TransportFactory = {
+    try WebSocketTransport(address: $0, fingerprint: $1)
 }
 
 /// These go through the real connection, with TLS and WebSocket.
@@ -191,6 +193,8 @@ private func wait(until condition: () -> Bool) async throws {
     }
 }
 
+#endif
+
 @Test @MainActor func theExampleServerWorksWithoutANetwork() async throws {
     let example = try await ExampleServer.make()
     let session = ServerSession(server: example.saved, connect: example.connect)
@@ -199,7 +203,8 @@ private func wait(until condition: () -> Bool) async throws {
     try await wait { session.status == .online }
     #expect(session.overview.openRequests.count == 2)
     let chat = try #require(session.overview.chatsByActivity.first)
-    #expect(example.extras.tasks[chat.id]?.isEmpty == false)
+    let projectId = try #require(chat.projectId)
+    #expect(!session.overview.tasks(in: projectId).isEmpty)
     session.open(chat.id)
     try await wait { session.timeline(for: chat.id).timeline?.plan != nil }
 }

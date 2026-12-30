@@ -1,3 +1,5 @@
+#if canImport(Network)
+
 import Foundation
 import Network
 import Security
@@ -170,3 +172,5 @@ private func makeIdentity() throws -> (SecIdentity, Data) {
     else { throw FakeServerError.identity }
     return (identity, SecCertificateCopyData(certificate) as Data)
 }
+
+#endif

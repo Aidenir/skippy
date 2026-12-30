@@ -1,3 +1,6 @@
+// Linux has no Network framework. The tests of the logic there do without it.
+#if canImport(Network)
+
 import CryptoKit
 import Foundation
 import Network
@@ -179,3 +182,5 @@ public final class WebSocketTransport: Transport {
         }
     }
 }
+
+#endif

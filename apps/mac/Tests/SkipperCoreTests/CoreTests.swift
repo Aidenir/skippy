@@ -1,4 +1,8 @@
-import CryptoKit
+#if canImport(CryptoKit)
+    import CryptoKit
+#else
+    import Crypto
+#endif
 import Foundation
 import SkipperProtocol
 import Testing
@@ -109,7 +113,7 @@ import Testing
             limits: [limit(.weekly, "One model", 90), limit(.weekly, nil, 40)],
             usesPaidExtra: true, readAt: 0), name: "Claude")
     #expect(usage.week?.used == 0.4)
-    #expect(usage.week?.period == 5 * 3600)
+    #expect(usage.week?.period == TimeInterval(5 * 3600))
     #expect(usage.session == nil)
     #expect(usage.usesPaidExtra)
 }
