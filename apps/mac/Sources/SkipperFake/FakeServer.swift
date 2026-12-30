@@ -247,6 +247,7 @@ public actor FakeServer {
         case .findFolders(let query): return findFolders(query)
         case .listFolder(let query): return listFolder(query)
         case .readFile(let query): return readFile(query)
+        case .search(let query): return search(query, in: items.values.flatMap { $0 })
         default: return .failed(Self.notYet)
         }
     }

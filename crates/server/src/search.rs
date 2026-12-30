@@ -21,9 +21,12 @@ impl Tx<'_> {
         let limit = query.limit.clamp(1, MAX_RESULTS) as usize;
         let mut results = Vec::new();
         if !words.is_empty() {
+            let messages = self.search_messages(&words, limit)?;
             results = self.search_titles(&words)?;
+            // Many titles leave room for messages.
+            results.truncate(limit - messages.len().min(limit / 2));
+            results.extend(messages);
             results.truncate(limit);
-            results.extend(self.search_messages(&words, limit - results.len())?);
         }
         Ok(QueryOutcome::SearchResults(SearchResults { results }))
     }
