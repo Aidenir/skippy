@@ -96,7 +96,7 @@ private struct GeneralSettings: View {
             CardBox {
                 Text("Start folder").font(.system(size: 14, weight: .semibold))
                 Text(
-                    "New chats start in this folder on \(session.server.name). An agent may change files in it without asking. It can work outside it too, and may ask you first."
+                    "New chats start in this folder on \(session.server.name). Agents can work outside it too."
                 )
                 .font(.system(size: 13)).foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
