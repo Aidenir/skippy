@@ -171,6 +171,7 @@ enum Context {
         status: String,
         conclusion: Option<String>,
         started_at: Option<String>,
+        completed_at: Option<String>,
         url: String,
         is_required: bool,
         check_suite: Suite,
@@ -187,7 +188,13 @@ enum Context {
 #[serde(rename_all = "camelCase")]
 struct Suite {
     status: String,
+    app: Option<App>,
     workflow_run: Option<WorkflowRun>,
+}
+
+#[derive(Deserialize)]
+struct App {
+    slug: String,
 }
 
 #[derive(Deserialize)]
@@ -347,19 +354,32 @@ impl Thread {
     }
 }
 
+/// What tells two checks with the same name apart.
+#[derive(PartialEq, Eq, Hash)]
+enum Source {
+    CheckRun {
+        app: Option<String>,
+        workflow: String,
+        event: String,
+        name: String,
+    },
+    Status(String),
+}
+
 /// The latest run of each check, and whether a workflow has more to start. A job that
 /// waits for another one is not in the list until that one is done.
 fn checks(contexts: Vec<Context>) -> (Vec<Check>, bool) {
     let mut checks: Vec<(Check, Option<String>)> = Vec::new();
-    let mut places: HashMap<(String, String, String), usize> = HashMap::new();
+    let mut places: HashMap<Source, usize> = HashMap::new();
     let mut unfinished = false;
     for context in contexts {
-        let (key, check, started_at) = match context {
+        let (source, check, time) = match context {
             Context::CheckRun {
                 name,
                 status,
                 conclusion,
                 started_at,
+                completed_at,
                 url,
                 is_required,
                 check_suite,
@@ -382,7 +402,14 @@ fn checks(contexts: Vec<Context>) -> (Vec<Check>, bool) {
                     url: Some(url),
                     is_required,
                 };
-                ((name, workflow, event), check, started_at)
+                let source = Source::CheckRun {
+                    app: check_suite.app.map(|app| app.slug),
+                    workflow,
+                    event,
+                    name,
+                };
+                // One that was cancelled early never started, but it did end.
+                (source, check, started_at.or(completed_at))
             }
             Context::StatusContext {
                 context,
@@ -401,21 +428,21 @@ fn checks(contexts: Vec<Context>) -> (Vec<Check>, bool) {
                     url: target_url,
                     is_required,
                 };
-                ((context, String::new(), String::new()), check, None)
+                (Source::Status(context), check, None)
             }
         };
-        match places.get(&key) {
+        match places.get(&source) {
             Some(place) => {
-                let (old, old_start) = &mut checks[*place];
-                // One that has not started yet is the newest.
-                if started_at.is_none() || (old_start.is_some() && started_at > *old_start) {
+                let (old, old_time) = &mut checks[*place];
+                // One without a time is still waiting to start, so it is the newest.
+                if time.is_none() || (old_time.is_some() && time > *old_time) {
                     *old = check;
-                    *old_start = started_at;
+                    *old_time = time;
                 }
             }
             None => {
-                places.insert(key, checks.len());
-                checks.push((check, started_at));
+                places.insert(source, checks.len());
+                checks.push((check, time));
             }
         }
     }

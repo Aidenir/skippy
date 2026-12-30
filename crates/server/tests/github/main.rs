@@ -121,6 +121,7 @@ async fn only_the_latest_run_of_a_check_counts() {
         status,
         conclusion,
         started_at,
+        completed_at: None,
         ..CheckRun::done("test", "")
     };
     let old = CheckRun::done("test", "FAILURE");
@@ -133,6 +134,40 @@ async fn only_the_latest_run_of_a_check_counts() {
         let result = blockers(|it| it.checks = checks).await;
         assert_eq!(result, [Blocker::ChecksRunning]);
     }
+}
+
+#[tokio::test]
+async fn a_run_that_never_started_can_be_the_older_one() {
+    let cancelled = CheckRun {
+        started_at: None,
+        completed_at: Some("2026-12-30T09:59:00Z"),
+        ..CheckRun::done("test", "CANCELLED")
+    };
+    let passed = CheckRun::done("test", "SUCCESS");
+    for checks in [
+        vec![cancelled.clone(), passed.clone()],
+        vec![passed, cancelled],
+    ] {
+        assert_eq!(blockers(|it| it.checks = checks).await, []);
+    }
+}
+
+#[tokio::test]
+async fn checks_with_the_same_name_stay_apart() {
+    let from = |app, conclusion| CheckRun {
+        app,
+        ..CheckRun::done("test", conclusion)
+    };
+    let two_apps = vec![from("one", "FAILURE"), from("two", "SUCCESS")];
+    assert_eq!(
+        blockers(|it| it.checks = two_apps).await,
+        [Blocker::ChecksFailed]
+    );
+    let with_status = |it: &mut Pull| {
+        it.checks = vec![from("one", "FAILURE")];
+        it.statuses = vec![("test", "SUCCESS")];
+    };
+    assert_eq!(blockers(with_status).await, [Blocker::ChecksFailed]);
 }
 
 #[tokio::test]
@@ -460,36 +495,62 @@ async fn waits_when_github_has_had_enough() {
     assert!(round.pull_requests[0].pull_request.is_some());
 }
 
+/// Merges what a follower just saw, as the user would.
+async fn merge_seen(github: &StandIn, number: u64) -> Result<Merge, Problem> {
+    let followed = [Followed::PullRequest(id(number))];
+    let mut follower = Follower::new(github.gh.clone());
+    let round = follower.round(&followed, LATER).await;
+    let known = round.pull_requests[0].pull_request.clone().unwrap();
+    merge(&github.gh, &known, &known.commit, MergeMethod::Squash).await
+}
+
 #[tokio::test]
 async fn merges_what_the_user_saw() {
     let github = StandIn::start();
     github.change(1, |_| {});
-    let result = merge(&github.gh, &id(1), "commit-1", MergeMethod::Squash).await;
-    assert_eq!(result, Ok(Merge::Merged));
+    assert_eq!(merge_seen(&github, 1).await, Ok(Merge::Merged));
     let asked = json!({ "sha": "commit-1", "merge_method": "squash" });
     assert_eq!(github.state().merges, [asked]);
 
     // Once more, as when the first answer never reached the app.
-    let result = merge(&github.gh, &id(1), "commit-1", MergeMethod::Squash).await;
-    assert_eq!(result, Ok(Merge::Merged));
+    assert_eq!(merge_seen(&github, 1).await, Ok(Merge::Merged));
     assert_eq!(github.state().merges.len(), 1);
 }
 
 #[tokio::test]
 async fn does_not_merge_anything_else() {
     let github = StandIn::start();
-    github.change(1, |it| it.commit = "commit-2".into());
+    github.change(1, |_| {});
     github.change(2, |it| it.is_draft = true);
     github.change(3, |it| it.state = "CLOSED");
-    let try_merge = |number| {
-        let gh = github.gh.clone();
-        async move { merge(&gh, &id(number), "commit-1", MergeMethod::Merge).await }
+    let draft = Merge::NotReady(vec![Blocker::Draft]);
+    assert_eq!(merge_seen(&github, 2).await, Ok(draft));
+    assert_eq!(merge_seen(&github, 3).await, Ok(Merge::Closed));
+
+    let mut follower = Follower::new(github.gh.clone());
+    let known = look(&mut follower, LATER).await;
+    let try_merge = async |known: &PullRequest, commit: &str| {
+        merge(&github.gh, known, commit, MergeMethod::Merge).await
     };
-    assert_eq!(try_merge(1).await, Ok(Merge::Outdated));
-    let not_ready = Merge::NotReady(vec![Blocker::Draft]);
-    assert_eq!(try_merge(2).await, Ok(not_ready));
-    assert_eq!(try_merge(3).await, Ok(Merge::Closed));
-    assert_eq!(try_merge(4).await, Err(Problem::NotFound));
+    // The follower knows a newer commit than the user saw.
+    assert_eq!(try_merge(&known, "commit-0").await, Ok(Merge::Outdated));
+    // GitHub has a newer commit than the follower knows.
+    github.change(1, |it| it.commit = "commit-2".into());
+    assert_eq!(try_merge(&known, "commit-1").await, Ok(Merge::Outdated));
+    github.state().pulls.clear();
+    assert_eq!(try_merge(&known, "commit-1").await, Err(Problem::NotFound));
+    assert!(github.state().merges.is_empty());
+}
+
+#[tokio::test]
+async fn does_not_merge_before_checks_could_start() {
+    let github = StandIn::start();
+    github.change(1, |it| it.checks.clear());
+    let mut follower = Follower::new(github.gh.clone());
+    let known = look(&mut follower, OPENED + MINUTE / 2).await;
+    let result = merge(&github.gh, &known, "commit-1", MergeMethod::Merge).await;
+    let not_started = Merge::NotReady(vec![Blocker::ChecksNotStarted]);
+    assert_eq!(result, Ok(not_started));
     assert!(github.state().merges.is_empty());
 }
 
@@ -498,8 +559,7 @@ async fn knows_it_merged_when_the_answer_is_lost() {
     let github = StandIn::start();
     github.change(1, |_| {});
     github.state().loses_merge_answer = true;
-    let result = merge(&github.gh, &id(1), "commit-1", MergeMethod::Merge).await;
-    assert_eq!(result, Ok(Merge::Merged));
+    assert_eq!(merge_seen(&github, 1).await, Ok(Merge::Merged));
 }
 
 #[tokio::test]
@@ -512,6 +572,6 @@ async fn passes_on_why_github_refused_to_merge() {
         message: "Changes must be made through the merge queue",
     };
     github.state().failures = vec![("PUT", queue.clone())];
-    let result = merge(&github.gh, &id(1), "commit-1", MergeMethod::Merge).await;
-    assert_eq!(result, Err(Problem::Refused(queue.message.into())));
+    let refused = Problem::Refused(queue.message.into());
+    assert_eq!(merge_seen(&github, 1).await, Err(refused));
 }

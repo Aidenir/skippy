@@ -76,6 +76,8 @@ pub struct CheckRun {
     pub status: &'static str,
     pub conclusion: Option<&'static str>,
     pub started_at: Option<&'static str>,
+    pub completed_at: Option<&'static str>,
+    pub app: &'static str,
     pub suite_status: &'static str,
 }
 
@@ -86,6 +88,8 @@ impl CheckRun {
             status: "COMPLETED",
             conclusion: Some(conclusion),
             started_at: Some("2026-12-30T10:00:00Z"),
+            completed_at: Some("2026-12-30T10:01:00Z"),
+            app: "github-actions",
             suite_status: "COMPLETED",
         }
     }
@@ -94,6 +98,7 @@ impl CheckRun {
         Self {
             status: "IN_PROGRESS",
             conclusion: None,
+            completed_at: None,
             suite_status: "IN_PROGRESS",
             ..Self::done(name, "")
         }
@@ -417,11 +422,14 @@ impl Pull {
                 "status": check.status,
                 "conclusion": check.conclusion,
                 "startedAt": check.started_at,
+                "completedAt": check.completed_at,
                 "url": format!("{url}/checks"),
                 "isRequired": check.name == "test",
                 "checkSuite": {
                     "status": check.suite_status,
-                    "workflowRun": { "event": "push", "workflow": { "name": "Checks" } },
+                    "app": { "slug": check.app },
+                    "workflowRun": (check.app == "github-actions")
+                        .then(|| json!({ "event": "push", "workflow": { "name": "Checks" } })),
                 },
             })
         });

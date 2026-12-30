@@ -4,7 +4,7 @@ use serde_json::json;
 
 use super::gh::{Gh, Problem};
 use super::read::read;
-use super::{Blocker, MergeMethod, PullRequestId, State};
+use super::{Blocker, MergeMethod, PullRequest, State};
 
 /// How often to ask again while GitHub works out whether it can be merged.
 const ATTEMPTS: u32 = 5;
@@ -22,16 +22,23 @@ pub enum Merge {
     NotReady(Vec<Blocker>),
 }
 
-/// Call this only when the user said so. `commit` is the latest one they saw.
+/// Call this only when the user said so. `commit` is the latest one they saw, and
+/// `known` is what the follower knows now.
 pub async fn merge(
     gh: &Gh,
-    id: &PullRequestId,
+    known: &PullRequest,
     commit: &str,
     method: MergeMethod,
 ) -> Result<Merge, Problem> {
+    if known.commit != commit {
+        return Ok(Merge::Outdated);
+    }
+    let id = &known.id;
+    // Only the follower knows how long ago the commit was pushed.
+    let is_new_commit = known.blockers.contains(&Blocker::ChecksNotStarted);
     let mut attempt = 1;
     loop {
-        let now = read(gh, id, false).await?.pull_request;
+        let now = read(gh, id, is_new_commit).await?.pull_request;
         match now.state {
             State::Merged => return Ok(Merge::Merged),
             State::Closed => return Ok(Merge::Closed),

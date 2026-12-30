@@ -36,9 +36,10 @@ query ($owner: String!, $name: String!, $number: Int!, $checks: String, $threads
               status
               conclusion
               startedAt
+              completedAt
               url
               isRequired(pullRequestNumber: $number)
-              checkSuite { status workflowRun { event workflow { name } } }
+              checkSuite { status app { slug } workflowRun { event workflow { name } } }
             }
             ... on StatusContext {
               context
