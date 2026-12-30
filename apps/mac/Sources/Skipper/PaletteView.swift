@@ -224,15 +224,17 @@ extension KeyboardShortcut {
         if modifiers.contains(.option) { text += "⌥" }
         if modifiers.contains(.shift) { text += "⇧" }
         if modifiers.contains(.command) { text += "⌘" }
-        return text
-            + switch key {
-            case .tab: "⇥"
-            case .leftArrow: "←"
-            case .rightArrow: "→"
-            case .upArrow: "↑"
-            case .downArrow: "↓"
-            case .return: "⏎"
-            default: String(key.character).uppercased()
-            }
+        return text + keyName
+    }
+
+    private var keyName: String {
+        switch key {
+        case .tab: "⇥"
+        case .leftArrow: "←"
+        case .rightArrow: "→"
+        case .upArrow: "↑"
+        case .downArrow: "↓"
+        default: String(key.character).uppercased()
+        }
     }
 }

@@ -193,7 +193,8 @@ extension ServerSession {
         open(chatId)
         while !Task.isCancelled, holder.failure == nil {
             if let timeline = holder.timeline, !holder.isLoading {
-                if !timeline.hasMore || timeline.items.first.map({ $0.position <= position }) == true {
+                let isFarEnough = timeline.items.first.map { $0.position <= position } ?? false
+                if !timeline.hasMore || isFarEnough {
                     return timeline.items.contains { $0.position == position }
                 }
                 loadOlder(chatId)
