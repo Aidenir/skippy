@@ -1,26 +1,30 @@
 //! A stand-in for GitHub. The real `gh` talks to it through a local socket.
+#![allow(dead_code)] // Each test file uses a part of this.
 
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ffi::OsString;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use serde_json::{Value, json};
-use skipper_server::github::{Gh, PullRequestId, Repository};
+use skipper_protocol::GitHubRepository;
+use skipper_server::github::{Address, Gh};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
 /// `gh` uses plain HTTP for this name, which it keeps for GitHub's own developers.
-const HOST: &str = "github.localhost";
+pub const HOST: &str = "github.localhost";
 const PAGE: usize = 100;
+/// Followed by whose it is.
+const TOKEN: &str = "not-a-real-token-of-";
 
 pub struct StandIn {
     pub gh: Gh,
     state: Arc<Mutex<State>>,
-    _folder: TempDir,
+    folder: TempDir,
 }
 
 #[derive(Default)]
@@ -38,6 +42,10 @@ pub struct State {
     pub merges: Vec<Value>,
     /// The connection is lost right after a merge.
     pub loses_merge_answer: bool,
+    /// Whose logins were used.
+    pub accounts: BTreeSet<String>,
+    /// Hides everything from other accounts.
+    pub only_for: Option<&'static str>,
 }
 
 #[derive(Clone)]
@@ -52,6 +60,8 @@ pub struct Failure {
 pub struct Pull {
     pub state: &'static str,
     pub is_draft: bool,
+    /// Whether the user opened it, and what they may do in the copy it comes from.
+    pub copy: Option<(bool, Option<&'static str>)>,
     pub branch: String,
     pub owner: String,
     pub commit: String,
@@ -116,6 +126,7 @@ impl Default for Pull {
         Self {
             state: "OPEN",
             is_draft: false,
+            copy: None,
             branch: "topic".into(),
             owner: "acme".into(),
             commit: "commit-1".into(),
@@ -133,16 +144,15 @@ impl Default for Pull {
     }
 }
 
-pub fn repository() -> Repository {
-    Repository {
+pub fn repository() -> GitHubRepository {
+    GitHubRepository {
         host: HOST.into(),
-        owner: "acme".into(),
-        name: "app".into(),
+        name: "acme/app".into(),
     }
 }
 
-pub fn id(number: u64) -> PullRequestId {
-    PullRequestId {
+pub fn address(number: u32) -> Address {
+    Address {
         repository: repository(),
         number,
     }
@@ -157,10 +167,9 @@ impl StandIn {
             .unwrap();
         let socket = folder.path().join("socket");
         let listener = UnixListener::bind(&socket).unwrap();
-        let config = format!("http_unix_socket: {}\n", socket.display());
+        let config = format!("version: 1\nhttp_unix_socket: {}\n", socket.display());
         std::fs::write(folder.path().join("config.yml"), config).unwrap();
-        let login = format!("{HOST}:\n    user: someone\n    oauth_token: not-a-real-token\n");
-        std::fs::write(folder.path().join("hosts.yml"), login).unwrap();
+        sign_in(folder.path(), "someone");
 
         let state = Arc::new(Mutex::new(State::default()));
         let shared = state.clone();
@@ -172,8 +181,18 @@ impl StandIn {
         Self {
             gh: gh_with(folder.path()),
             state,
-            _folder: folder,
+            folder,
         }
+    }
+
+    /// Like `gh auth switch`.
+    pub fn switch_account(&self, account: &str) {
+        sign_in(self.folder.path(), account);
+    }
+
+    /// Where `gh` finds its login and the stand-in.
+    pub fn config(&self) -> &Path {
+        self.folder.path()
     }
 
     pub fn state(&self) -> MutexGuard<'_, State> {
@@ -192,6 +211,25 @@ impl StandIn {
     }
 }
 
+/// Signs in to two accounts, with this one active.
+fn sign_in(config: &Path, active: &str) {
+    let login = format!(
+        "{HOST}:
+    users:
+        someone:
+            oauth_token: {TOKEN}someone
+        other:
+            oauth_token: {TOKEN}other
+    user: {active}
+    oauth_token: {TOKEN}{active}
+"
+    );
+    // At once, because the server may be reading it.
+    let new = config.join("hosts.new");
+    std::fs::write(&new, login).unwrap();
+    std::fs::rename(new, config.join("hosts.yml")).unwrap();
+}
+
 pub fn gh_with(config: &Path) -> Gh {
     let mut environment: Vec<(String, OsString)> =
         vec![("GH_CONFIG_DIR".into(), config.as_os_str().to_owned())];
@@ -207,6 +245,7 @@ pub fn gh_with(config: &Path) -> Gh {
     Gh {
         program: None,
         environment,
+        ..Gh::default()
     }
 }
 
@@ -239,9 +278,15 @@ async fn answer(stream: UnixStream, state: Arc<Mutex<State>>) -> Option<()> {
 
     let mut words = first.split(' ');
     let (method, target) = (words.next()?, words.next()?);
+    // Where a company's own GitHub has everything.
+    let target = target.strip_prefix("/api/v3").unwrap_or(target);
     let body = serde_json::from_slice(&body).unwrap_or(Value::Null);
     let etag = headers.get("if-none-match").map(String::as_str);
-    let answer = state.lock().unwrap().answer(method, target, &body, etag)?;
+    let (_, account) = headers["authorization"].split_once(TOKEN).unwrap();
+    let answer = {
+        let mut state = state.lock().unwrap();
+        state.answer(account, method, target, &body, etag)?
+    };
     stream.write_all(answer.as_bytes()).await.ok()
 }
 
@@ -262,6 +307,7 @@ impl State {
     /// Returns nothing to drop the connection.
     fn answer(
         &mut self,
+        account: &str,
         method: &str,
         target: &str,
         body: &Value,
@@ -269,6 +315,7 @@ impl State {
     ) -> Option<String> {
         let request = format!("{method} {target}");
         self.requests.push(request.clone());
+        self.accounts.insert(account.to_owned());
         if let Some((_, failure)) = self
             .failures
             .iter()
@@ -280,7 +327,9 @@ impl State {
         }
         let (path, parameters) = target.split_once('?').unwrap_or((target, ""));
         let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+        let is_hidden = self.only_for.is_some_and(|only| only != account);
         let found = match (method, &parts[..]) {
+            (_, ["repos", ..]) if is_hidden => None,
             ("POST", ["graphql"]) => {
                 if let Some(commit) = self.late_push.take() {
                     let pull = self.pulls.get_mut(&1).unwrap();
@@ -289,6 +338,7 @@ impl State {
                 }
                 Some(self.graphql(&body["variables"]))
             }
+            ("GET", ["user"]) => Some(json!({ "login": account })),
             ("GET", ["repos", "acme", "app", "pulls"]) => Some(self.list(parameters)),
             ("GET", ["repos", "acme", "app", "pulls", number]) => {
                 let number = number.parse().unwrap();
@@ -469,6 +519,13 @@ impl Pull {
             "url": url,
             "state": self.state,
             "isDraft": self.is_draft,
+            "isCrossRepository": self.copy.is_some(),
+            "viewerDidAuthor": self.copy.is_none_or(|(is_own, _)| is_own),
+            "headRepository": match self.copy {
+                Some((_, None)) => Value::Null,
+                Some((_, permission)) => json!({ "viewerPermission": permission }),
+                None => json!({ "viewerPermission": "ADMIN" }),
+            },
             "headRefName": self.branch,
             "headRefOid": self.commit,
             "baseRefName": "main",

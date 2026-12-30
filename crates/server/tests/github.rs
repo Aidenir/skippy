@@ -1,15 +1,16 @@
 //! Follows and merges pull requests with the real `gh`, against a stand-in for GitHub.
 
+#[path = "common/github.rs"]
 mod stand_in;
 
 use std::path::PathBuf;
 
 use serde_json::json;
-use skipper_server::github::{
-    Blocker, CheckState, Followed, Follower, Gh, Merge, MergeMethod, Problem, PullRequest, State,
-    merge,
+use skipper_protocol::{
+    CheckStatus, MergeBlocker, MergeMethod, PullRequestDetails, PullRequestState,
 };
-use stand_in::{CheckRun, Failure, Pull, StandIn, Thread, gh_with, id, repository};
+use skipper_server::github::{Followed, Follower, Gh, Merge, Problem, merge};
+use stand_in::{CheckRun, Failure, Pull, StandIn, Thread, address, gh_with, repository};
 
 const MINUTE: u64 = 60 * 1000;
 /// 2026-12-30T10:00:00Z, when the stand-in's pull requests are opened.
@@ -18,19 +19,23 @@ const OPENED: u64 = 1_798_624_800_000;
 const LATER: u64 = OPENED + 60 * MINUTE;
 
 fn first() -> [Followed; 1] {
-    [Followed::PullRequest(id(1))]
+    [Followed::PullRequest(address(1))]
 }
 
-async fn look(follower: &mut Follower, now: u64) -> PullRequest {
+async fn look(follower: &mut Follower, now: u64) -> PullRequestDetails {
     let round = follower.round(&first(), now).await;
     assert_eq!(round.problem, None);
     let seen = &round.pull_requests[0];
     assert_eq!(seen.problem, None);
-    seen.pull_request.clone().unwrap()
+    seen.details.clone().unwrap()
+}
+
+fn is_ready(details: &PullRequestDetails) -> bool {
+    details.state == PullRequestState::Open && details.blockers.is_empty()
 }
 
 /// What a new follower says about a pull request like this.
-async fn blockers(change: impl FnOnce(&mut Pull)) -> Vec<Blocker> {
+async fn blockers(change: impl FnOnce(&mut Pull)) -> Vec<MergeBlocker> {
     let github = StandIn::start();
     github.change(1, change);
     look(&mut Follower::new(github.gh.clone()), LATER)
@@ -43,7 +48,7 @@ async fn reads_a_ready_pull_request() {
     let github = StandIn::start();
     github.change(1, |_| {});
     let pull_request = look(&mut Follower::new(github.gh.clone()), LATER).await;
-    assert!(pull_request.is_ready_to_merge());
+    assert!(is_ready(&pull_request));
     assert_eq!(pull_request.title, "Add a thing");
     assert_eq!(pull_request.branch, "topic");
     assert_eq!(pull_request.target_branch, "main");
@@ -52,21 +57,47 @@ async fn reads_a_ready_pull_request() {
         pull_request.merge_methods,
         [MergeMethod::Squash, MergeMethod::Merge]
     );
+    assert_eq!(pull_request.default_merge_method, Some(MergeMethod::Squash));
     let check = &pull_request.checks[0];
     assert_eq!(
-        (check.name.as_str(), check.state),
-        ("test", CheckState::Passed)
+        (check.name.as_str(), check.status),
+        ("test", CheckStatus::Passed)
     );
-    assert!(check.is_required);
+    assert!(check.required);
+}
+
+#[tokio::test]
+async fn the_work_of_strangers_is_never_ready() {
+    for (copy, is_ready_to_merge) in [
+        ((true, Some("ADMIN")), true),
+        // The user opened it, but its owner decides what is in it.
+        ((true, Some("READ")), false),
+        ((false, Some("READ")), false),
+        ((false, Some("WRITE")), false),
+        ((true, None), false),
+    ] {
+        let github = StandIn::start();
+        github.change(1, |it| it.copy = Some(copy));
+        let pull = look(&mut Follower::new(github.gh.clone()), LATER).await;
+        assert_eq!(is_ready(&pull), is_ready_to_merge, "{copy:?}");
+        let method = MergeMethod::Squash;
+        let merged = merge(&github.gh, &address(1), &[], "commit-1", method).await;
+        assert_eq!(merged == Ok(Merge::Merged), is_ready_to_merge, "{copy:?}");
+        let merges = usize::from(is_ready_to_merge);
+        assert_eq!(github.state().merges.len(), merges, "{copy:?}");
+    }
 }
 
 #[tokio::test]
 async fn says_what_is_in_the_way() {
-    use Blocker::*;
+    use MergeBlocker::*;
     assert_eq!(blockers(|it| it.is_draft = true).await, [Draft]);
-    assert_eq!(blockers(|it| it.merge_state = "BEHIND").await, [Behind]);
+    assert_eq!(
+        blockers(|it| it.merge_state = "BEHIND").await,
+        [BehindTarget]
+    );
     assert_eq!(blockers(|it| it.merge_state = "BLOCKED").await, [OtherRule]);
-    assert_eq!(blockers(|it| it.merge_state = "UNKNOWN").await, [Undecided]);
+    assert_eq!(blockers(|it| it.merge_state = "UNKNOWN").await, [Unknown]);
     let conflicts = |it: &mut Pull| (it.mergeable, it.merge_state) = ("CONFLICTING", "DIRTY");
     assert_eq!(blockers(conflicts).await, [Conflicts]);
     let several = |it: &mut Pull| {
@@ -79,7 +110,7 @@ async fn says_what_is_in_the_way() {
 
 #[tokio::test]
 async fn understands_every_result_of_a_check() {
-    use Blocker::*;
+    use MergeBlocker::*;
     for fine in ["SUCCESS", "NEUTRAL", "SKIPPED"] {
         let result = blockers(|it| it.checks = vec![CheckRun::done("test", fine)]).await;
         assert_eq!(result, [], "{fine}");
@@ -98,7 +129,7 @@ async fn understands_every_result_of_a_check() {
 
 #[tokio::test]
 async fn understands_reviews() {
-    use Blocker::*;
+    use MergeBlocker::*;
     let decided = |decision| move |it: &mut Pull| it.review_decision = Some(decision);
     assert_eq!(blockers(decided("APPROVED")).await, []);
     assert_eq!(blockers(decided("REVIEW_REQUIRED")).await, [ReviewNeeded]);
@@ -132,7 +163,7 @@ async fn only_the_latest_run_of_a_check_counts() {
     let queued = again("QUEUED", None, None);
     for checks in [vec![old.clone(), queued.clone()], vec![queued, old]] {
         let result = blockers(|it| it.checks = checks).await;
-        assert_eq!(result, [Blocker::ChecksRunning]);
+        assert_eq!(result, [MergeBlocker::ChecksRunning]);
     }
 }
 
@@ -161,7 +192,7 @@ async fn checks_with_the_same_name_stay_apart() {
     let two_apps = vec![from("one", "FAILURE"), from("two", "SUCCESS")];
     assert_eq!(
         blockers(|it| it.checks = two_apps).await,
-        [Blocker::ChecksFailed]
+        [MergeBlocker::ChecksFailed]
     );
     let other_workflow = CheckRun {
         workflow: "W_2",
@@ -170,13 +201,13 @@ async fn checks_with_the_same_name_stay_apart() {
     let two_workflows = vec![CheckRun::done("test", "FAILURE"), other_workflow];
     assert_eq!(
         blockers(|it| it.checks = two_workflows).await,
-        [Blocker::ChecksFailed]
+        [MergeBlocker::ChecksFailed]
     );
     let with_status = |it: &mut Pull| {
         it.checks = vec![from("one", "FAILURE")];
         it.statuses = vec![("test", "SUCCESS")];
     };
-    assert_eq!(blockers(with_status).await, [Blocker::ChecksFailed]);
+    assert_eq!(blockers(with_status).await, [MergeBlocker::ChecksFailed]);
 }
 
 #[tokio::test]
@@ -186,12 +217,12 @@ async fn waits_for_jobs_that_have_not_started() {
     let mut follower = Follower::new(github.gh.clone());
     for minute in 0..4 {
         let pull_request = look(&mut follower, LATER + minute * MINUTE).await;
-        assert_eq!(pull_request.blockers, [Blocker::ChecksRunning]);
+        assert_eq!(pull_request.blockers, [MergeBlocker::ChecksRunning]);
     }
     // The free requests do not show this.
     github.change(1, |it| it.checks[0].suite_status = "COMPLETED");
     let pull_request = look(&mut follower, LATER + 4 * MINUTE).await;
-    assert!(pull_request.is_ready_to_merge());
+    assert!(is_ready(&pull_request));
 }
 
 #[tokio::test]
@@ -211,7 +242,7 @@ async fn costs_nothing_when_nothing_changes() {
 
     github.change(1, |it| it.checks = vec![CheckRun::done("test", "SUCCESS")]);
     let pull_request = look(&mut follower, LATER + 6 * MINUTE).await;
-    assert!(pull_request.is_ready_to_merge());
+    assert!(is_ready(&pull_request));
 }
 
 #[tokio::test]
@@ -225,7 +256,7 @@ async fn reads_everything_now_and_then() {
     let soon = look(&mut follower, LATER + 2 * MINUTE).await;
     assert_eq!(soon.blockers, []);
     let later = look(&mut follower, LATER + 11 * MINUTE).await;
-    assert_eq!(later.blockers, [Blocker::OtherRule]);
+    assert_eq!(later.blockers, [MergeBlocker::OtherRule]);
 }
 
 #[tokio::test]
@@ -249,13 +280,13 @@ async fn follows_comments_until_they_are_resolved() {
         ];
     });
     let commented = look(&mut follower, LATER + 2 * MINUTE).await;
-    assert_eq!(commented.blockers, [Blocker::OpenComments]);
+    assert_eq!(commented.blockers, [MergeBlocker::OpenComments]);
     let comment = &commented.open_comments[0];
     assert_eq!(comment.text, "This leaks");
     assert_eq!(comment.author, "ghost");
     assert_eq!(
-        (comment.file.as_str(), comment.line),
-        ("src/main.rs", Some(7))
+        (comment.path.as_deref(), comment.line),
+        (Some("src/main.rs"), Some(7))
     );
 
     look(&mut follower, LATER + 3 * MINUTE).await;
@@ -263,7 +294,7 @@ async fn follows_comments_until_they_are_resolved() {
     // The free requests do not show this.
     github.change(1, |it| it.threads[1].is_resolved = true);
     let resolved = look(&mut follower, LATER + 5 * MINUTE).await;
-    assert!(resolved.is_ready_to_merge());
+    assert!(is_ready(&resolved));
 }
 
 #[tokio::test]
@@ -272,17 +303,17 @@ async fn gives_checks_time_to_start_after_a_push() {
     github.change(1, |it| it.checks.clear());
     let mut follower = Follower::new(github.gh.clone());
     let opened = look(&mut follower, OPENED + MINUTE).await;
-    assert_eq!(opened.blockers, [Blocker::ChecksNotStarted]);
+    assert_eq!(opened.blockers, [MergeBlocker::ChecksNotStarted]);
     let without_checks = look(&mut follower, OPENED + 2 * MINUTE).await;
-    assert!(without_checks.is_ready_to_merge());
+    assert!(is_ready(&without_checks));
 
     github.change(1, |it| it.commit = "commit-2".into());
     let pushed = look(&mut follower, LATER).await;
     assert_eq!(pushed.commit, "commit-2");
-    assert_eq!(pushed.blockers, [Blocker::ChecksNotStarted]);
+    assert_eq!(pushed.blockers, [MergeBlocker::ChecksNotStarted]);
     github.change(1, |it| it.checks = vec![CheckRun::running("test")]);
     let running = look(&mut follower, LATER + MINUTE).await;
-    assert_eq!(running.blockers, [Blocker::ChecksRunning]);
+    assert_eq!(running.blockers, [MergeBlocker::ChecksRunning]);
 }
 
 #[tokio::test]
@@ -294,9 +325,9 @@ async fn knows_a_new_push_after_a_restart() {
     });
     let mut follower = Follower::new(github.gh.clone());
     let pushed = look(&mut follower, LATER + MINUTE).await;
-    assert_eq!(pushed.blockers, [Blocker::ChecksNotStarted]);
+    assert_eq!(pushed.blockers, [MergeBlocker::ChecksNotStarted]);
     let without_checks = look(&mut follower, LATER + 2 * MINUTE).await;
-    assert!(without_checks.is_ready_to_merge());
+    assert!(is_ready(&without_checks));
 }
 
 #[tokio::test]
@@ -308,7 +339,7 @@ async fn notices_a_push_while_it_reads() {
     for minute in 0..2 {
         let pushed = look(&mut follower, LATER + minute * MINUTE).await;
         assert_eq!(pushed.commit, "commit-2");
-        assert_eq!(pushed.blockers, [Blocker::ChecksNotStarted]);
+        assert_eq!(pushed.blockers, [MergeBlocker::ChecksNotStarted]);
     }
 }
 
@@ -339,19 +370,18 @@ async fn reads_long_lists_to_the_end() {
     // Beyond the page that the free request covers.
     github.change(1, |it| it.checks[220].conclusion = Some("FAILURE"));
     let failed = look(&mut follower, LATER + 3 * MINUTE).await;
-    assert_eq!(failed.blockers, [Blocker::ChecksFailed]);
+    assert_eq!(failed.blockers, [MergeBlocker::ChecksFailed]);
 }
 
 #[tokio::test]
 async fn finds_the_pull_requests_of_a_branch() {
     let github = StandIn::start();
-    let branch = |owner: &str, name: &str| Followed::Branch {
+    let branch = |name: &str| Followed::Branch {
         repository: repository(),
-        owner: owner.into(),
         name: name.into(),
         since: OPENED,
     };
-    let followed = [branch("acme", "fix/#12"), branch("someone", "topic")];
+    let followed = [branch("fix/#12"), branch("topic")];
     let mut follower = Follower::new(github.gh.clone());
     let round = follower.round(&followed, LATER).await;
     assert_eq!(round.problem, None);
@@ -365,25 +395,24 @@ async fn finds_the_pull_requests_of_a_branch() {
     github.change(4, |_| {});
     let round = follower.round(&followed, LATER + MINUTE).await;
     assert_eq!(
-        round.found[0].ids,
-        [id(2)],
+        round.found[0].addresses,
+        [address(2)],
         "not the one from an older branch"
     );
     assert_eq!(
-        round.found[1].ids,
-        [id(3)],
-        "not the one with the same name"
+        round.found[1].addresses,
+        [address(4)],
+        "not the one from a fork"
     );
-    assert!(
-        round
-            .pull_requests
-            .iter()
-            .all(|it| it.pull_request.is_some())
-    );
+    assert!(round.pull_requests.iter().all(|it| it.details.is_some()));
 
     let round = follower.round(&followed[1..], LATER + 2 * MINUTE).await;
-    let ids: Vec<_> = round.pull_requests.into_iter().map(|it| it.id).collect();
-    assert_eq!(ids, [id(3)]);
+    let ids: Vec<_> = round
+        .pull_requests
+        .into_iter()
+        .map(|it| it.address)
+        .collect();
+    assert_eq!(ids, [address(4)]);
 }
 
 #[tokio::test]
@@ -392,18 +421,18 @@ async fn stops_asking_about_merged_ones() {
     github.change(1, |it| it.state = "CLOSED");
     let mut follower = Follower::new(github.gh.clone());
     let closed = look(&mut follower, LATER).await;
-    assert_eq!(closed.state, State::Closed);
-    assert!(!closed.is_ready_to_merge());
+    assert_eq!(closed.state, PullRequestState::Closed);
+    assert!(!is_ready(&closed));
     look(&mut follower, LATER + MINUTE).await;
 
     // Closed ones can be opened again.
     github.change(1, |it| it.state = "OPEN");
     let opened = look(&mut follower, LATER + 2 * MINUTE).await;
-    assert!(opened.is_ready_to_merge());
+    assert!(is_ready(&opened));
 
     github.change(1, |it| it.state = "MERGED");
     let merged = look(&mut follower, LATER + 3 * MINUTE).await;
-    assert_eq!(merged.state, State::Merged);
+    assert_eq!(merged.state, PullRequestState::Merged);
     look(&mut follower, LATER + 4 * MINUTE).await;
     github.take_requests();
     look(&mut follower, LATER + 30 * MINUTE).await;
@@ -422,7 +451,9 @@ async fn says_why_github_cannot_be_used() {
     let empty = tempfile::tempdir().unwrap();
     let mut follower = Follower::new(gh_with(empty.path()));
     let round = follower.round(&first(), LATER).await;
-    assert_eq!(round.problem, Some(Problem::NotSignedIn));
+    // There can be another login for another GitHub.
+    assert_eq!(round.problem, None);
+    assert_eq!(round.pull_requests[0].problem, Some(Problem::NotSignedIn));
 
     let github = StandIn::start();
     let expired = Failure {
@@ -433,7 +464,10 @@ async fn says_why_github_cannot_be_used() {
     github.state().failures = vec![("/", expired)];
     let mut follower = Follower::new(github.gh.clone());
     let round = follower.round(&first(), LATER).await;
-    assert_eq!(round.problem, Some(Problem::NotSignedIn));
+    assert_eq!(
+        round.pull_requests[0].problem,
+        Some(Problem::SignInRejected)
+    );
 }
 
 #[tokio::test]
@@ -452,22 +486,24 @@ async fn one_that_cannot_be_read_does_not_stop_the_others() {
         message: "",
     };
     github.state().failures = vec![("pulls/2", refused)];
-    let followed: Vec<_> = (1..=3).map(|it| Followed::PullRequest(id(it))).collect();
+    let followed: Vec<_> = (1..=3)
+        .map(|it| Followed::PullRequest(address(it)))
+        .collect();
     let mut follower = Follower::new(github.gh.clone());
     let round = follower.round(&followed, LATER).await;
     assert_eq!(round.problem, None);
     assert_eq!(round.pull_requests[0].problem, Some(Problem::NotFound));
     let problem = round.pull_requests[1].problem.clone().unwrap();
     assert!(problem.to_string().contains("SAML"));
-    assert!(round.pull_requests[2].pull_request.is_some());
+    assert!(round.pull_requests[2].details.is_some());
 
     // GitHub failing for one does not keep the next one from being read.
     github.state().failures = vec![("pulls/2", broken)];
     github.change(3, |it| it.is_draft = true);
     let round = follower.round(&followed, LATER + MINUTE).await;
     assert!(matches!(round.problem, Some(Problem::Unreachable(_))));
-    let third = round.pull_requests[2].pull_request.clone().unwrap();
-    assert!(third.is_draft);
+    let third = round.pull_requests[2].details.clone().unwrap();
+    assert!(third.draft);
 }
 
 #[tokio::test]
@@ -488,11 +524,11 @@ async fn keeps_what_it_knew_while_github_is_away() {
     github.change(1, |it| it.is_draft = true);
     let round = follower.round(&first(), LATER + 2 * MINUTE).await;
     assert!(matches!(round.problem, Some(Problem::Unreachable(_))));
-    assert_eq!(round.pull_requests[0].pull_request, Some(before));
+    assert_eq!(round.pull_requests[0].details, Some(before));
 
     github.state().failures.clear();
     let after = look(&mut follower, LATER + 3 * MINUTE).await;
-    assert!(after.is_draft);
+    assert!(after.draft);
 }
 
 #[tokio::test]
@@ -500,7 +536,7 @@ async fn waits_when_github_has_had_enough() {
     let github = StandIn::start();
     github.change(1, |_| {});
     github.change(2, |_| {});
-    let followed = [1, 2].map(|it| Followed::PullRequest(id(it)));
+    let followed = [1, 2].map(|it| Followed::PullRequest(address(it)));
     let limit = Failure {
         status: 403,
         headers: "Retry-After: 1\r\n",
@@ -530,16 +566,18 @@ async fn waits_when_github_has_had_enough() {
     github.state().failures.clear();
     let round = follower.round(&followed, second_wait).await;
     assert_eq!(round.problem, None);
-    assert!(round.pull_requests[1].pull_request.is_some());
+    assert!(round.pull_requests[1].details.is_some());
 }
 
 /// Merges what a follower just saw, as the user would.
-async fn merge_seen(github: &StandIn, number: u64) -> Result<Merge, Problem> {
-    let followed = [Followed::PullRequest(id(number))];
+async fn merge_seen(github: &StandIn, number: u32) -> Result<Merge, Problem> {
+    let followed = [Followed::PullRequest(address(number))];
     let mut follower = Follower::new(github.gh.clone());
     let round = follower.round(&followed, LATER).await;
-    let known = round.pull_requests[0].pull_request.clone().unwrap();
-    merge(&github.gh, &known, &known.commit, MergeMethod::Squash).await
+    let known = round.pull_requests[0].details.clone().unwrap();
+    let method = MergeMethod::Squash;
+    let address = address(number);
+    merge(&github.gh, &address, &known.blockers, &known.commit, method).await
 }
 
 #[tokio::test]
@@ -561,22 +599,28 @@ async fn does_not_merge_anything_else() {
     github.change(1, |_| {});
     github.change(2, |it| it.is_draft = true);
     github.change(3, |it| it.state = "CLOSED");
-    let draft = Merge::NotReady(vec![Blocker::Draft]);
+    let draft = Merge::NotReady(vec![MergeBlocker::Draft]);
     assert_eq!(merge_seen(&github, 2).await, Ok(draft));
     assert_eq!(merge_seen(&github, 3).await, Ok(Merge::Closed));
 
     let mut follower = Follower::new(github.gh.clone());
     let known = look(&mut follower, LATER).await;
-    let try_merge = async |known: &PullRequest, commit: &str| {
-        merge(&github.gh, known, commit, MergeMethod::Merge).await
+    let try_merge = async || {
+        let known = &known.blockers;
+        merge(
+            &github.gh,
+            &address(1),
+            known,
+            "commit-1",
+            MergeMethod::Merge,
+        )
+        .await
     };
-    // The follower knows a newer commit than the user saw.
-    assert_eq!(try_merge(&known, "commit-0").await, Ok(Merge::Outdated));
-    // GitHub has a newer commit than the follower knows.
+    // Pushed after the user looked.
     github.change(1, |it| it.commit = "commit-2".into());
-    assert_eq!(try_merge(&known, "commit-1").await, Ok(Merge::Outdated));
+    assert_eq!(try_merge().await, Ok(Merge::Outdated));
     github.state().pulls.clear();
-    assert_eq!(try_merge(&known, "commit-1").await, Err(Problem::NotFound));
+    assert_eq!(try_merge().await, Err(Problem::NotFound));
     assert!(github.state().merges.is_empty());
 }
 
@@ -586,8 +630,15 @@ async fn does_not_merge_before_checks_could_start() {
     github.change(1, |it| it.checks.clear());
     let mut follower = Follower::new(github.gh.clone());
     let known = look(&mut follower, OPENED + MINUTE / 2).await;
-    let result = merge(&github.gh, &known, "commit-1", MergeMethod::Merge).await;
-    let not_started = Merge::NotReady(vec![Blocker::ChecksNotStarted]);
+    let result = merge(
+        &github.gh,
+        &address(1),
+        &known.blockers,
+        "commit-1",
+        MergeMethod::Merge,
+    )
+    .await;
+    let not_started = Merge::NotReady(vec![MergeBlocker::ChecksNotStarted]);
     assert_eq!(result, Ok(not_started));
     assert!(github.state().merges.is_empty());
 }
@@ -612,4 +663,30 @@ async fn passes_on_why_github_refused_to_merge() {
     github.state().failures = vec![("PUT", queue.clone())];
     let refused = Problem::Refused(queue.message.into());
     assert_eq!(merge_seen(&github, 1).await, Err(refused));
+}
+
+#[tokio::test]
+async fn contacts_only_hosts_the_user_has_signed_in_to() {
+    let github = StandIn::start();
+    let mut gh = github.gh.clone();
+    // `gh` would send this to any address that is not GitHub itself.
+    let token = gh.environment.iter_mut();
+    for (_, value) in token.filter(|(name, _)| name == "GH_ENTERPRISE_TOKEN") {
+        *value = "not-a-real-token-of-someone".into();
+    }
+    let mut address = address(1);
+    address.repository.host = "github.example.com".into();
+    let mut follower = Follower::new(gh.clone());
+    let round = follower
+        .round(&[Followed::PullRequest(address)], LATER)
+        .await;
+    assert_eq!(round.pull_requests[0].problem, Some(Problem::NotSignedIn));
+    assert!(gh.account("github.example.com").await.is_err());
+    assert_eq!(github.take_requests().0, Vec::<String>::new());
+
+    // Unless the user named it as theirs.
+    gh.environment
+        .push(("GH_HOST".into(), "github.example.com".into()));
+    let _ = gh.account("github.example.com").await;
+    assert_eq!(github.take_requests().0.len(), 1);
 }

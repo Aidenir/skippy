@@ -1,0 +1,383 @@
+//! Pull requests of tasks, from the stand-in for GitHub all the way to an app.
+
+mod common;
+#[path = "common/github.rs"]
+mod stand_in;
+
+use std::path::Path;
+
+use common::repository::{git, repository};
+use common::{App, Client, TestServer};
+use skipper_protocol::*;
+use skipper_server::store::Store;
+use stand_in::{CheckRun, Failure, HOST, Pull, StandIn};
+
+struct Setting {
+    github: StandIn,
+    server: TestServer,
+    client: Client,
+    project: ProjectId,
+    task: TaskId,
+}
+
+async fn begin() -> Setting {
+    let github = StandIn::start();
+    let server = TestServer::start_with_github(github.config());
+    let device = server.pair().await;
+    let mut client = server.connect(&device, App::default()).await;
+    let folder = repository(Path::new(&server.folder()), "app");
+    let url = format!("git@{HOST}:acme/app.git");
+    git(&folder, &["remote", "set-url", "origin", &url]);
+    let folder = folder.to_string_lossy().into_owned();
+    let (project, _) = client.create_project("fake", vec![folder]).await;
+    let mut set = Setting {
+        github,
+        server,
+        client,
+        project,
+        task: TaskId(String::new()),
+    };
+    set.task = set.add_task("Add a form").await;
+    set
+}
+
+impl Setting {
+    async fn add_task(&mut self, title: &str) -> TaskId {
+        let create = CreateTask {
+            project_id: self.project.clone(),
+            parent_id: None,
+            title: title.into(),
+            description: String::new(),
+            ticket_id: None,
+        };
+        match self.client.command(Command::CreateTask(create)).await {
+            CommandOutcome::TaskCreated(created) => created.task_id,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn add(&mut self, number: u32) -> PullRequestId {
+        let add = AddPullRequest {
+            task_id: self.task.clone(),
+            url: format!("https://{HOST}/acme/app/pull/{number}"),
+        };
+        match self.client.command(Command::AddPullRequest(add)).await {
+            CommandOutcome::PullRequestAdded(added) => added.pull_request_id,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn until(&mut self, id: &PullRequestId, is_so: impl Fn(&PullRequest) -> bool) {
+        let find = |app: &App| app.pull_requests.get(id).is_some_and(&is_so);
+        self.client.until(find).await;
+    }
+
+    async fn until_status(&mut self, status: TaskStatus) {
+        let task = self.task.clone();
+        let is_so = |app: &App| app.tasks[&task].status == status;
+        self.client.until(is_so).await;
+    }
+
+    async fn merge(&mut self, id: &PullRequestId, commit: &str) -> CommandOutcome {
+        let merge = MergePullRequest {
+            pull_request_id: id.clone(),
+            commit: commit.into(),
+            method: MergeMethod::Squash,
+        };
+        self.client.command(Command::MergePullRequest(merge)).await
+    }
+}
+
+fn blockers(pull: &PullRequest) -> Option<&[MergeBlocker]> {
+    Some(&pull.details.as_ref()?.blockers)
+}
+
+fn failure(pull: &PullRequest) -> Option<&str> {
+    match &pull.merge {
+        Some(MergeProgress::Failed(failure)) => Some(&failure.message),
+        _ => None,
+    }
+}
+
+#[tokio::test]
+async fn a_task_follows_its_pull_request_until_the_user_merges_it() {
+    let mut set = begin().await;
+    set.client
+        .until(|app| {
+            let github = app.github.as_ref().unwrap();
+            github.state == ServiceState::Connected && github.account.as_deref() == Some("someone")
+        })
+        .await;
+    set.github
+        .change(1, |it| it.checks = vec![CheckRun::running("test")]);
+    let id = set.add(1).await;
+    set.until(&id, |pull| {
+        blockers(pull) == Some(&[MergeBlocker::ChecksRunning])
+    })
+    .await;
+    set.until_status(TaskStatus::InReview).await;
+
+    // Nothing is merged on GitHub before the user says so, or while something is in
+    // the way.
+    set.github
+        .change(1, |it| it.checks = vec![CheckRun::done("test", "FAILURE")]);
+    assert_eq!(set.merge(&id, "commit-1").await, CommandOutcome::Done);
+    set.until(&id, |pull| {
+        failure(pull) == Some("It cannot be merged yet: a check failed.")
+    })
+    .await;
+    set.github.change(1, |it| *it = Pull::default());
+    set.until_status(TaskStatus::ReadyToMerge).await;
+    assert!(set.github.state().merges.is_empty());
+
+    let old = set.merge(&id, "commit-0").await;
+    assert!(matches!(old, CommandOutcome::Failed(_)));
+    assert_eq!(set.merge(&id, "commit-1").await, CommandOutcome::Done);
+    set.until(&id, |pull| {
+        let state = pull.details.as_ref().unwrap().state;
+        state == PullRequestState::Merged && pull.merge.is_none()
+    })
+    .await;
+    set.until_status(TaskStatus::Done).await;
+    assert_eq!(set.github.state().merges.len(), 1);
+}
+
+#[tokio::test]
+async fn finds_what_an_agent_opened_from_its_worktree() {
+    let mut set = begin().await;
+    // One that was opened by hand, for the same task.
+    set.github.change(1, |it| it.branch = "by-hand".into());
+    let registered = set.add(1).await;
+    let folder = set.server.folder();
+    let task = set.task.clone();
+    let repository = set.client.app.repositories.values().next().unwrap().clone();
+    let worktree = Worktree {
+        id: WorktreeId("one".into()),
+        project_id: set.project.clone(),
+        task_id: Some(task.clone()),
+        repository_id: repository.id,
+        folder,
+        branch: "topic".into(),
+        state: WorktreeState::Ready,
+        // Before the stand-in's pull requests are opened.
+        created_at: 0,
+    };
+    let store = Store::open(&set.server.data_dir().join("skipper.db")).unwrap();
+    // Another task wanted the same branch before, and did not get it.
+    let create = Command::CreateTask(CreateTask {
+        project_id: set.project.clone(),
+        parent_id: None,
+        title: "Unlucky".into(),
+        description: String::new(),
+        ticket_id: None,
+    });
+    let CommandOutcome::TaskCreated(other) = set.client.command(create).await else {
+        panic!("the task was not created");
+    };
+    let failed = Worktree {
+        id: WorktreeId("before-one".into()),
+        task_id: Some(other.task_id),
+        folder: format!("{}/failed", worktree.folder),
+        state: WorktreeState::Failed(WorktreeFailure {
+            message: "It did not work.".into(),
+        }),
+        ..worktree.clone()
+    };
+    store.write(|tx| tx.put_worktree(&failed)).unwrap();
+    store.write(|tx| tx.put_worktree(&worktree)).unwrap();
+
+    set.github.change(2, |_| {});
+    set.client
+        .until(|app| {
+            let mut pulls = app.pull_requests.values();
+            pulls.any(|it| it.number == 2 && it.details.is_some())
+        })
+        .await;
+    assert_eq!(set.client.app.pull_requests.len(), 2);
+    for pull in set.client.app.pull_requests.values() {
+        assert_eq!(pull.task_id.as_ref(), Some(&task));
+    }
+    assert!(set.client.app.pull_requests.contains_key(&registered));
+}
+
+#[tokio::test]
+async fn says_what_is_wrong_with_the_connection() {
+    let mut set = begin().await;
+    let id = set.add(7).await;
+    set.until(&id, |pull| pull.problem.is_some()).await;
+    set.github.change(7, |_| {});
+    set.until(&id, |pull| pull.problem.is_none() && pull.details.is_some())
+        .await;
+
+    let rejected = Failure {
+        status: 401,
+        headers: "",
+        message: "Bad credentials",
+    };
+    set.github.state().failures = vec![("/", rejected)];
+    let state = |app: &App| app.github.as_ref().unwrap().state.clone();
+    set.client
+        .until(|app| state(app) == ServiceState::SignInRejected)
+        .await;
+    // What was known stays.
+    assert!(set.client.app.pull_requests[&id].details.is_some());
+    set.github.state().failures.clear();
+    set.client
+        .until(|app| state(app) == ServiceState::Connected)
+        .await;
+}
+
+#[tokio::test]
+async fn an_old_wish_to_merge_is_not_carried_out() {
+    let mut set = begin().await;
+    set.github.change(1, |_| {});
+    let id = set.add(1).await;
+    set.until(&id, |pull| blockers(pull) == Some(&[])).await;
+    set.server.kill();
+    // As if the server had been killed right after the user's command, an hour ago.
+    let store = Store::open(&set.server.data_dir().join("skipper.db")).unwrap();
+    let merge = MergePullRequest {
+        pull_request_id: id.clone(),
+        commit: "commit-1".into(),
+        method: MergeMethod::Squash,
+    };
+    let hour_ago = skipper_server::store::now() - 60 * 60 * 1000;
+    let outcome = store.write_at(hour_ago, |tx| tx.merge_pull_request(&merge));
+    assert_eq!(outcome.unwrap(), CommandOutcome::Done);
+    drop(store);
+
+    set.server.restart();
+    let device = set.server.pair().await;
+    set.client = set.server.connect(&device, App::default()).await;
+    set.until(&id, |pull| failure(pull).is_some()).await;
+    assert!(set.github.state().merges.is_empty());
+}
+
+// The stand-in has to answer while the test waits for the command line.
+#[tokio::test(flavor = "multi_thread")]
+async fn stays_with_one_account_until_the_user_changes_it() {
+    let mut set = begin().await;
+    let account = |app: &App| app.github.as_ref().unwrap().account.clone();
+    set.client
+        .until(|app| account(app).as_deref() == Some("someone"))
+        .await;
+
+    // The other account could see it, but may be for things that do not belong here.
+    set.github.switch_account("other");
+    set.github.state().only_for = Some("other");
+    set.github.change(1, |_| {});
+    let id = set.add(1).await;
+    let hidden = "GitHub does not show it to someone, the account that this server uses.";
+    set.until(&id, |pull| pull.problem.as_deref() == Some(hidden))
+        .await;
+    set.server.restart();
+    let device = set.server.pair().await;
+    set.client = set.server.connect(&device, App::default()).await;
+    set.github.state().requests.clear();
+    while set.github.state().requests.len() < 5 {
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    let only = |name: &str| std::collections::BTreeSet::from([name.to_owned()]);
+    assert_eq!(set.github.state().accounts, only("someone"));
+
+    let choose = |name| {
+        let arguments = ["github-account", "--github-host", HOST, name];
+        set.server.command_line(&arguments)
+    };
+    assert_eq!(choose("nobody"), None);
+    assert_eq!(choose("other").as_deref(), Some("other"));
+    set.until(&id, |pull| pull.problem.is_none() && pull.details.is_some())
+        .await;
+    set.client
+        .until(|app| account(app).as_deref() == Some("other"))
+        .await;
+    // Merging uses it too.
+    set.github.state().accounts.clear();
+    assert_eq!(set.merge(&id, "commit-1").await, CommandOutcome::Done);
+    set.until_status(TaskStatus::Done).await;
+    assert_eq!(set.github.state().accounts, only("other"));
+}
+
+/// Follows a real pull request until it is merged, and says what it sees. It merges it
+/// as soon as nothing stands in the way, so use a repository that is only for tests.
+#[tokio::test]
+#[ignore = "merges a real pull request"]
+async fn follows_and_merges_a_real_pull_request() {
+    let variable = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
+    let name = variable("SKIPPER_TEST_REPOSITORY");
+    let branch = variable("SKIPPER_TEST_BRANCH");
+    let server = TestServer::start_with_real_github();
+    let device = server.pair().await;
+    if let Ok(account) = std::env::var("SKIPPER_TEST_ACCOUNT") {
+        let used = server.command_line(&["github-account", &account]);
+        println!("account: {}", used.expect("gh is not signed in to it"));
+    }
+    let mut client = server.connect(&device, App::default()).await;
+    let folder = repository(Path::new(&server.folder()), "app");
+    let url = format!("git@github.com:{name}.git");
+    git(&folder, &["remote", "set-url", "origin", &url]);
+    let folder = folder.to_string_lossy().into_owned();
+    let (project, chat) = client.create_project("fake", vec![folder.clone()]).await;
+    let create = Command::CreateTask(CreateTask {
+        project_id: project.clone(),
+        parent_id: None,
+        title: "Try it on GitHub".into(),
+        description: String::new(),
+        ticket_id: None,
+    });
+    let CommandOutcome::TaskCreated(TaskCreated { task_id }) = client.command(create).await else {
+        panic!("there is no task");
+    };
+    let store = Store::open(&server.data_dir().join("skipper.db")).unwrap();
+    let worktree = Worktree {
+        id: WorktreeId("one".into()),
+        project_id: project,
+        task_id: Some(task_id.clone()),
+        repository_id: client.app.repositories.keys().next().unwrap().clone(),
+        folder,
+        branch,
+        state: WorktreeState::Ready,
+        created_at: 0,
+    };
+    store.write(|tx| tx.put_worktree(&worktree)).unwrap();
+
+    let start = std::time::Instant::now();
+    let mut last = String::new();
+    let mut asked = false;
+    while client.app.tasks[&task_id].status != TaskStatus::Done {
+        assert!(start.elapsed().as_secs() < 30 * 60, "it took too long");
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        // The answer brings the news with it.
+        client.stored(&chat).await;
+        let status = client.app.tasks[&task_id].status;
+        let Some(pull) = client.app.pull_requests.values().next().cloned() else {
+            continue;
+        };
+        let details = pull.details.as_ref();
+        let seen = format!(
+            "{status:?}, {:?}, blockers {:?}, merge {:?}, problem {:?}",
+            details.map(|details| details.state),
+            details.map(|details| &details.blockers),
+            pull.merge,
+            pull.problem,
+        );
+        if seen != last {
+            println!("{:4} s: {seen}", start.elapsed().as_secs());
+            last = seen;
+        }
+        if let Some(details) = details
+            && details.blockers.is_empty()
+            && details.state == PullRequestState::Open
+            && !asked
+        {
+            asked = true;
+            let merge = Command::MergePullRequest(MergePullRequest {
+                pull_request_id: pull.id.clone(),
+                commit: details.commit.clone(),
+                method: details.merge_methods[0],
+            });
+            assert_eq!(client.command(merge).await, CommandOutcome::Done);
+        }
+    }
+    println!("{:4} s: the task is done", start.elapsed().as_secs());
+}
