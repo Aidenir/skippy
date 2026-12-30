@@ -497,7 +497,7 @@ impl State {
             events.push(AgentEvent::ConversationLost);
             events.push(notice(
                 NoticeLevel::Warning,
-                "Claude Code no longer has the earlier conversation, so Claude starts without it.",
+                "Claude Code no longer has the earlier conversation, so Claude does not remember it.",
             ));
             return;
         }

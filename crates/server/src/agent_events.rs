@@ -200,7 +200,9 @@ impl Tx<'_> {
                 Ok(())
             }
             AgentEvent::ConversationLost => {
-                // A start without it is a different one, so it gets its own chance.
+                // A start without it is a different one, so waiting messages get their own
+                // chance. A turn that was cut off still stops, because an agent that does
+                // not remember it cannot continue it.
                 self.run(
                     "UPDATE chats SET resume_id = NULL, losses = 0 WHERE id = ?1",
                     [&session.chat_id.0],

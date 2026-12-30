@@ -360,11 +360,34 @@ async fn a_lost_conversation_does_not_block_the_chat() {
     client.until(|app| app.said().len() == 2).await;
     client.until_idle(&chat).await;
     assert_eq!(client.app.said()[1], "Done: two");
-    let told = client.app.items.values().any(|item| {
-        matches!(&item.content, ItemContent::Notice(notice)
-            if notice.text.contains("starts without it"))
-    });
-    assert!(told);
+    assert!(told(&client.app, "does not remember it"));
+}
+
+/// Claude would not know what to continue with, so the user has to say it again.
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn a_turn_without_its_conversation_stops_and_says_so() {
+    let (_model, server, mut client, chat) = begin(20).await;
+    client.say(&chat, "count 100000").await;
+    client.until(|app| words(app) > 50).await;
+    std::fs::remove_dir_all(PathBuf::from(server.folder()).join("home/.claude/projects")).unwrap();
+    kill_claude(&server);
+    client
+        .until(|app| app.status(&chat) == ChatStatus::Failed)
+        .await;
+    assert!(told(&client.app, "does not remember it"));
+    assert!(told(&client.app, "Send a message to try again"));
+
+    client.say(&chat, "hello").await;
+    client.until_idle(&chat).await;
+    assert_eq!(client.app.said().last().unwrap(), "Done: hello");
+}
+
+fn told(app: &App, text: &str) -> bool {
+    let mut items = app.items.values();
+    items.any(
+        |item| matches!(&item.content, ItemContent::Notice(notice) if notice.text.contains(text)),
+    )
 }
 
 /// Kills only the Claude Code that this test's server started, found by its holder.
