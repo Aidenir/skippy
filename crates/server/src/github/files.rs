@@ -6,7 +6,7 @@ use skipper_protocol::{
 };
 
 use super::gh::{Gh, Problem};
-use crate::changes::{MAX_FILES, read_patch};
+use crate::changes::{MAX_CHANGE_BYTES, MAX_FILES, read_patch};
 
 const PAGE: usize = 100;
 /// The hash that git gives a file without content.
@@ -54,6 +54,7 @@ impl File {
         let is_plain = matches!(self.status.as_str(), "renamed" | "changed")
             || self.sha.as_deref() == Some(EMPTY);
         let content = match &self.patch {
+            Some(patch) if patch.len() > MAX_CHANGE_BYTES => FileChangeContent::TooLarge,
             Some(patch) => read_patch(patch),
             None if !is_same_text => FileChangeContent::TooLarge,
             None if is_plain => FileChangeContent::Text(TextChange { hunks: Vec::new() }),

@@ -164,6 +164,17 @@ async fn renames_are_followed_whether_committed_or_not() {
 }
 
 #[tokio::test]
+async fn a_folder_in_the_place_of_a_renamed_file_is_not_mixed_up() {
+    let text: String = (0..40).map(|line| format!("line {line}\n")).collect();
+    let set = begin(&[("a", &text)]);
+    git(&set.folder, &["mv", "a", "z"]);
+    write(&set.folder, "a/b", "inside\n");
+    assert_eq!(set.list().await, ["A a/b +1 -0 *", "R a to z +0 -0 *"]);
+    assert!(set.lines("z").await.is_empty());
+    assert_eq!(set.lines("a/b").await, ["+inside"]);
+}
+
+#[tokio::test]
 async fn large_and_binary_files_are_named_but_not_sent() {
     let set = begin(&[("a", "file\n"), ("large.txt", "small\n")]);
     write(&set.folder, "image.png", [0x89, b'P', 0, 1, 2]);

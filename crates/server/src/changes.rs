@@ -21,7 +21,7 @@ use crate::runner::Server;
 const TIMEOUT: Duration = Duration::from_secs(60);
 pub(crate) const MAX_FILES: usize = 1000;
 /// More than this is no use to read, and slow to show.
-const MAX_CHANGE_BYTES: usize = 512 * 1024;
+pub(crate) const MAX_CHANGE_BYTES: usize = 512 * 1024;
 /// Git does not compare the text of files above this either.
 const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_LIST_BYTES: usize = 32 * 1024 * 1024;
@@ -271,7 +271,9 @@ impl<'a> Looked<'a> {
             return Ok(FileChangeContent::TooLarge);
         }
         let mut arguments = DIFF.to_vec();
-        arguments.extend(["--patch", &self.base, "--", &file.path]);
+        // A path also means everything in a folder of that name, so others can come before.
+        let skip = format!("--skip-to={}", file.path);
+        arguments.extend(["--patch", &skip, &self.base, "--", &file.path]);
         arguments.extend(file.old_path.as_deref());
         Ok(match self.run(&arguments, MAX_CHANGE_BYTES).await? {
             Some(patch) => read_patch(first_file(&String::from_utf8_lossy(&patch))),
@@ -378,8 +380,8 @@ fn read_list(output: &[u8]) -> Result<Vec<ChangedFile>> {
     Ok(files.into_values().collect())
 }
 
-/// Git also gives what is in a folder of the same name, after the file itself. A file that
-/// became a link comes in two parts with the same first line.
+/// Others can follow, such as what is in a folder of the same name. A file that became a
+/// link comes in two parts with the same first line.
 fn first_file(patch: &str) -> &str {
     let first = patch.lines().next().unwrap_or_default();
     let mut starts = patch.match_indices("\ndiff --git ").map(|(at, _)| at + 1);

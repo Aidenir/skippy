@@ -502,6 +502,7 @@ async fn an_app_reads_what_changed_in_a_pull_request() {
         }
         file
     };
+    let long = format!("@@ -0,0 +1,60000 @@\n{}", "+123456789\n".repeat(60_000));
     set.github.change(1, |it| {
         it.files = vec![
             file(
@@ -512,6 +513,7 @@ async fn an_app_reads_what_changed_in_a_pull_request() {
                 Some("@@ -1 +1 @@\n-a\n+b"),
             ),
             file("large.txt", "added", "2", (90_000, 0), None),
+            file("long.txt", "added", "6", (60_000, 0), Some(&long)),
             file("image.png", "added", "3", (0, 0), None),
             file("empty.txt", "added", empty, (0, 0), None),
             file("new.txt", "renamed", "4", (0, 0), None),
@@ -535,14 +537,14 @@ async fn an_app_reads_what_changed_in_a_pull_request() {
     let QueryOutcome::ChangedFiles(found) = set.client.query(list.clone()).await else {
         panic!("no files");
     };
-    assert_eq!((found.files.len(), found.has_more), (105, false));
+    assert_eq!((found.files.len(), found.has_more), (106, false));
     assert_eq!(found.files[0].path, "empty.txt");
     let image = &found.files[1];
     assert_eq!(
         (image.path.as_str(), image.added_lines),
         ("image.png", None)
     );
-    let renamed = &found.files[3];
+    let renamed = &found.files[4];
     assert_eq!(renamed.old_path.as_deref(), Some("old.txt"));
     assert_eq!(renamed.kind, FileChangeKind::Renamed);
 
@@ -551,6 +553,7 @@ async fn an_app_reads_what_changed_in_a_pull_request() {
     let nothing = FileChangeContent::Text(TextChange { hunks: Vec::new() });
     for (path, expected) in [
         ("large.txt", Some(FileChangeContent::TooLarge)),
+        ("long.txt", Some(FileChangeContent::TooLarge)),
         ("image.png", Some(FileChangeContent::Binary)),
         ("empty.txt", Some(nothing.clone())),
         ("new.txt", Some(nothing)),
