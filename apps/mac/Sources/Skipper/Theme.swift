@@ -46,8 +46,10 @@ struct PrimaryButton: ButtonStyle {
         configuration.label
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(Theme.panel)
+            .multilineTextAlignment(.leading)
             .padding(.horizontal, 12)
-            .frame(height: 30)
+            .padding(.vertical, 6)
+            .frame(minHeight: 30)
             .background(Theme.text, in: .rect(cornerRadius: 7))
             .modifier(Pressed(isPressed: configuration.isPressed))
     }
@@ -58,8 +60,10 @@ struct SecondaryButton: ButtonStyle {
         configuration.label
             .font(.system(size: 13))
             .foregroundStyle(Theme.text)
+            .multilineTextAlignment(.leading)
             .padding(.horizontal, 12)
-            .frame(height: 30)
+            .padding(.vertical, 6)
+            .frame(minHeight: 30)
             .background(Color.clear, in: .rect(cornerRadius: 7))
             .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(Theme.strongLine))
             .contentShape(.rect)

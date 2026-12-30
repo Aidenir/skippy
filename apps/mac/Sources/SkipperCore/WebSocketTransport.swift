@@ -87,7 +87,9 @@ public final class WebSocketTransport: Transport {
             } else {
                 finishOpening(TransportError.unreachable(error.localizedDescription))
             }
-            connection.cancel()
+            // A connection that failed can still hold the server's last message, such as why it
+            // refused, and cancelling would throw that away.
+            if case .waiting = newState { connection.cancel() }
         case .cancelled:
             finishOpening(TransportError.closed)
         default:
