@@ -189,30 +189,34 @@ struct FlowLayout: Layout {
     func placeSubviews(
         in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void
     ) {
-        for (subview, point) in zip(subviews, place(subviews, in: bounds.width).points) {
+        for (subview, frame) in zip(subviews, place(subviews, in: bounds.width).frames) {
             subview.place(
-                at: CGPoint(x: bounds.minX + point.x, y: bounds.minY + point.y),
-                proposal: .unspecified)
+                at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                proposal: ProposedViewSize(frame.size))
         }
     }
 
     private func place(_ subviews: Subviews, in width: CGFloat) -> (
-        points: [CGPoint], size: CGSize
+        frames: [CGRect], size: CGSize
     ) {
-        var points: [CGPoint] = []
+        var frames: [CGRect] = []
         var (x, y, rowHeight, widest): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            var size = subview.sizeThatFits(.unspecified)
+            if size.width > width {
+                // Wider than a whole row, so it gets the row and wraps its text.
+                size = subview.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            }
             if x > 0, x + size.width > width {
                 x = 0
                 y += rowHeight + spacing
                 rowHeight = 0
             }
-            points.append(CGPoint(x: x, y: y))
+            frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
             widest = max(widest, x + size.width)
             x += size.width + spacing
             rowHeight = max(rowHeight, size.height)
         }
-        return (points, CGSize(width: widest, height: y + rowHeight))
+        return (frames, CGSize(width: widest, height: y + rowHeight))
     }
 }
