@@ -226,6 +226,8 @@ impl Parser {
                     }
                     if is_pipe || is_background {
                         self.isolate(own);
+                        let words = &self.found[own].words;
+                        self.stops_early &= words.first().is_none_or(|word| word.text != "set");
                     }
                     if next == '\n' {
                         self.here_documents()?;
@@ -309,6 +311,7 @@ impl Parser {
         self.subshells.push(self.last_subshell);
         let values = self.values.clone();
         let chain = self.chain;
+        let stops_early = self.stops_early;
         self.start_chain();
         let follows_or = std::mem::take(&mut self.follows_or);
         self.blocks += u32::from(follows_or);
@@ -317,6 +320,7 @@ impl Parser {
         self.follows_or = follows_or;
         self.values = values;
         self.chain = chain;
+        self.stops_early = stops_early;
         self.subshells.pop();
         Some(())
     }
@@ -360,7 +364,13 @@ impl Parser {
             }
         }
         let stops = |word: &Word| word.text.starts_with('-') && word.text.contains('e');
-        self.stops_early |= first == "set" && words.get(1).is_some_and(stops);
+        if first == "set" {
+            let ends = words.iter().any(|word| word.text.starts_with('+'));
+            let is_here = self.found[own].subshells == self.subshells;
+            let starts = words.get(1).is_some_and(stops);
+            let starts = starts && is_here && !self.found[own].is_conditional;
+            self.stops_early = !ends && (self.stops_early || starts);
+        }
         if SETTERS.contains(&first.as_str()) {
             let names = words[1..].iter().map(|word| word.text.clone());
             self.varying.extend(names);
