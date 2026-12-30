@@ -14,7 +14,7 @@ use skipper_protocol::{
 };
 use tokio::io::AsyncReadExt;
 
-use crate::git::{command, main_commit};
+use crate::git::{Place, main_commit, worktree_place};
 use crate::github::{changes_in, with_account};
 use crate::runner::Server;
 
@@ -202,6 +202,7 @@ pub async fn file_change(
 /// where agents do not notice.
 struct Looked<'a> {
     folder: &'a Path,
+    place: Place,
     /// Where the branch left the main branch.
     base: String,
     index: tempfile::TempDir,
@@ -213,6 +214,7 @@ impl<'a> Looked<'a> {
         let index = tempfile::tempdir()?;
         let mut looked = Self {
             folder,
+            place: worktree_place(repository, folder).await?,
             base: String::new(),
             index,
         };
@@ -222,8 +224,7 @@ impl<'a> Looked<'a> {
             Ok(base) => base,
             Err(_) => looked.text(&["rev-parse", "--verify", "HEAD"]).await?,
         };
-        let own = ["rev-parse", "--path-format=absolute", "--git-path", "index"];
-        let own = PathBuf::from(looked.text(&own).await?);
+        let own = looked.place.git_dir.join("index");
         if own.exists() {
             tokio::fs::copy(&own, looked.index()).await?;
         }
@@ -290,7 +291,7 @@ impl<'a> Looked<'a> {
 
     /// Returns nothing when git has more to say than `limit`.
     async fn run(&self, arguments: &[&str], limit: usize) -> Result<Option<Vec<u8>>> {
-        let mut command = tokio::process::Command::from(command(self.folder, arguments));
+        let mut command = tokio::process::Command::from(self.place.command(arguments));
         let mut child = command
             .env("GIT_INDEX_FILE", self.index())
             .env("GIT_LITERAL_PATHSPECS", "1")

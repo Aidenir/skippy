@@ -225,6 +225,30 @@ async fn unusual_changes_are_shown_for_what_they_are() {
 }
 
 #[tokio::test]
+async fn nothing_in_the_worktree_decides_what_git_does() {
+    let set = begin(&[]);
+    write(&set.folder, "new.txt", "new\n");
+    // Another repository in its place, with a setting that starts a program.
+    let ran = set.repository.join("ran");
+    std::fs::remove_file(set.folder.join(".git")).unwrap();
+    git(&set.folder, &["init", "-q"]);
+    let program = format!("touch '{}'; false", ran.display());
+    git(&set.folder, &["config", "core.fsmonitor", &program]);
+    git(&set.repository, &["config", "core.fsmonitor", &program]);
+    assert_eq!(set.list().await, ["A new.txt +1 -0 *"]);
+    let unpushed = skipper_server::git::unpushed(&set.repository, &set.folder).await;
+    let unpushed = unpushed.unwrap().unwrap();
+    assert!(unpushed.contains("1 changed file"), "{unpushed}");
+    assert!(!ran.exists());
+
+    // Or a link to somewhere else.
+    let moved = set.folder.with_file_name("moved");
+    std::fs::rename(&set.folder, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &set.folder).unwrap();
+    assert!(changed_files(&set.repository, &set.folder).await.is_err());
+}
+
+#[tokio::test]
 async fn a_repository_that_was_never_pushed_works_too() {
     let set = begin(&[]);
     git(&set.repository, &["remote", "remove", "origin"]);
