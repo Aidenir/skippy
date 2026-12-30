@@ -125,12 +125,12 @@ impl Tx<'_> {
             | Command::EditMessage(_)
             | Command::RemoveMessage(_)
             | Command::SetRepositorySetup(_)
-            | Command::SaveFile(_)
             | Command::DismissOutsideMerge(_)
             | Command::SetStandingAnswer(_)
             | Command::RemoveStandingAnswer(_)
             | Command::SwitchAgent(_)
             | Command::ContinueAutomaticWork(_) => Ok((not_yet(), Vec::new())),
+            Command::SaveFile(file) => Ok((self.save_file(file)?, Vec::new())),
             Command::RemoveDevice(remove) => {
                 let outcome = if self.remove_device(&remove.device_id)? {
                     CommandOutcome::Done
@@ -412,7 +412,7 @@ impl Tx<'_> {
                 }))
             }
             Query::FindTickets(query) => self.find_tickets(query),
-            // Folders are found without the database.
+            // Folders and files are read without the database.
             Query::FindFolders(_)
             | Query::FindFiles(_)
             | Query::ListFolder(_)

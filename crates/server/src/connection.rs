@@ -7,9 +7,9 @@ use anyhow::{Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use skipper_protocol::{
     ClientMessage, CommandCall, CommandOutcome, CommandResult, Cursor, DeviceId, Failure,
-    FailureReason, Folders, Hello, OLDEST_PROTOCOL_VERSION, PROTOCOL_VERSION, Paired, Query,
-    QueryCall, QueryOutcome, QueryResult, Refused, RefusedReason, ServerMessage, SignIn,
-    TerminalFrame, Welcome,
+    FailureReason, FilesPlace, Folders, Hello, ListFolderQuery, OLDEST_PROTOCOL_VERSION,
+    PROTOCOL_VERSION, Paired, Query, QueryCall, QueryOutcome, QueryResult, ReadFileQuery, Refused,
+    RefusedReason, ServerMessage, SignIn, TerminalFrame, Welcome,
 };
 use tokio::sync::OwnedSemaphorePermit;
 use tokio::task::JoinSet;
@@ -17,11 +17,11 @@ use tokio_tungstenite::tungstenite::{Bytes, Message};
 use tracing::{error, info};
 
 use crate::access::random_text;
-use crate::folders;
 use crate::listener::Socket;
 use crate::runner::Server;
 use crate::store::Tx;
 use crate::terminals::attachments::{Attachments, TerminalNews};
+use crate::{files, folders};
 
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(30);
 const SEND_TIMEOUT: Duration = Duration::from_secs(30);
@@ -376,6 +376,12 @@ impl SignedIn {
             });
             return Ok(Ok(()));
         }
+        if let Query::ListFolder(ListFolderQuery { place, .. })
+        | Query::ReadFile(ReadFileQuery { place, .. }) = &call.query
+        {
+            let place = place.clone();
+            return self.file_query(call, &place);
+        }
         let device = self.device.clone();
         let sent = self
             .send_events_and(|tx| {
@@ -395,6 +401,33 @@ impl SignedIn {
         self.connection
             .send(&ServerMessage::QueryResult(result))
             .await?;
+        Ok(Ok(()))
+    }
+
+    /// A disk can be slow, so this does not hold up the other messages.
+    fn file_query(
+        &mut self,
+        call: QueryCall,
+        place: &FilesPlace,
+    ) -> Result<Result<(), RefusedReason>> {
+        let found = self.connection.server.store.read(|tx| {
+            let is_paired = tx.is_paired(&self.device)?;
+            is_paired.then(|| tx.files_folder(place)).transpose()
+        })?;
+        let Some(folder) = found else {
+            return Ok(Err(RefusedReason::DeviceRemoved));
+        };
+        self.slow.spawn_blocking(move || {
+            let outcome = match (folder, &call.query) {
+                (Some(folder), Query::ListFolder(query)) => files::list(&folder, &query.path),
+                (Some(folder), Query::ReadFile(query)) => files::read(&folder, &query.path),
+                _ => QueryOutcome::Failed(files::no_place()),
+            };
+            ServerMessage::QueryResult(QueryResult {
+                id: call.id,
+                outcome,
+            })
+        });
         Ok(Ok(()))
     }
 

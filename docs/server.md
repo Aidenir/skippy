@@ -113,6 +113,12 @@ A worktree is not removed while a terminal is open in it.
 
 Tickets, plan limits, merging, automatic fixes, switching agents, reading changes and search are still being built. Their commands fail with `unsupported`.
 
+## Files
+
+`files.rs` lists, reads and saves files for the editor in the app. All paths go through `cap_std`, which opens a path one step at a time and refuses whatever leaves the folder. A check beforehand would not be enough, because an agent can put a link there right after it.
+
+The version of a file is a hash of its content. A save compares it, and then puts a complete new file in the place of the old one. A change that lands in the instant between those two steps is lost.
+
 ## Pull requests
 
 `crates/server/src/github` follows pull requests and merges them. It is not connected to projects yet.

@@ -16,6 +16,7 @@ pub mod decisions;
 pub mod download;
 pub mod driver;
 pub mod fake_driver;
+pub mod files;
 pub mod folders;
 pub mod git;
 pub mod github;
