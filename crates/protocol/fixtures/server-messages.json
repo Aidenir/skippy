@@ -947,6 +947,58 @@
               }
             }
           ],
+          "turns": [
+            {
+              "id": "turn-1",
+              "chatId": "chat-1",
+              "agentId": "fake",
+              "startedBy": "message",
+              "startedAt": 1800000000000,
+              "end": {
+                "reason": "finished",
+                "at": 1800000002000,
+                "message": null
+              }
+            }
+          ],
+          "requests": [
+            {
+              "id": "request-1",
+              "chatId": "chat-1",
+              "turnId": "turn-1",
+              "subagentId": "item-5",
+              "toolCallId": "item-3",
+              "createdAt": 1800000000000,
+              "content": {
+                "type": "permission",
+                "data": {
+                  "title": "Run npm test",
+                  "options": [
+                    {
+                      "id": "yes",
+                      "label": "Allow",
+                      "kind": "allowOnce"
+                    },
+                    {
+                      "id": "no",
+                      "label": "Reject",
+                      "kind": "rejectOnce"
+                    }
+                  ]
+                }
+              },
+              "state": {
+                "type": "answered",
+                "data": {
+                  "type": "permission",
+                  "data": {
+                    "optionId": "yes",
+                    "note": null
+                  }
+                }
+              }
+            }
+          ],
           "hasMore": true
         }
       }

@@ -23,7 +23,7 @@ server  welcome          or refused, and then the connection closes
 
 `hello` is all that an unpaired device can learn. Anything other than `pair` or `signIn` before `welcome` is refused.
 
-A command on the server prints a pairing link:
+`skipper-server pair` prints a pairing link and nothing else, so the Mac app can run it to pair with the server on its own Mac:
 
 ```
 skipper://pair?address=127.0.0.1:7420&fingerprint=<64 hex digits>&code=<code>
@@ -54,7 +54,7 @@ A client sends `subscribe` once, right after `welcome`.
 
 A change carries the whole new value of the chat, turn, item or request, and replaces the old one with that id. The exception is `textAppended`, which adds to an item's text or a shell's output. If the client does not have that item, it ignores the change.
 
-A chat's items are not in the snapshot. The client asks for them with the `chatItems` query. The result takes its place in the event stream: it includes every event sent before it and none sent after it, so the client can replace what it had and carry on.
+A chat's items are not in the snapshot. The client asks for them with the `chatItems` query, and asks again after a new snapshot. The result also has the turns and requests that go with the items, so that the chat can show how a turn ended and what the user answered. It takes its place in the event stream: it includes every event sent before it and none sent after it, so the client can replace what it had and carry on.
 
 ## Commands
 

@@ -452,16 +452,199 @@ public struct Item: Codable, Sendable, Equatable {
 	}
 }
 
+public enum TurnStart: String, Codable, Sendable, Equatable {
+	/// The user sent a message.
+	case message
+	/// The agent started by itself, for example when a background shell ended.
+	case agent
+	/// The agent continued after it was cut off.
+	case recovery
+}
+
+public enum TurnEndReason: String, Codable, Sendable, Equatable {
+	case finished
+	/// The user interrupted it.
+	case interrupted
+	case maxTokens
+	case maxRequests
+	case refused
+	/// The agent reported an error.
+	case failed
+	/// The agent's process ended during the turn.
+	case agentLost
+}
+
+public struct TurnEnd: Codable, Sendable, Equatable {
+	public let reason: TurnEndReason
+	public let at: Timestamp
+	/// What went wrong, in words for the user.
+	public let message: String?
+
+	public init(reason: TurnEndReason, at: Timestamp, message: String?) {
+		self.reason = reason
+		self.at = at
+		self.message = message
+	}
+}
+
+/// One stretch of work by an agent. A turn does not always follow a user message.
+public struct Turn: Codable, Sendable, Equatable {
+	public let id: TurnId
+	public let chatId: ChatId
+	public let agentId: AgentId
+	public let startedBy: TurnStart
+	public let startedAt: Timestamp
+	/// Missing while the turn is running.
+	public let end: TurnEnd?
+
+	public init(id: TurnId, chatId: ChatId, agentId: AgentId, startedBy: TurnStart, startedAt: Timestamp, end: TurnEnd?) {
+		self.id = id
+		self.chatId = chatId
+		self.agentId = agentId
+		self.startedBy = startedBy
+		self.startedAt = startedAt
+		self.end = end
+	}
+}
+
+public enum RequestContent: Codable, Sendable, Equatable {
+	case permission(Permission)
+	case questions(Questions)
+
+	enum CodingKeys: String, CodingKey, Codable {
+		case permission,
+			questions
+	}
+
+	private enum ContainerCodingKeys: String, CodingKey {
+		case type, data
+	}
+
+	public init(from decoder: Decoder) throws {
+		let container = try decoder.container(keyedBy: ContainerCodingKeys.self)
+		if let type = try? container.decode(CodingKeys.self, forKey: .type) {
+			switch type {
+			case .permission:
+				if let content = try? container.decode(Permission.self, forKey: .data) {
+					self = .permission(content)
+					return
+				}
+			case .questions:
+				if let content = try? container.decode(Questions.self, forKey: .data) {
+					self = .questions(content)
+					return
+				}
+			}
+		}
+		throw DecodingError.typeMismatch(RequestContent.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for RequestContent"))
+	}
+
+	public func encode(to encoder: Encoder) throws {
+		var container = encoder.container(keyedBy: ContainerCodingKeys.self)
+		switch self {
+		case .permission(let content):
+			try container.encode(CodingKeys.permission, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .questions(let content):
+			try container.encode(CodingKeys.questions, forKey: .type)
+			try container.encode(content, forKey: .data)
+		}
+	}
+}
+
+public enum RequestState: Codable, Sendable, Equatable {
+	case open
+	case answered(Answer)
+	/// The agent no longer needs an answer, for example because its turn ended.
+	case withdrawn
+
+	enum CodingKeys: String, CodingKey, Codable {
+		case open,
+			answered,
+			withdrawn
+	}
+
+	private enum ContainerCodingKeys: String, CodingKey {
+		case type, data
+	}
+
+	public init(from decoder: Decoder) throws {
+		let container = try decoder.container(keyedBy: ContainerCodingKeys.self)
+		if let type = try? container.decode(CodingKeys.self, forKey: .type) {
+			switch type {
+			case .open:
+				self = .open
+				return
+			case .answered:
+				if let content = try? container.decode(Answer.self, forKey: .data) {
+					self = .answered(content)
+					return
+				}
+			case .withdrawn:
+				self = .withdrawn
+				return
+			}
+		}
+		throw DecodingError.typeMismatch(RequestState.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for RequestState"))
+	}
+
+	public func encode(to encoder: Encoder) throws {
+		var container = encoder.container(keyedBy: ContainerCodingKeys.self)
+		switch self {
+		case .open:
+			try container.encode(CodingKeys.open, forKey: .type)
+		case .answered(let content):
+			try container.encode(CodingKeys.answered, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .withdrawn:
+			try container.encode(CodingKeys.withdrawn, forKey: .type)
+		}
+	}
+}
+
+/// Something an agent asked the user. It stays open until it is answered or
+/// withdrawn, also when the server restarts.
+public struct Request: Codable, Sendable, Equatable {
+	public let id: RequestId
+	public let chatId: ChatId
+	public let turnId: TurnId?
+	/// The subagent item that asks. Missing when the main agent asks.
+	public let subagentId: ItemId?
+	/// The tool call this is about.
+	public let toolCallId: ItemId?
+	public let createdAt: Timestamp
+	public let content: RequestContent
+	public let state: RequestState
+
+	public init(id: RequestId, chatId: ChatId, turnId: TurnId?, subagentId: ItemId?, toolCallId: ItemId?, createdAt: Timestamp, content: RequestContent, state: RequestState) {
+		self.id = id
+		self.chatId = chatId
+		self.turnId = turnId
+		self.subagentId = subagentId
+		self.toolCallId = toolCallId
+		self.createdAt = createdAt
+		self.content = content
+		self.state = state
+	}
+}
+
 public struct ChatItems: Codable, Sendable, Equatable {
 	public let chatId: ChatId
 	/// Oldest first.
 	public let items: [Item]
+	/// The turns these items belong to, also those that ended.
+	public let turns: [Turn]
+	/// What the agent asked in those turns, also when it is answered. The newest page
+	/// adds what is open, and what was asked outside a turn.
+	public let requests: [Request]
 	/// There are older items than these.
 	public let hasMore: Bool
 
-	public init(chatId: ChatId, items: [Item], hasMore: Bool) {
+	public init(chatId: ChatId, items: [Item], turns: [Turn], requests: [Request], hasMore: Bool) {
 		self.chatId = chatId
 		self.items = items
+		self.turns = turns
+		self.requests = requests
 		self.hasMore = hasMore
 	}
 }
@@ -1245,127 +1428,6 @@ public struct RenameChat: Codable, Sendable, Equatable {
 	}
 }
 
-public enum RequestContent: Codable, Sendable, Equatable {
-	case permission(Permission)
-	case questions(Questions)
-
-	enum CodingKeys: String, CodingKey, Codable {
-		case permission,
-			questions
-	}
-
-	private enum ContainerCodingKeys: String, CodingKey {
-		case type, data
-	}
-
-	public init(from decoder: Decoder) throws {
-		let container = try decoder.container(keyedBy: ContainerCodingKeys.self)
-		if let type = try? container.decode(CodingKeys.self, forKey: .type) {
-			switch type {
-			case .permission:
-				if let content = try? container.decode(Permission.self, forKey: .data) {
-					self = .permission(content)
-					return
-				}
-			case .questions:
-				if let content = try? container.decode(Questions.self, forKey: .data) {
-					self = .questions(content)
-					return
-				}
-			}
-		}
-		throw DecodingError.typeMismatch(RequestContent.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for RequestContent"))
-	}
-
-	public func encode(to encoder: Encoder) throws {
-		var container = encoder.container(keyedBy: ContainerCodingKeys.self)
-		switch self {
-		case .permission(let content):
-			try container.encode(CodingKeys.permission, forKey: .type)
-			try container.encode(content, forKey: .data)
-		case .questions(let content):
-			try container.encode(CodingKeys.questions, forKey: .type)
-			try container.encode(content, forKey: .data)
-		}
-	}
-}
-
-public enum RequestState: Codable, Sendable, Equatable {
-	case open
-	case answered(Answer)
-	/// The agent no longer needs an answer, for example because its turn ended.
-	case withdrawn
-
-	enum CodingKeys: String, CodingKey, Codable {
-		case open,
-			answered,
-			withdrawn
-	}
-
-	private enum ContainerCodingKeys: String, CodingKey {
-		case type, data
-	}
-
-	public init(from decoder: Decoder) throws {
-		let container = try decoder.container(keyedBy: ContainerCodingKeys.self)
-		if let type = try? container.decode(CodingKeys.self, forKey: .type) {
-			switch type {
-			case .open:
-				self = .open
-				return
-			case .answered:
-				if let content = try? container.decode(Answer.self, forKey: .data) {
-					self = .answered(content)
-					return
-				}
-			case .withdrawn:
-				self = .withdrawn
-				return
-			}
-		}
-		throw DecodingError.typeMismatch(RequestState.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for RequestState"))
-	}
-
-	public func encode(to encoder: Encoder) throws {
-		var container = encoder.container(keyedBy: ContainerCodingKeys.self)
-		switch self {
-		case .open:
-			try container.encode(CodingKeys.open, forKey: .type)
-		case .answered(let content):
-			try container.encode(CodingKeys.answered, forKey: .type)
-			try container.encode(content, forKey: .data)
-		case .withdrawn:
-			try container.encode(CodingKeys.withdrawn, forKey: .type)
-		}
-	}
-}
-
-/// Something an agent asked the user. It stays open until it is answered or
-/// withdrawn, also when the server restarts.
-public struct Request: Codable, Sendable, Equatable {
-	public let id: RequestId
-	public let chatId: ChatId
-	public let turnId: TurnId?
-	/// The subagent item that asks. Missing when the main agent asks.
-	public let subagentId: ItemId?
-	/// The tool call this is about.
-	public let toolCallId: ItemId?
-	public let createdAt: Timestamp
-	public let content: RequestContent
-	public let state: RequestState
-
-	public init(id: RequestId, chatId: ChatId, turnId: TurnId?, subagentId: ItemId?, toolCallId: ItemId?, createdAt: Timestamp, content: RequestContent, state: RequestState) {
-		self.id = id
-		self.chatId = chatId
-		self.turnId = turnId
-		self.subagentId = subagentId
-		self.toolCallId = toolCallId
-		self.createdAt = createdAt
-		self.content = content
-		self.state = state
-	}
-}
-
 public struct SendMessage: Codable, Sendable, Equatable {
 	public let chatId: ChatId
 	public let text: String
@@ -1388,61 +1450,6 @@ public struct SignIn: Codable, Sendable, Equatable {
 		self.deviceId = deviceId
 		self.protocol = `protocol`
 		self.signature = signature
-	}
-}
-
-public enum TurnStart: String, Codable, Sendable, Equatable {
-	/// The user sent a message.
-	case message
-	/// The agent started by itself, for example when a background shell ended.
-	case agent
-	/// The agent continued after it was cut off.
-	case recovery
-}
-
-public enum TurnEndReason: String, Codable, Sendable, Equatable {
-	case finished
-	/// The user interrupted it.
-	case interrupted
-	case maxTokens
-	case maxRequests
-	case refused
-	/// The agent reported an error.
-	case failed
-	/// The agent's process ended during the turn.
-	case agentLost
-}
-
-public struct TurnEnd: Codable, Sendable, Equatable {
-	public let reason: TurnEndReason
-	public let at: Timestamp
-	/// What went wrong, in words for the user.
-	public let message: String?
-
-	public init(reason: TurnEndReason, at: Timestamp, message: String?) {
-		self.reason = reason
-		self.at = at
-		self.message = message
-	}
-}
-
-/// One stretch of work by an agent. A turn does not always follow a user message.
-public struct Turn: Codable, Sendable, Equatable {
-	public let id: TurnId
-	public let chatId: ChatId
-	public let agentId: AgentId
-	public let startedBy: TurnStart
-	public let startedAt: Timestamp
-	/// Missing while the turn is running.
-	public let end: TurnEnd?
-
-	public init(id: TurnId, chatId: ChatId, agentId: AgentId, startedBy: TurnStart, startedAt: Timestamp, end: TurnEnd?) {
-		self.id = id
-		self.chatId = chatId
-		self.agentId = agentId
-		self.startedBy = startedBy
-		self.startedAt = startedAt
-		self.end = end
 	}
 }
 

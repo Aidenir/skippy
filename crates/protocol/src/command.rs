@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
-use crate::{AgentId, Answer, ChatId, DeviceId, Item, ItemId, RequestId, Timestamp};
+use crate::{AgentId, Answer, ChatId, DeviceId, Item, ItemId, Request, RequestId, Timestamp, Turn};
 
 /// Something the client wants done.
 #[typeshare]
@@ -163,6 +163,11 @@ pub struct ChatItems {
     pub chat_id: ChatId,
     /// Oldest first.
     pub items: Vec<Item>,
+    /// The turns these items belong to, also those that ended.
+    pub turns: Vec<Turn>,
+    /// What the agent asked in those turns, also when it is answered. The newest page
+    /// adds what is open, and what was asked outside a turn.
+    pub requests: Vec<Request>,
     /// There are older items than these.
     pub has_more: bool,
 }
