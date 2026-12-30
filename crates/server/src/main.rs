@@ -27,6 +27,7 @@ use skipper_server::listener::{check_address, listen};
 use skipper_server::paths::DataDir;
 use skipper_server::runner::{Runners, Server};
 use skipper_server::store::Store;
+use skipper_server::updater::Updater;
 use skipper_server::worktrees::look_after_worktrees;
 use tokio::net::{TcpListener, UnixListener};
 use tokio::signal::unix::{SignalKind, signal};
@@ -69,6 +70,9 @@ enum Action {
         /// Another address than Linear's, for development.
         #[arg(long, default_value = ENDPOINT, hide = true)]
         linear_url: String,
+        /// Where releases are, for tests.
+        #[arg(long, hide = true, default_value = RELEASES)]
+        releases: String,
         /// The GitHub whose login apps are shown.
         #[arg(long, hide = true, default_value = "github.com")]
         github_host: String,
@@ -163,6 +167,7 @@ fn main() -> Result<()> {
             codex,
             fake_agent,
             linear_url,
+            releases,
             github_host,
             github_seconds,
         } => {
@@ -181,6 +186,7 @@ fn main() -> Result<()> {
                     fake: fake_agent,
                 },
                 linear_url,
+                releases,
                 github,
             ))
         }
@@ -297,6 +303,7 @@ async fn run(
     name: Option<String>,
     agents: Agents,
     linear_url: String,
+    releases: String,
     github: github::Settings,
 ) -> Result<()> {
     tracing_subscriber::fmt()
@@ -305,7 +312,7 @@ async fn run(
         .init();
     let _lock = dir.lock()?;
     let trial = Trial::begin(&dir)?;
-    let prepared = prepare(dir, addresses, name, agents, linear_url).await;
+    let prepared = prepare(dir, addresses, name, agents, linear_url, releases).await;
     if let (Some(trial), Err(error)) = (&trial, &prepared) {
         trial.fail(error);
     }
@@ -343,7 +350,12 @@ async fn prepare(
     name: Option<String>,
     agents: Agents,
     linear_url: String,
+    releases: String,
 ) -> Result<(Arc<Server>, Arc<Identity>, Vec<TcpListener>)> {
+    let releases = Releases {
+        address: releases,
+        public_key: download::public_key()?,
+    };
     let store = Arc::new(Store::open(&dir.database())?);
     let identity = Arc::new(Identity::load_or_create(&dir)?);
 
@@ -396,6 +408,7 @@ async fn prepare(
     }
     let server = Arc::new(Server {
         linear: LinearService::new(store.clone(), Keys::new(&dir), linear_url),
+        updater: Updater::new(store.clone(), dir.clone(), releases),
         store,
         dir,
         drivers,

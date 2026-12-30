@@ -173,9 +173,8 @@ impl Tx<'_> {
             Command::OpenTerminal(command) => Ok((self.open_terminal(command)?, Vec::new())),
             Command::ResizeTerminal(command) => Ok((self.resize_terminal(command)?, Vec::new())),
             Command::CloseTerminal(command) => Ok((self.close_terminal(command)?, Vec::new())),
-            Command::UpdateServer => Ok((not_yet(), Vec::new())),
-            // These wait for Linear, which a transaction must not.
-            Command::ConnectLinear(_) | Command::DisconnectLinear => {
+            // These wait for others on the internet, which a transaction must not.
+            Command::ConnectLinear(_) | Command::DisconnectLinear | Command::UpdateServer => {
                 bail!("this command does not run in a transaction")
             }
         }

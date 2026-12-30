@@ -11,10 +11,23 @@ fn words(app: &App) -> usize {
     app.said().join("").split_whitespace().count()
 }
 
+async fn until_installed(server: &TestServer, version: &str) {
+    let data = server.data_dir();
+    let wanted = format!("{version}+");
+    for _ in 0..600 {
+        let current = std::fs::read_link(data.join("current")).unwrap();
+        let name = current.file_name().unwrap().to_str().unwrap();
+        if name.starts_with(&wanted) && !data.join("switch.json").exists() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    panic!("the server was not updated");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "changes this machine"]
 async fn an_agent_works_on_while_the_machine_updates_skipper() {
-    let update = std::env::var("SKIPPER_UPDATE_COMMAND").unwrap();
     let new_version = std::env::var("SKIPPER_UPDATE_TO").unwrap();
     let server = TestServer::installed();
     let device = server.pair().await;
@@ -23,13 +36,19 @@ async fn an_agent_works_on_while_the_machine_updates_skipper() {
     let chat = client.create_chat(&server, "fake").await;
     client.say(&chat, "count 1000000").await;
     client.until(|app| words(app) > 10).await;
+    if let Ok(update) = std::env::var("SKIPPER_UPDATE_COMMAND") {
+        let status = std::process::Command::new("sh")
+            .args(["-c", &update])
+            .status()
+            .unwrap();
+        assert!(status.success(), "the update failed");
+    } else {
+        // Like the button in an app.
+        let outcome = client.command(Command::UpdateServer).await;
+        assert_eq!(outcome, CommandOutcome::Done);
+        until_installed(&server, &new_version).await;
+    }
     let app = client.leave();
-
-    let status = std::process::Command::new("sh")
-        .args(["-c", &update])
-        .status()
-        .unwrap();
-    assert!(status.success(), "the update failed");
 
     let mut client = server.connect(&device, app).await;
     assert_eq!(client.server_version, new_version);
