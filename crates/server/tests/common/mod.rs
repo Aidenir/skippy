@@ -90,6 +90,7 @@ impl TestServer {
             folder,
             process: None,
             delay_ms: 0,
+            environment: None,
         }
     }
 
