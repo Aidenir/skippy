@@ -65,20 +65,56 @@ impl TestServer {
         )
     }
 
+    /// With the Codex from `SKIPPER_TEST_CODEX` or `PATH`, in the same way.
+    pub fn start_with_codex(model: &str, more_settings: &str) -> Self {
+        let variable = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        let path = std::env::var("PATH").unwrap();
+        let mut server = Self::prepare(
+            0,
+            Some(vec![
+                variable("PATH", &path),
+                variable("NO_PROXY", "127.0.0.1"),
+            ]),
+        );
+        let settings = format!(
+            "{more_settings}\n\
+             model = \"gpt-5.2-codex\"\n\
+             model_provider = \"stand-in\"\n\
+             [model_providers.stand-in]\n\
+             name = \"Stand-in\"\n\
+             base_url = \"{model}/v1\"\n\
+             wire_api = \"responses\"\n\
+             requires_openai_auth = false\n\
+             supports_websockets = false\n"
+        );
+        std::fs::create_dir_all(server.codex_home()).unwrap();
+        std::fs::write(server.codex_home().join("config.toml"), settings).unwrap();
+        server.restart();
+        server
+    }
+
+    pub fn codex_home(&self) -> std::path::PathBuf {
+        self.folder.path().join("home/.codex")
+    }
+
     fn start_in(delay_ms: u32, environment: Option<Vec<(String, String)>>) -> Self {
+        let mut server = Self::prepare(delay_ms, environment);
+        server.restart();
+        server
+    }
+
+    fn prepare(delay_ms: u32, environment: Option<Vec<(String, String)>>) -> Self {
         // Not the usual place on a Mac, whose long path leaves no room for a socket.
         let folder = tempfile::Builder::new()
             .prefix("skipper-")
             .tempdir_in("/tmp")
             .unwrap();
-        let mut server = Self {
+        Self {
             folder,
             process: None,
             delay_ms,
             environment,
-        };
-        server.restart();
-        server
+        }
     }
 
     /// The server that runs in the background on this machine. Nobody here stops it.
@@ -115,10 +151,12 @@ impl TestServer {
                 .envs(environment.iter().cloned())
                 .env("HOME", self.folder.path().join("home"));
         }
-        if let Some(claude) = std::env::var_os("SKIPPER_TEST_CLAUDE") {
-            program.args(["run", "--claude"]).arg(claude);
-        } else {
-            program.arg("run");
+        program.arg("run");
+        for agent in ["claude", "codex"] {
+            let variable = format!("SKIPPER_TEST_{}", agent.to_uppercase());
+            if let Some(path) = std::env::var_os(variable) {
+                program.arg(format!("--{agent}")).arg(path);
+            }
         }
         let process = program
             .arg("--data-dir")
@@ -132,6 +170,43 @@ impl TestServer {
             .spawn()
             .unwrap();
         self.process = Some(process);
+    }
+
+    /// Kills the one agent that this test's server started, found by its holder. An agent
+    /// can be a small program that starts the real one, so all below it is killed too.
+    pub fn kill_agent(&self) {
+        let output = Program::new("ps")
+            .args(["-axo", "pid=,ppid=,command="])
+            .output()
+            .unwrap();
+        let output = String::from_utf8(output.stdout).unwrap();
+        let processes: Vec<(&str, &str, String)> = output
+            .lines()
+            .filter_map(|line| {
+                let mut words = line.split_whitespace();
+                let (id, parent) = (words.next()?, words.next()?);
+                Some((id, parent, words.collect::<Vec<_>>().join(" ")))
+            })
+            .collect();
+        let folder = self.data_dir().display().to_string();
+        let (holder, ..) = processes
+            .iter()
+            .find(|(_, _, command)| command.contains(" hold ") && command.contains(&folder))
+            .expect("the holder is not running");
+        let mut found = vec![*holder];
+        let mut next = 0;
+        while let Some(above) = found.get(next).copied() {
+            let below = processes.iter().filter(|(_, parent, _)| *parent == above);
+            found.extend(below.map(|(id, ..)| *id));
+            next += 1;
+        }
+        let kill = |id: &str| Program::new("kill").args(["-9", id]).output().unwrap();
+        let agent = found.get(1).expect("the agent is not running");
+        assert!(kill(agent).status.success());
+        // Some of these can have ended by themselves by now.
+        for id in &found[2..] {
+            kill(id);
+        }
     }
 
     pub fn command_line(&self, arguments: &[&str]) -> Option<String> {

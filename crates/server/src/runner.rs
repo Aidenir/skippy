@@ -11,7 +11,7 @@ use tokio::sync::Notify;
 use tracing::{error, info};
 
 use crate::agent_events::Session;
-use crate::driver::{Driver, Drivers};
+use crate::driver::{Driver, Drivers, Phase};
 use crate::holder::{FromHolder, HolderFiles, ToHolder};
 use crate::link::{Holders, Link, ending, read_lines};
 use crate::paths::DataDir;
@@ -142,7 +142,8 @@ impl Server {
                 tx.hand_over_messages(session, driver)?;
                 Ok((
                     tx.inputs_after(&session.id, sent)?,
-                    tx.is_done_with_agent(&session.chat_id)?,
+                    driver.phase(&session.driver_state) == Phase::Broken
+                        || tx.is_done_with_agent(&session.chat_id)?,
                 ))
             })?;
             for input in inputs {
