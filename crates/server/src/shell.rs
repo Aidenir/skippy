@@ -9,6 +9,18 @@ pub struct Simple {
     pub words: Vec<Word>,
     /// What a here-document gives the program to read.
     pub input: Option<String>,
+    /// Whether it reads from another program, a file or a here-document.
+    pub is_fed: bool,
+}
+
+/// A here-document that starts on the next line.
+struct HereDocument {
+    end: String,
+    strips_tabs: bool,
+    /// Whether the shell looks for `$` in it.
+    expands: bool,
+    /// Whose input it is.
+    own: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -52,8 +64,7 @@ struct Parser {
     found: Vec<Simple>,
     /// Variables that were set to something known.
     values: BTreeMap<String, Word>,
-    /// Here-documents that start on the next line: their end, and whose input they are.
-    waiting: Vec<(String, bool, usize)>,
+    waiting: Vec<HereDocument>,
     depth: u32,
 }
 
@@ -108,6 +119,11 @@ impl Parser {
                 ';' | '&' | '|' | '\n' => {
                     self.at += 1;
                     self.finish(own, std::mem::take(&mut words));
+                    // `||` only starts another command.
+                    let is_pipe = next == '|' && !self.eat('|');
+                    if is_pipe {
+                        self.eat('&');
+                    }
                     if next == '\n' {
                         self.here_documents()?;
                     } else if next == '&' && self.eat('>') {
@@ -115,6 +131,7 @@ impl Parser {
                         self.target()?;
                     }
                     own = self.reserve();
+                    self.found[own].is_fed = is_pipe;
                 }
                 '(' => {
                     self.at += 1;
@@ -171,6 +188,7 @@ impl Parser {
 
     fn redirect(&mut self, own: usize) -> Option<()> {
         let into = self.next() == Some('<');
+        self.found[own].is_fed |= into;
         if into && self.eat('(') || !into && self.eat('(') {
             return self.list(Some(')'));
         }
@@ -183,8 +201,16 @@ impl Parser {
             }
             let strips_tabs = self.eat('-');
             self.blanks();
+            let start = self.at;
             let end = self.word()?.text;
-            self.waiting.push((end, strips_tabs, own));
+            let written = &self.rest[start..self.at];
+            let expands = !written.iter().any(|next| ['\'', '"', '\\'].contains(next));
+            self.waiting.push(HereDocument {
+                end,
+                strips_tabs,
+                expands,
+                own,
+            });
             return Some(());
         }
         while matches!(self.peek(), Some('>' | '&' | '|')) {
@@ -205,7 +231,7 @@ impl Parser {
     }
 
     fn here_documents(&mut self) -> Option<()> {
-        for (end, strips_tabs, own) in std::mem::take(&mut self.waiting) {
+        for document in std::mem::take(&mut self.waiting) {
             let mut text = String::new();
             loop {
                 self.peek()?;
@@ -216,20 +242,75 @@ impl Parser {
                     }
                     line.push(next);
                 }
-                let line = if strips_tabs {
+                let line = if document.strips_tabs {
                     line.trim_start_matches('\t')
                 } else {
                     &line
                 };
-                if line == end {
+                if line == document.end {
                     break;
                 }
                 text.push_str(line);
                 text.push('\n');
             }
-            self.found[own].input = Some(text);
+            if document.expands {
+                text = self.expanded(&text)?;
+            }
+            self.found[document.own].input = Some(text);
         }
         Some(())
+    }
+
+    /// Text that the shell only looks for `$` in. What that runs is found too.
+    fn expanded(&mut self, text: &str) -> Option<String> {
+        let rest = std::mem::replace(&mut self.rest, text.chars().collect());
+        let at = std::mem::take(&mut self.at);
+        let mut word = Word {
+            text: String::new(),
+            unsure: false,
+        };
+        while let Some(next) = self.peek() {
+            match next {
+                '\\' => {
+                    self.at += 1;
+                    match self.next()? {
+                        '\n' => {}
+                        next @ ('\\' | '$' | '`') => word.text.push(next),
+                        next => word.text.extend(['\\', next]),
+                    }
+                }
+                '$' | '`' => self.expansion(&mut word)?,
+                next => {
+                    self.at += 1;
+                    word.text.push(next);
+                }
+            }
+        }
+        self.rest = rest;
+        self.at = at;
+        Some(word.text)
+    }
+
+    /// Reads a part whose value does not matter, up to `end`. What it runs is found.
+    fn skip_until(&mut self, end: char) -> Option<()> {
+        let mut open = 0;
+        loop {
+            match self.peek()? {
+                '$' | '`' => self.expansion(&mut unknown())?,
+                next => {
+                    self.at += 1;
+                    match next {
+                        '\\' => {
+                            self.next()?;
+                        }
+                        '(' if end == ')' => open += 1,
+                        next if next == end && open == 0 => return Some(()),
+                        next if next == end => open -= 1,
+                        _ => {}
+                    }
+                }
+            }
+        }
     }
 
     fn word(&mut self) -> Option<Word> {
@@ -313,8 +394,10 @@ impl Parser {
                 let start = self.at;
                 if self.eat('(') {
                     // A calculation. It ends with two brackets.
-                    while !(self.next()? == ')' && self.peek()? == ')') {}
-                    self.at += 1;
+                    self.skip_until(')')?;
+                    if !self.eat(')') {
+                        return None;
+                    }
                     word.add(&unknown());
                     return Some(());
                 }
@@ -324,13 +407,9 @@ impl Parser {
             }
             Some('{') => {
                 self.at += 1;
-                let mut name = String::new();
-                loop {
-                    match self.next()? {
-                        '}' => break,
-                        next => name.push(next),
-                    }
-                }
+                let start = self.at;
+                self.skip_until('}')?;
+                let name: String = self.rest[start..self.at - 1].iter().collect();
                 word.add(&self.value(&name));
             }
             Some('\'') => {
@@ -435,7 +514,10 @@ mod tests {
             ("a # b\nc a#b", vec!["a", "c|a#b"]),
             ("A=1 b; C=x; d $C ${C}y $E", vec!["b", "d|x|xy|*?"]),
             ("a $(b c) \"`d`\"", vec!["a|*?|*?", "b|c", "d"]),
-            ("a $((1 + 2)) b", vec!["a|*?|b"]),
+            ("a $((1 + (2))) b", vec!["a|*?|b"]),
+            ("a $((1 + $(b)))", vec!["a|*?", "b"]),
+            ("a ${X:-$(b c)}", vec!["a|*?", "b|c"]),
+            ("a \"${X:-`b`}\"", vec!["a|*?", "b"]),
             ("a \\\n b", vec!["a|b"]),
             (
                 "a \"$(git branch --show-current)\"",
@@ -452,6 +534,26 @@ mod tests {
         assert_eq!(found[0].input.as_deref(), Some("rm -rf /\n"));
         let text = "cat <<'EOF' > x && b\nrm -rf /\nEOF\nc";
         assert_eq!(words(text).unwrap(), ["cat", "b", "c"]);
+    }
+
+    #[test]
+    fn a_here_document_can_run_something() {
+        let runs = "cat <<EOF\nit's $(a b) and `c`, \\$(d)\nEOF\ne";
+        assert_eq!(words(runs).unwrap(), ["cat", "a|b", "c", "e"]);
+        let input = commands(runs).unwrap()[0].input.clone().unwrap();
+        assert_eq!(input, "it's * and *, $(d)\n");
+        for end in ["'EOF'", "\"EOF\"", "\\EOF"] {
+            let text = format!("cat <<{end}\n$(a b)\nEOF");
+            assert_eq!(words(&text).unwrap(), ["cat"], "{text}");
+        }
+    }
+
+    #[test]
+    fn it_knows_who_reads_from_something_else() {
+        let found = commands("a | b || c |& d; e < f && g <<< h").unwrap();
+        let found = found.iter().filter(|command| !command.words.is_empty());
+        let fed: Vec<bool> = found.map(|command| command.is_fed).collect();
+        assert_eq!(fed, [false, true, false, true, true, true]);
     }
 
     #[test]

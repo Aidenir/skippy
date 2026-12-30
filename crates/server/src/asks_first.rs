@@ -81,24 +81,49 @@ pub fn check_command(command: &str, folder: &Path) -> Verdict {
         folder: Some(folder.to_owned()),
         branch: None,
     };
-    check_script(command, &mut place, 0)
+    let mut verdict = check_script(command, &mut place, 0);
+    // These send `gh` to another repository.
+    if let Verdict::Ask(acts) = &mut verdict
+        && ["GH_REPO", "GH_HOST"]
+            .iter()
+            .any(|name| command.contains(name))
+    {
+        for act in acts {
+            act.always_asks = true;
+        }
+    }
+    verdict
 }
 
-/// Whether this command only opens a shell to type into. What is typed there later cannot be
+/// Whether this command opens a shell to type into. What is typed there later cannot be
 /// checked.
 pub fn opens_shell(command: &str) -> bool {
-    let found = commands(command).unwrap_or_default();
-    let [simple] = found.as_slice() else {
-        return false;
-    };
-    let words = without_wrappers(&simple.words);
-    words.split_first().is_some_and(|(first, arguments)| {
-        SHELLS.contains(&program(first))
-            && !command.contains('<')
-            && arguments
-                .iter()
-                .all(|word| word.text.starts_with('-') && !takes_script(word))
+    opens_shell_at(command, 0)
+}
+
+fn opens_shell_at(command: &str, depth: u32) -> bool {
+    let found = commands(command).filter(|_| depth <= MAX_DEPTH);
+    found.unwrap_or_default().iter().any(|simple| {
+        let words = without_wrappers(&simple.words);
+        let Some((first, arguments)) = words.split_first() else {
+            return false;
+        };
+        if !SHELLS.contains(&program(first)) {
+            return false;
+        }
+        match script_of(arguments) {
+            Some(script) => opens_shell_at(&script.text, depth + 1),
+            // Otherwise it runs a file, or what it reads.
+            None => !simple.is_fed && arguments.iter().all(|word| word.text.starts_with('-')),
+        }
     })
+}
+
+/// What follows `-c`.
+fn script_of(arguments: &[Word]) -> Option<&Word> {
+    let at = arguments.iter().position(takes_script)?;
+    let mut after = arguments[at + 1..].iter();
+    after.find(|word| !word.text.starts_with('-'))
 }
 
 const SHELLS: [&str; 5] = ["sh", "bash", "zsh", "dash", "ksh"];
@@ -288,13 +313,8 @@ fn check_simple(words: &[Word], simple: &Simple, place: &mut Place, depth: u32) 
     };
     match program(first) {
         name if SHELLS.contains(&name) => {
-            let script = match arguments.iter().position(takes_script) {
-                Some(at) => arguments[at + 1..]
-                    .iter()
-                    .find(|word| !word.text.starts_with('-'))
-                    .map(|word| &word.text),
-                None => simple.input.as_ref(),
-            };
+            let script = script_of(arguments).map(|word| &word.text);
+            let script = script.or(simple.input.as_ref());
             script.map_or(Verdict::Go, |script| {
                 check_script(script, &mut place.clone(), depth + 1)
             })
@@ -549,7 +569,13 @@ fn gh_act(arguments: &[Word], place: &Place) -> Option<Act> {
         }
         let has_value = matches!(option.text.as_str(), "-R" | "--repo" | "--hostname");
         if has_value && option.text != "--hostname" {
-            repository = after.first();
+            repository = after.first().cloned();
+        } else {
+            // Another host, or a repository in a form that is not looked into.
+            repository = Some(Word {
+                text: option.text.clone(),
+                unsure: true,
+            });
         }
         rest = after.get(usize::from(has_value)..).unwrap_or_default();
     }
@@ -561,7 +587,7 @@ fn gh_act(arguments: &[Word], place: &Place) -> Option<Act> {
     }
 }
 
-fn merge_act(arguments: &[Word], repository: Option<&Word>, place: &Place) -> Option<Act> {
+fn merge_act(arguments: &[Word], mut repository: Option<Word>, place: &Place) -> Option<Act> {
     const WITH_VALUE: &[&str] = &[
         "-b",
         "--body",
@@ -573,7 +599,6 @@ fn merge_act(arguments: &[Word], repository: Option<&Word>, place: &Place) -> Op
         "--author-email",
         "--match-head-commit",
     ];
-    let mut repository = repository.cloned();
     let mut names = Vec::new();
     let mut is_plain = true;
     let mut arguments = arguments.iter();
@@ -686,15 +711,26 @@ fn request_act(arguments: &[Word], place: &Place, client: &Client) -> Option<Act
             _ => (text, None),
         };
         let next = arguments.get(at + 1).map(|word| word.text.as_str());
+        // Several short options can share one word. A header is only text.
+        let is_short = !text.starts_with("--") && !text.starts_with("-H");
+        let short = text
+            .strip_prefix('-')
+            .filter(|_| is_short)
+            .unwrap_or_default();
         if client.method.contains(&name) {
             method = value.or(next).map(str::to_uppercase);
-        } else if let Some(value) = text.strip_prefix("-X") {
-            method = Some(value.to_uppercase());
+        } else if let Some((_, value)) = short.split_once('X') {
+            // `-XPUT`, or `-sX PUT`
+            let value = Some(value).filter(|value| !value.is_empty());
+            method = value.or(next).map(str::to_uppercase);
         } else if matches!(text, "PUT" | "POST" | "PATCH" | "DELETE") && method.is_none() {
             // `http PUT ...`
             method = Some(text.to_owned());
         }
-        sends |= client.sends.contains(&name);
+        // The value can follow at once, as in `-fbase=main`.
+        let is_short = |option: &&&str| option.len() == 2;
+        let mut letters = client.sends.iter().filter(is_short);
+        sends |= client.sends.contains(&name) || letters.any(|option| short.contains(&option[1..]));
     }
     if arguments.iter().any(|word| word.text.contains("graphql")) {
         let kind = arguments.iter().find_map(|word| mutation(&word.text));
@@ -856,6 +892,13 @@ mod tests {
                 "gh api -X PUT repos/a/b/pulls/1/merge",
                 "gh api --method=put /repos/a/b/pulls/1/merge",
                 "gh api repos/a/b/merges -f base=main -f head=x",
+                "gh api repos/a/b/merges -fbase=main -fhead=x",
+                "gh api -iXPUT repos/a/b/pulls/1/merge",
+                "curl -sd '{}' https://api.github.com/repos/a/b/merges",
+                "curl -sX PUT https://api.github.com/repos/a/b/pulls/1/merge",
+                "cat <<EOF\n$(gh pr merge 7 --squash)\nEOF",
+                "echo ${X:-$(gh pr merge 7)}",
+                "echo $(( $(gh pr merge 7) ))",
                 "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'",
                 "gh api graphql -f query='mutation { enqueuePullRequest(input: {}) { clientMutationId } }'",
                 "curl -XPUT https://api.github.com/repos/a/b/pulls/1/merge",
@@ -897,6 +940,8 @@ mod tests {
             ("gh pr merge 1 --admin", merge(None, None, true)),
             ("gh pr merge 1 --auto --squash", merge(None, None, true)),
             ("gh pr merge $N", merge(None, None, true)),
+            ("gh --repo=a/b pr merge 1", merge(None, None, true)),
+            ("GH_REPO=a/b gh pr merge 1", merge(own, Some("1"), true)),
             ("cd $X && gh pr merge 1", merge(None, Some("1"), true)),
             ("gh pr merge 1 'oops", merge(None, None, true)),
             (
@@ -1087,7 +1132,14 @@ mod tests {
 
     #[test]
     fn a_shell_to_type_into_is_recognised() {
-        for command in ["sh", "bash -i", "env A=1 /bin/zsh -l"] {
+        for command in [
+            "sh",
+            "bash -i",
+            "env A=1 /bin/zsh -l",
+            "cd repo && bash -i",
+            "ls | wc; sh",
+            "sh -c 'cd a; bash'",
+        ] {
             assert!(opens_shell(command), "{command}");
         }
         for command in [
