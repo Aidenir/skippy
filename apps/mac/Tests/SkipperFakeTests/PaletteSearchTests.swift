@@ -91,6 +91,35 @@ private func wait(until condition: () -> Bool) async throws {
         #expect(id == chat.chatId)
     }
 
+    @Test func anOldMessageIsLoadedToShowIt() async throws {
+        let session = try await connected()
+        defer { session.stop() }
+        let created = await session.perform(
+            .createChat(
+                CreateChat(
+                    agentId: "claude", folder: "/work", title: nil, projectId: nil, taskId: nil,
+                    settings: nil)))
+        guard case .chatCreated(let chat) = created else { throw WaitedTooLong() }
+        for number in 0..<60 {
+            session.sendMessage(number == 0 ? "The quagga" : "\(number)", to: chat.chatId)
+        }
+        let palette = palette(session)
+        try await wait { session.outgoing.allSatisfy { $0.itemId != nil } }
+        try await wait { session.overview.chats[chat.chatId]?.status == .idle }
+        palette.text = "the quagga"
+        try await wait { !palette.isSearching }
+        // The example agent repeats what the user said.
+        guard case .message(_, let id, let position)? = palette.messages.last?.id else {
+            throw WaitedTooLong()
+        }
+        // Not opened before, so only its newest page is loaded at first.
+        #expect(await session.load(back: position, in: chat.chatId))
+        let timeline = try #require(session.timeline(for: chat.chatId).timeline)
+        #expect(timeline.items.count > Int(ServerSession.pageSize))
+        #expect(timeline.items.contains { $0.id == id })
+        #expect(await session.load(back: 0, in: chat.chatId) == false)
+    }
+
     @Test func textThatFitsNothingCanBeUsed() async throws {
         let session = try await connected()
         defer { session.stop() }

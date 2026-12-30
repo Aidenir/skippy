@@ -37,6 +37,7 @@ var products: [Product] = []
             linkerSettings: [
                 .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"])
             ]),
+        .testTarget(name: "SkipperTests", dependencies: ["Skipper", "SkipperCore"]),
         // Runs against the server from crates/server when SKIPPER_SERVER says where it is.
         .testTarget(
             name: "RealServerTests", dependencies: ["SkipperCore", skipperProtocol, swiftTerm]),

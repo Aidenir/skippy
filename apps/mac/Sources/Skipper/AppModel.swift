@@ -54,6 +54,9 @@ final class AppModel {
     var pairing: PairingDraft?
     var sheet: Sheet?
     var confirmation: Confirmation?
+    /// The command palette is open while this is set.
+    var palette: Palette?
+    var revealed: RevealedMessage?
     /// Something went wrong that belongs to no other place.
     var alert: String?
     var settingsPage = SettingsPage.general
@@ -149,6 +152,9 @@ final class AppModel {
             }
             AppAction(rawValue: name)?.run(in: self)
             if let page = SettingsPage(rawValue: name) { openSettings(page) }
+        }
+        for argument in arguments where argument.hasPrefix("--type=") {
+            palette?.text = String(argument.dropFirst("--type=".count))
         }
         for argument in arguments where argument.hasPrefix("--file=") {
             openFile(named: String(argument.dropFirst("--file=".count)))

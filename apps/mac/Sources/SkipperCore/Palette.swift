@@ -186,6 +186,26 @@ extension ServerSession {
     }
 }
 
+extension ServerSession {
+    /// Loads older messages until one at `position` would be there. Returns whether it is.
+    public func load(back position: UInt64, in chatId: ChatId) async -> Bool {
+        let holder = timeline(for: chatId)
+        open(chatId)
+        while !Task.isCancelled, holder.failure == nil {
+            if let timeline = holder.timeline, !holder.isLoading {
+                if !timeline.hasMore || timeline.items.first.map({ $0.position <= position }) == true {
+                    return timeline.items.contains { $0.position == position }
+                }
+                loadOlder(chatId)
+                // Nothing loads without a connection.
+                if !holder.isLoading { return false }
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return false
+    }
+}
+
 /// What the open command palette shows.
 @MainActor @Observable
 public final class Palette {

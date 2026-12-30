@@ -36,7 +36,24 @@ private struct MessagesView: View {
     let chat: Chat
     let holder: ChatTimeline
 
+    @Environment(AppModel.self) private var model
+
     var body: some View {
+        ScrollViewReader { scroll in
+            messages.task(id: model.revealed) {
+                guard let revealed = model.revealed, revealed.chatId == chat.id,
+                    await session.load(back: revealed.position, in: chat.id)
+                else { return }
+                // The new rows need a moment to get their places.
+                try? await Task.sleep(for: .milliseconds(100))
+                if Task.isCancelled { return }
+                scroll.scrollTo(revealed.itemId, anchor: .center)
+                model.revealed = nil
+            }
+        }
+    }
+
+    private var messages: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 loading
