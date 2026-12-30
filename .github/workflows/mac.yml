@@ -24,6 +24,9 @@ jobs:
     # The Apple silicon runners were full for a quarter of an hour at a time.
     runs-on: macos-26-intel
     timeout-minutes: 30
+    env:
+      # What build-app.sh makes. Only the Release workflow needs the slow kind.
+      CONFIGURATION: debug
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

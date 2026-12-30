@@ -64,6 +64,8 @@ UPDATE_KEY=$(cat "$work/keys/update-key.txt")
 CERTIFICATE=$(base64 -i "$work/keys/certificate.p12")
 CERTIFICATE_PASSWORD=$(cat "$work/keys/certificate-password.txt")
 RELEASES=http://localhost:$port
+# Release builds of three versions took a quarter of an hour.
+export CONFIGURATION=debug
 export UPDATE_KEY CERTIFICATE CERTIFICATE_PASSWORD RELEASES
 mkdir "$work/servers"
 echo 'a server for Linux' >"$work/servers/skipper-server-x86_64-unknown-linux-gnu"

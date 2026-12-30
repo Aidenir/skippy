@@ -104,7 +104,7 @@ async fn a_task_follows_its_pull_request_until_the_user_merges_it() {
     let mut set = begin().await;
     set.client
         .until(|app| {
-            let github = app.github.as_ref().unwrap();
+            let github = app.service(ServiceId::GitHub).unwrap();
             github.state == ServiceState::Connected && github.account.as_deref() == Some("someone")
         })
         .await;
@@ -317,7 +317,7 @@ async fn says_what_is_wrong_with_the_connection() {
         message: "Bad credentials",
     };
     set.github.state().failures = vec![("/", rejected)];
-    let state = |app: &App| app.github.as_ref().unwrap().state.clone();
+    let state = |app: &App| app.service(ServiceId::GitHub).unwrap().state.clone();
     set.client
         .until(|app| state(app) == ServiceState::SignInRejected)
         .await;
@@ -359,7 +359,7 @@ async fn an_old_wish_to_merge_is_not_carried_out() {
 #[tokio::test(flavor = "multi_thread")]
 async fn stays_with_one_account_until_the_user_changes_it() {
     let mut set = begin().await;
-    let account = |app: &App| app.github.as_ref().unwrap().account.clone();
+    let account = |app: &App| app.service(ServiceId::GitHub).unwrap().account.clone();
     set.client
         .until(|app| account(app).as_deref() == Some("someone"))
         .await;

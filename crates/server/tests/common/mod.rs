@@ -49,6 +49,9 @@ pub struct TestServer {
     delay_ms: u32,
     /// Replaces the environment of the server and its agents.
     environment: Option<Vec<(String, String)>>,
+    linear_url: Option<String>,
+    /// Prints a pairing link for a server on another machine.
+    pair_command: Option<String>,
     /// Without it `gh` has no login.
     github: Option<GitHub>,
 }
@@ -124,6 +127,8 @@ impl TestServer {
             process: None,
             delay_ms,
             environment,
+            linear_url: None,
+            pair_command: None,
             github: None,
         }
     }
@@ -138,6 +143,21 @@ impl TestServer {
             process: None,
             delay_ms: 0,
             environment: None,
+            linear_url: None,
+            github: None,
+            pair_command: None,
+        }
+    }
+
+    /// A server on another machine.
+    pub fn elsewhere(pair_command: String) -> Self {
+        Self {
+            folder: tempfile::tempdir().unwrap(),
+            process: None,
+            delay_ms: 0,
+            environment: None,
+            linear_url: None,
+            pair_command: Some(pair_command),
             github: None,
         }
     }
@@ -158,6 +178,14 @@ impl TestServer {
             config: config.unwrap_or_else(usual),
             options: &[],
         })
+    }
+
+    /// With this address instead of Linear's.
+    pub fn start_with_linear(url: &str) -> Self {
+        let mut server = Self::prepare(5, None);
+        server.linear_url = Some(url.to_owned());
+        server.restart();
+        server
     }
 
     fn start_with(github: GitHub) -> Self {
@@ -193,6 +221,9 @@ impl TestServer {
             }
         }
         self.keep_logins_apart(&mut program);
+        if let Some(url) = &self.linear_url {
+            program.args(["--linear-url", url]);
+        }
         if let Some(github) = &self.github {
             program.args(github.options);
         }
@@ -251,12 +282,15 @@ impl TestServer {
     pub fn command_line(&self, arguments: &[&str]) -> Option<String> {
         let mut program = Program::new(env!("CARGO_BIN_EXE_skipper-server"));
         self.keep_logins_apart(&mut program);
-        let output = program
+        program
             .arg("--data-dir")
             .arg(self.data_dir())
-            .args(arguments)
-            .output()
-            .unwrap();
+            .args(arguments);
+        Self::output(&mut program)
+    }
+
+    fn output(program: &mut Program) -> Option<String> {
+        let output = program.output().unwrap();
         let text = String::from_utf8(output.stdout).unwrap();
         output.status.success().then(|| text.trim().to_owned())
     }
@@ -274,7 +308,11 @@ impl TestServer {
     /// A new pairing link, once the server is up.
     pub async fn link(&self) -> PairingLink {
         for _ in 0..500 {
-            if let Some(text) = self.command_line(&["pair"]) {
+            let text = match &self.pair_command {
+                Some(command) => Self::output(Program::new("sh").args(["-c", command])),
+                None => self.command_line(&["pair"]),
+            };
+            if let Some(text) = text {
                 let link: PairingLink = text.parse().unwrap();
                 // The address can still be the one from before a restart.
                 if TcpStream::connect(&link.address).await.is_ok() {
@@ -527,10 +565,15 @@ pub struct App {
     pub web_pages: BTreeMap<WebPageId, WebPage>,
     pub pull_requests: BTreeMap<PullRequestId, PullRequest>,
     pub settings: ServerSettings,
-    pub github: Option<Service>,
+    pub tickets: BTreeMap<TicketId, Ticket>,
+    pub services: Vec<Service>,
 }
 
 impl App {
+    pub fn service(&self, id: ServiceId) -> Option<&Service> {
+        self.services.iter().find(|service| service.id == id)
+    }
+
     fn apply(&mut self, message: ServerMessage) {
         match message {
             ServerMessage::Snapshot(snapshot) => {
@@ -547,8 +590,8 @@ impl App {
                 self.web_pages = by_id(snapshot.web_pages, |page| page.id.clone());
                 self.pull_requests = by_id(snapshot.pull_requests, |pull| pull.id.clone());
                 self.settings = snapshot.settings;
-                let mut services = snapshot.services.into_iter();
-                self.github = services.find(|service| service.id == ServiceId::GitHub);
+                self.tickets = by_id(snapshot.tickets, |ticket| ticket.id.clone());
+                self.services = snapshot.services;
             }
             ServerMessage::Event(event) => {
                 let cursor = self.cursor.as_mut().unwrap();
@@ -610,8 +653,12 @@ impl App {
                 self.pull_requests.insert(pull.id.clone(), pull);
             }
             Change::Settings(settings) => self.settings = settings,
-            Change::Service(service) if service.id == ServiceId::GitHub => {
-                self.github = Some(service);
+            Change::Ticket(ticket) => {
+                self.tickets.insert(ticket.id.clone(), ticket);
+            }
+            Change::Service(service) => {
+                self.services.retain(|other| other.id != service.id);
+                self.services.push(service);
             }
             Change::WebPage(page) if page.open => {
                 self.web_pages.insert(page.id.clone(), page);
