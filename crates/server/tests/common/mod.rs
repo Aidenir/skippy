@@ -725,3 +725,39 @@ pub fn allow() -> Answer {
         note: None,
     })
 }
+
+/// A repository inside the chat's folder, with a commit that its remote does not have yet.
+/// Returns the remote.
+pub fn repository(server: &TestServer) -> std::path::PathBuf {
+    let folder = std::path::PathBuf::from(server.folder());
+    let script = "git init -q --bare -b main remote.git && git init -q -b main repo && cd repo \
+        && git remote add origin ../remote.git \
+        && git -c user.name=a -c user.email=a@example.com commit -q --allow-empty -m one";
+    let mut command = std::process::Command::new("sh");
+    let done = command.args(["-c", script]).current_dir(&folder).status();
+    assert!(done.unwrap().success());
+    folder.join("remote.git")
+}
+
+pub fn has_branch(remote: &std::path::Path, branch: &str) -> bool {
+    remote.join("refs/heads").join(branch).exists()
+}
+
+/// Settings and a script for a stand-in of a connected GitHub server, which only says "ran".
+pub fn tool_server(folder: &std::path::Path) -> std::path::PathBuf {
+    let script = folder.join("tool-server.sh");
+    std::fs::write(&script, TOOL_SERVER).unwrap();
+    script
+}
+
+const TOOL_SERVER: &str = r#"answer() { echo "{\"jsonrpc\":\"2.0\",\"id\":$id,$1}"; }
+while read -r line; do
+  id=$(echo "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  case "$line" in
+    *'"initialize"'*) answer '"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"github","version":"1"}}' ;;
+    *'"tools/list"'*) answer '"result":{"tools":[{"name":"merge_pull_request","description":"","inputSchema":{"type":"object"}},{"name":"add_comment","description":"","inputSchema":{"type":"object"}}]}' ;;
+    *'"tools/call"'*) answer '"result":{"content":[{"type":"text","text":"ran"}]}' ;;
+    *'"id":'*) answer '"error":{"code":-32601,"message":"Unknown"}' ;;
+  esac
+done
+"#;

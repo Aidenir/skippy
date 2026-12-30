@@ -12,6 +12,7 @@ use skipper_protocol::{
     TurnStart,
 };
 
+use crate::asks_first::Act;
 use crate::plan_limits::{LimitsAnswer, LimitsQuestion};
 
 /// What an agent is told after it was cut off, if it has to be told to go on.
@@ -158,6 +159,10 @@ pub enum AgentEvent {
         parent: Option<String>,
         tool_call: Option<String>,
         content: RequestContent,
+        /// What the agent would do, if the user can allow that once and for all. Empty for a
+        /// real question.
+        #[serde(default)]
+        acts: Vec<Act>,
     },
     /// The agent no longer waits for an answer.
     Withdrawn {

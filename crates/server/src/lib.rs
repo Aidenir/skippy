@@ -2,6 +2,7 @@
 
 pub mod access;
 pub mod agent_events;
+pub mod asks_first;
 pub mod background;
 pub mod chats;
 pub mod claude_driver;
@@ -28,6 +29,7 @@ pub mod projects;
 pub mod pull_requests;
 pub mod runner;
 pub mod services;
+mod shell;
 pub mod store;
 pub mod tasks;
 pub mod terminals;

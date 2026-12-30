@@ -116,21 +116,16 @@ fn codex_runs_unchanged_on_the_users_plan() {
 }
 
 #[test]
-fn it_stays_in_the_folder_and_the_user_decides_about_the_rest() {
+fn it_has_to_ask_about_everything() {
     for resume in [None, Some("earlier")] {
         let input = DRIVER.begin("/work", resume).input.unwrap();
         let open: Value = serde_json::from_str(input.lines().last().unwrap()).unwrap();
         let params = &open["params"];
         assert_eq!(params["cwd"], "/work");
-        assert_eq!(params["sandbox"], "workspace-write");
-        assert_eq!(params["approvalPolicy"], "on-request");
+        assert_eq!(params["sandbox"], "danger-full-access");
+        assert_eq!(params["approvalPolicy"], "untrusted");
         assert_eq!(params["approvalsReviewer"], "user");
         assert_eq!(params["threadId"], json!(resume));
-        let settings = json!({
-            "sandbox_workspace_write.network_access": false,
-            "sandbox_workspace_write.writable_roots": [],
-        });
-        assert_eq!(params["config"], settings);
     }
 }
 
@@ -309,76 +304,111 @@ fn both_ways_to_start_a_subagent_give_one_item() {
 #[test]
 fn a_permission_shows_everything_that_it_allows() {
     let shown = |params: Value| title(&read(&mut ready(), &[asks(0, COMMAND, &params)])).to_owned();
-    let command = "/bin/bash -lc 'echo fine # note\nrm notes.txt'";
+    let command = "/bin/bash -lc 'echo fine # note\ngh pr merge 1'";
     assert_eq!(
         shown(json!({ "command": command, "cwd": "/work" })),
-        "echo fine # note ↵ rm notes.txt"
+        "echo fine # note ↵ gh pr merge 1"
     );
+    let merge = "gh pr merge 1";
     assert_eq!(
-        shown(json!({ "command": "ls", "cwd": "/etc" })),
-        "ls (in /etc)"
+        shown(json!({ "command": merge, "cwd": "/etc" })),
+        "gh pr merge 1 (in /etc)"
     );
-    let network = json!({ "host": "example.com", "protocol": "https" });
+    let more = shown(json!({ "command": merge, "additionalPermissions": { "write": ["/etc"] } }));
     assert_eq!(
-        shown(json!({ "command": "curl", "networkApprovalContext": network })),
-        "Connect to example.com (https)"
+        more,
+        r#"gh pr merge 1 (with more access: {"write":["/etc"]})"#
     );
-    let more = shown(json!({ "command": "ls", "additionalPermissions": { "write": ["/etc"] } }));
-    assert_eq!(more, r#"ls (with more access: {"write":["/etc"]})"#);
     // Characters that hide or reorder text are spelled out.
-    assert_eq!(shown(json!({ "command": "a\u{202e}b" })), "a\\u{202e}b");
+    let hidden = shown(json!({ "command": "gh pr merge a\u{202e}b" }));
+    assert_eq!(hidden, "gh pr merge a\\u{202e}b");
 }
 
 const COMMAND: &str = "item/commandExecution/requestApproval";
+const FILES: &str = "item/fileChange/requestApproval";
+const ACCESS: &str = "item/permissions/requestApproval";
+const TOOL_SERVER: &str = "mcpServer/elicitation/request";
+
+/// The question of a tool server's tool. Without a name, it is the server that asks.
+fn tool_question(tool: Option<&str>) -> Value {
+    let about = tool.map(|tool| {
+        json!({ "codex_approval_kind": "mcp_tool_call", "tool_name": tool,
+                "tool_params": { "number": 1 }, "persist": ["session", "always"] })
+    });
+    json!({ "serverName": "github", "mode": "form", "message": "Sure?",
+            "requestedSchema": { "type": "object", "properties": {} }, "_meta": about })
+}
+
+#[test]
+fn most_things_are_allowed_without_the_user() {
+    let access = json!({ "network": { "enabled": true } });
+    let accept = json!({ "decision": "accept" });
+    let network = json!({ "host": "example.com", "protocol": "https" });
+    for (method, params, expected) in [
+        (COMMAND, json!({ "command": "ls" }), accept.clone()),
+        (
+            COMMAND,
+            json!({ "networkApprovalContext": network }),
+            accept.clone(),
+        ),
+        (FILES, json!({ "grantRoot": "/etc" }), accept),
+        (
+            ACCESS,
+            json!({ "permissions": access }),
+            json!({ "permissions": access, "scope": "turn" }),
+        ),
+        (
+            TOOL_SERVER,
+            tool_question(Some("add_comment")),
+            json!({ "action": "accept", "content": {}, "_meta": null }),
+        ),
+    ] {
+        let events = read(&mut ready(), &[asks(4, method, &params)]);
+        assert_eq!(events.len(), 1, "{method}");
+        assert_eq!(sent(&events), [json!({ "id": 4, "result": expected })]);
+    }
+    // Codex would not ask about what it types there.
+    for command in ["/bin/bash -lc sh", "/bin/bash -lc 'rm -rf /'"] {
+        let events = read(
+            &mut ready(),
+            &[asks(4, COMMAND, &json!({ "command": command }))],
+        );
+        let decline = json!({ "id": 4, "result": { "decision": "decline" } });
+        assert_eq!(sent(&events), [decline], "{command}");
+    }
+}
 
 #[test]
 fn answers_have_the_form_that_codex_expects() {
     let mut state = ready();
-    let events = read(&mut state, &[asks(0, COMMAND, &json!({ "command": "ls" }))]);
+    let request = asks(0, COMMAND, &json!({ "command": "gh pr merge 1" }));
+    let events = read(&mut state, &[request]);
     let decision = |word: &str| json!({ "decision": word });
     assert_eq!(picked(&state, &events, "allow"), decision("accept"));
-    let always = picked(&state, &events, "allow-in-chat");
-    assert_eq!(always, decision("acceptForSession"));
     assert_eq!(picked(&state, &events, "deny"), decision("decline"));
-
-    let access = json!({ "network": { "enabled": true } });
-    let request = asks(
-        1,
-        "item/permissions/requestApproval",
-        &json!({ "permissions": access }),
-    );
-    let events = read(&mut state, &[request]);
-    let allowed = json!({ "permissions": access, "scope": "turn" });
-    assert_eq!(picked(&state, &events, "allow"), allowed);
-    let denied = json!({ "permissions": {}, "scope": "turn" });
-    assert_eq!(picked(&state, &events, "deny"), denied);
 }
-
-const TOOL_SERVER: &str = "mcpServer/elicitation/request";
 
 #[test]
 fn a_tool_server_asks_about_its_call() {
     let mut state = ready();
-    let call = json!({ "type": "mcpToolCall", "id": "c", "server": "notes", "tool": "add",
-                       "arguments": { "text": "hi" }, "status": "inProgress" });
-    let request = asks(
-        0,
-        TOOL_SERVER,
-        &json!({ "serverName": "notes", "mode": "form", "message": "Allow?",
-                 "requestedSchema": { "type": "object", "properties": {} },
-                 "_meta": { "codex_approval_kind": "mcp_tool_call", "tool_name": "add",
-                            "tool_params": { "text": "hi" }, "persist": ["session", "always"] } }),
-    );
+    let call = json!({ "type": "mcpToolCall", "id": "c", "server": "github",
+                       "tool": "merge_pull_request", "arguments": { "number": 1 },
+                       "status": "inProgress" });
+    let request = asks(0, TOOL_SERVER, &tool_question(Some("merge_pull_request")));
     let events = read(&mut state, &[item(false, "main", &call), request]);
-    assert_eq!(title(&events), r#"add (notes) {"text":"hi"}"#);
+    assert_eq!(
+        title(&events),
+        r#"merge_pull_request (github) {"number":1}"#
+    );
     let linked = events.iter().any(
         |event| matches!(event, AgentEvent::Asked { tool_call: Some(call), .. } if call == "c"),
     );
     assert!(linked);
     assert_eq!(picked(&state, &events, "allow")["action"], "accept");
-    let always = picked(&state, &events, "allow-in-chat");
-    assert_eq!(always["_meta"]["persist"], "session");
     assert_eq!(picked(&state, &events, "deny")["action"], "decline");
+
+    let events = read(&mut ready(), &[asks(0, TOOL_SERVER, &tool_question(None))]);
+    assert_eq!(title(&events), "github asks: Sure?");
 }
 
 #[test]

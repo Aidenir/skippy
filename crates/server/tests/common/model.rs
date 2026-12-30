@@ -177,6 +177,11 @@ async fn answer_codex(
         let mut item = call.clone();
         item["id"] = format!("fc_{number}").into();
         item["call_id"] = format!("call_{number}").into();
+        // Only Codex knows the number of a shell that it has just started.
+        if let (Some(arguments), Some(shell)) = (item["arguments"].as_str(), running_shell(request))
+        {
+            item["arguments"] = arguments.replace("\"RUNNING\"", &shell).into();
+        }
         item
     } else {
         let id = format!("msg_{number}");
@@ -210,6 +215,12 @@ async fn answer_codex(
             }}}),
         )
         .await
+}
+
+fn running_shell(request: &Value) -> Option<String> {
+    let seen = request["input"].to_string();
+    let (_, after) = seen.rsplit_once("session ID ")?;
+    Some(after.chars().take_while(char::is_ascii_digit).collect())
 }
 
 fn latest_codex(request: &Value) -> (String, usize) {

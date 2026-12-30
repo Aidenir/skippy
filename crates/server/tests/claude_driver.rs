@@ -148,15 +148,41 @@ fn asked_title(command: &str) -> String {
 fn a_permission_shows_the_command_as_it_will_run() {
     // On one plain line, the second command would look like a part of the comment.
     assert_eq!(
-        asked_title("echo fine # note\nrm notes.txt"),
-        "echo fine # note ↵ rm notes.txt"
+        asked_title("echo fine # note\ngh pr merge 1"),
+        "echo fine # note ↵ gh pr merge 1"
     );
-    assert_eq!(asked_title("echo 'a   b'"), "echo 'a   b'");
+    let merge = "gh pr merge 1 -t 'a   b'";
+    assert_eq!(asked_title(merge), merge);
     // Characters that hide or reorder text are spelled out.
     assert_eq!(
-        asked_title("echo a\u{202e}b\u{1b}[2K\rc"),
-        "echo a\\u{202e}b\\u{1b}[2K\\rc"
+        asked_title("gh pr merge a\u{202e}b\u{1b}[2K\rc"),
+        "gh pr merge a\\u{202e}b\\u{1b}[2K\\rc"
     );
+}
+
+/// What Skipper answers by itself.
+fn decided(command: &str) -> Value {
+    let request = json!({ "type": "control_request", "request_id": "1", "request": {
+        "subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": "t",
+        "input": { "command": command },
+    }});
+    let events = read(&mut Value::Null, &[request]);
+    let [AgentEvent::Send { input }] = events.as_slice() else {
+        panic!("expected only an answer, got {events:?}");
+    };
+    serde_json::from_str::<Value>(input).unwrap()["response"]["response"].clone()
+}
+
+#[test]
+fn most_commands_are_decided_without_the_user() {
+    assert_eq!(decided("cargo test")["behavior"], "allow");
+    assert_eq!(
+        decided("cargo test")["updatedInput"]["command"],
+        "cargo test"
+    );
+    let refused = decided("rm -rf /");
+    assert_eq!(refused["behavior"], "deny");
+    assert!(refused["message"].as_str().unwrap().contains("delete"));
 }
 
 #[test]

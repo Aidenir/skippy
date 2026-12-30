@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use common::model::Model;
-use common::{App, Client, TestServer};
+use common::{App, Client, TestServer, has_branch, repository, tool_server};
 use serde_json::{Value, json};
 use skipper_protocol::*;
 use skipper_server::codex_driver::CodexDriver;
@@ -37,19 +37,8 @@ fn tool(namespace: Option<&str>, name: &str, arguments: &Value) -> Value {
     call
 }
 
-/// A command that Codex runs in its sandbox.
 fn run(command: &str) -> Value {
     tool(None, "exec_command", &json!({ "cmd": command }))
-}
-
-/// A command that the model wants to run without the sandbox.
-fn run_outside(command: &str) -> Value {
-    let arguments = json!({
-        "cmd": command,
-        "sandbox_permissions": "require_escalated",
-        "justification": "It has to be there.",
-    });
-    tool(None, "exec_command", &arguments)
 }
 
 fn calls(calls: &[Value]) -> String {
@@ -183,37 +172,50 @@ async fn an_answer_continues_when_the_server_is_killed() {
 
 #[tokio::test]
 #[ignore = "needs Codex"]
-async fn codex_works_freely_in_the_folder_and_asks_outside_it() {
+async fn codex_only_asks_before_what_the_user_decides() {
     let outside = outside();
-    // Also when the user lets their own Codex do more.
-    let settings = format!(
-        "sandbox_workspace_write.network_access = true\n\
-         sandbox_workspace_write.writable_roots = [{:?}]",
-        outside.path()
-    );
-    let (_model, mut server, mut client, chat) = begin_with(0, &settings).await;
+    let model = Model::start(0).await;
+    let mut server = TestServer::start_with_codex(&model.url, "");
+    let settings = server.codex_home().join("config.toml");
+    let github = tool_server(outside.path());
+    let more = format!("[mcp_servers.github]\ncommand = \"sh\"\nargs = [{github:?}]\n");
+    let text = std::fs::read_to_string(&settings).unwrap() + &more;
+    std::fs::write(&settings, text).unwrap();
+    let remote = repository(&server);
     let device = server.pair().await;
-    let inside = PathBuf::from(server.folder()).join("inside.txt");
+    let mut client = server.connect(&device, App::default()).await;
+    let chat = client.create_chat(&server, "codex").await;
+
     let outside = outside.path().join("outside.txt");
     let patch = |change: &str| {
         run(&format!(
             "apply_patch <<'EOF'\n*** Begin Patch\n{change}\n*** End Patch\nEOF"
         ))
     };
-    let write = format!("echo yes > {}", outside.display());
+    let file = outside.display();
+    let push = "cd repo && git push -q origin main";
+    let github = |name: &str| tool(Some("mcp__github"), name, &json!({}));
     let message = calls(&[
-        patch("*** Add File: inside.txt\n+one"),
-        patch("*** Update File: inside.txt\n@@\n-one\n+two"),
-        run(&write),
-        run_outside(&write),
-        run_outside(&write),
+        patch(&format!("*** Add File: {file}\n+one")),
+        patch(&format!("*** Update File: {file}\n@@\n-one\n+two")),
+        run("cd repo && git push -q origin HEAD:refs/heads/mine"),
+        run("bash -i"),
+        github("add_comment"),
+        github("merge_pull_request"),
+        run(push),
+        run(push),
     ]);
     client.say(&chat, &message).await;
 
     let request = asked(&mut client).await;
-    assert_eq!(std::fs::read_to_string(&inside).unwrap(), "two\n");
-    assert!(!outside.exists(), "the sandbox let a command write outside");
-    assert_eq!(title(&request), write);
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "two\n");
+    assert!(has_branch(&remote, "mine"));
+    assert_eq!(title(&request), "merge_pull_request (github) {}");
+    client.answer(pick("deny")).await;
+    let next = |app: &App, id: &RequestId| app.open_request().is_some_and(|open| open.id != *id);
+    client.until(|app| next(app, &request.id)).await;
+    let request = asked(&mut client).await;
+    assert_eq!(title(&request), push);
     let pending = &client.app.items[request.tool_call_id.as_ref().unwrap()];
     let ItemContent::ToolCall(pending) = &pending.content else {
         panic!("expected a tool");
@@ -222,22 +224,20 @@ async fn codex_works_freely_in_the_folder_and_asks_outside_it() {
     assert_eq!(client.answer(pick("deny")).await, CommandOutcome::Done);
 
     // The next one is answered by a server that did not see the question.
-    client
-        .until(|app| app.open_request().is_some_and(|open| open.id != request.id))
-        .await;
-    assert!(!outside.exists());
+    client.until(|app| next(app, &request.id)).await;
+    assert!(!has_branch(&remote, "main"));
     server.restart();
     let mut client = server.connect(&device, client.leave()).await;
     assert_eq!(client.answer(pick("allow")).await, CommandOutcome::Done);
     client.until_idle(&chat).await;
-    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "yes\n");
+    assert!(has_branch(&remote, "main"));
 
     let tools = tools(&client.app);
     let status: Vec<ToolStatus> = tools.iter().map(|tool| tool.status).collect();
     use ToolStatus::{Failed, Succeeded};
-    // Some versions leave out the command that the sandbox stopped.
-    assert_eq!(status[..2], [Succeeded; 2]);
-    assert_eq!(status[status.len() - 2..], [Failed, Succeeded]);
+    assert_eq!(status[..4], [Succeeded, Succeeded, Succeeded, Failed]);
+    assert_eq!(status[4..], [Succeeded, Failed, Failed, Succeeded]);
+    assert_eq!(client.app.requests.len(), 3);
     assert_eq!(tools[1].kind, ToolKind::Edit);
     let [Block::Diff(diff)] = tools[1].content.as_slice() else {
         panic!("expected a change");
@@ -250,34 +250,10 @@ async fn codex_works_freely_in_the_folder_and_asks_outside_it() {
 
 #[tokio::test]
 #[ignore = "needs Codex"]
-async fn a_command_can_be_allowed_for_the_whole_chat() {
-    let (_model, _server, mut client, chat) = begin(0).await;
-    let outside = outside();
-    let count = outside.path().join("count");
-    let command = format!("echo x >> {}", count.display());
-    client
-        .say(
-            &chat,
-            &calls(&[run_outside(&command), run_outside(&command)]),
-        )
-        .await;
-    let request = asked(&mut client).await;
-    let RequestContent::Permission(permission) = &request.content else {
-        panic!("expected a permission");
-    };
-    let always = &permission.options[1];
-    assert_eq!(always.kind, PermissionKind::AllowAlways);
-    client.answer(pick(&always.id)).await;
-    client.until_idle(&chat).await;
-    assert_eq!(client.app.requests.len(), 1, "it asked again");
-    assert_eq!(std::fs::read_to_string(&count).unwrap(), "x\nx\n");
-}
-
-#[tokio::test]
-#[ignore = "needs Codex"]
 async fn a_subagent_shows_its_work_and_asks() {
-    let (_model, _server, mut client, chat) = begin(0).await;
-    let work = calls(&[run_outside("echo 7")]);
+    let (_model, server, mut client, chat) = begin(0).await;
+    let remote = repository(&server);
+    let work = calls(&[run("cd repo && git push -q origin main")]);
     let start = json!({ "message": work, "agent_type": "default" });
     let start = tool(Some("multi_agent_v1"), "spawn_agent", &start);
     // The main turn ends long before the user answers.
@@ -299,7 +275,8 @@ async fn a_subagent_shows_its_work_and_asks() {
         unreachable!();
     };
     assert_eq!(subagent.status, WorkStatus::Succeeded);
-    assert!(subagent.title.contains("echo 7"));
+    assert!(has_branch(&remote, "main"));
+    assert!(subagent.title.contains("git push"));
     let tool = &client.app.items[&request.tool_call_id.unwrap()];
     assert_eq!(tool.parent_id.as_ref(), Some(&id));
     let said = client.app.items.values().any(|item| {

@@ -22,8 +22,10 @@ use crate::programs::{find_program, version_output};
 pub const TESTED_VERSION: &str = "2.1.358";
 
 pub(crate) const ALLOW: &str = "allow";
-pub(crate) const ALLOW_IN_CHAT: &str = "allow-in-chat";
 pub(crate) const DENY: &str = "deny";
+
+/// The user's own settings can allow commands, but a rule to ask goes before those.
+const ASK_ABOUT: &str = r#"--settings={"permissions":{"ask":["Bash","Monitor","mcp__*"]}}"#;
 
 const LIMITS: &str = "limits";
 
@@ -89,9 +91,10 @@ impl Driver for ClaudeDriver {
             "--include-partial-messages",
             "--forward-subagent-text",
             "--replay-user-messages",
-            // Freely in the chat's folder, asking outside it.
+            // Claude has to ask Skipper before every command, which says yes to nearly all.
             "--permission-mode=acceptEdits",
             "--permission-prompt-tool=stdio",
+            ASK_ABOUT,
         ]
         .map(str::to_owned)
         .into();
@@ -139,14 +142,9 @@ impl Driver for ClaudeDriver {
                     .iter()
                     .find(|option| option.id == answer.option_id);
                 match option.map(|option| option.kind) {
-                    Some(PermissionKind::AllowOnce) => {
-                        json!({ "behavior": "allow", "updatedInput": asked.input })
+                    Some(PermissionKind::AllowOnce | PermissionKind::AllowAlways) => {
+                        return allow(key, &asked.input);
                     }
-                    Some(PermissionKind::AllowAlways) => json!({
-                        "behavior": "allow",
-                        "updatedInput": asked.input,
-                        "updatedPermissions": asked.rules,
-                    }),
                     _ => deny(answer.note.as_deref()),
                 }
             }
@@ -168,10 +166,7 @@ impl Driver for ClaudeDriver {
             }
             _ => deny(None),
         };
-        line(&json!({
-            "type": "control_response",
-            "response": { "subtype": "success", "request_id": key, "response": response },
-        }))
+        respond(key, &response)
     }
 
     fn interrupt(&self, _state: &Value) -> String {
@@ -217,6 +212,22 @@ impl Driver for ClaudeDriver {
         let response = &message["response"];
         (response["request_id"] == LIMITS).then(|| limits(&response["response"]["rate_limits"]))
     }
+}
+
+fn respond(key: &str, response: &Value) -> String {
+    line(&json!({
+        "type": "control_response",
+        "response": { "subtype": "success", "request_id": key, "response": response },
+    }))
+}
+
+/// Lets a tool run as Claude asked for it.
+pub(crate) fn allow(key: &str, input: &Value) -> String {
+    respond(key, &json!({ "behavior": "allow", "updatedInput": input }))
+}
+
+pub(crate) fn refuse(key: &str, reason: &str) -> String {
+    respond(key, &json!({ "behavior": "deny", "message": reason }))
 }
 
 fn deny(note: Option<&str>) -> Value {

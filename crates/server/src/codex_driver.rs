@@ -11,7 +11,7 @@ use skipper_protocol::{
     Question, QuestionAnswer, RequestContent,
 };
 
-use crate::codex_output::{Asked, State, read};
+use crate::codex_output::{State, read};
 use crate::driver::{AgentEvent, Beginning, Driver, Launch, Phase, RECOVERY_TEXT};
 use crate::plan_limits::{LimitsAnswer, LimitsQuestion, is_used_up};
 use crate::programs::{find_program, path_with, version_output};
@@ -123,19 +123,14 @@ impl Driver for CodexDriver {
     }
 
     fn begin(&self, folder: &str, resume: Option<&str>) -> Beginning {
-        // Freely in the chat's folder, asking outside it. Codex's own sandbox makes sure
-        // of that. The user is named as reviewer, because newer versions of Codex would
-        // otherwise let a model decide.
+        // Codex has to ask Skipper before everything it does, which says yes to nearly all.
+        // The user is named as reviewer, because newer versions of Codex would otherwise
+        // let a model decide.
         let mut open = json!({
             "cwd": folder,
-            "sandbox": "workspace-write",
-            "approvalPolicy": "on-request",
+            "sandbox": "danger-full-access",
+            "approvalPolicy": "untrusted",
             "approvalsReviewer": "user",
-            // The user's own settings can open the sandbox further.
-            "config": {
-                "sandbox_workspace_write.network_access": false,
-                "sandbox_workspace_write.writable_roots": [],
-            },
         });
         let method = match resume {
             Some(thread) => {
@@ -178,7 +173,11 @@ impl Driver for CodexDriver {
                     .options
                     .iter()
                     .find(|option| option.id == answer.option_id);
-                decision(&asked, option.map(|option| option.kind))
+                let is_yes = option.is_some_and(|option| {
+                    use PermissionKind::{AllowAlways, AllowOnce};
+                    matches!(option.kind, AllowOnce | AllowAlways)
+                });
+                decision(&asked.method, is_yes)
             }
             (RequestContent::Questions(questions), Answer::Questions(answer)) => {
                 let mut answers = serde_json::Map::new();
@@ -193,7 +192,7 @@ impl Driver for CodexDriver {
                 }
                 json!({ "answers": answers })
             }
-            _ => decision(&asked, None),
+            _ => decision(&asked.method, false),
         };
         respond(key, &result)
     }
@@ -228,24 +227,26 @@ impl Driver for CodexDriver {
     }
 }
 
-/// What the user decided, in the form that the request asks for.
-fn decision(asked: &Asked, kind: Option<PermissionKind>) -> Value {
-    let once = kind == Some(PermissionKind::AllowOnce);
-    let always = kind == Some(PermissionKind::AllowAlways);
-    match asked.method.as_str() {
-        TOOL_SERVER if always => {
-            json!({ "action": "accept", "content": {}, "_meta": { "persist": "session" } })
-        }
-        TOOL_SERVER if once => json!({ "action": "accept", "content": {}, "_meta": null }),
+/// Lets Codex do what it asked for.
+pub(crate) fn allow(key: &str, method: &str, access: &Value) -> String {
+    let result = match method {
+        ACCESS => json!({ "permissions": access, "scope": "turn" }),
+        _ => decision(method, true),
+    };
+    respond(key, &result)
+}
+
+pub(crate) fn deny(key: &str, method: &str) -> String {
+    respond(key, &decision(method, false))
+}
+
+/// A decision, in the form that the request asks for.
+fn decision(method: &str, is_yes: bool) -> Value {
+    match method {
+        TOOL_SERVER if is_yes => json!({ "action": "accept", "content": {}, "_meta": null }),
         TOOL_SERVER => json!({ "action": "decline", "content": null, "_meta": null }),
-        ACCESS if once || always => json!({
-            "permissions": asked.access,
-            "scope": if always { "session" } else { "turn" },
-        }),
         ACCESS => json!({ "permissions": {}, "scope": "turn" }),
-        // Codex could also save a rule in the user's settings, which Skipper never asks for.
-        _ if always => json!({ "decision": "acceptForSession" }),
-        _ if once => json!({ "decision": "accept" }),
+        _ if is_yes => json!({ "decision": "accept" }),
         _ => json!({ "decision": "decline" }),
     }
 }

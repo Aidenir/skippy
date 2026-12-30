@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -11,7 +12,8 @@ use skipper_protocol::{
     Subagent, ToolCall, ToolStatus, TurnEndReason, TurnStart, WorkStatus,
 };
 
-use crate::claude_driver::{ALLOW, ALLOW_IN_CHAT, DENY, is_recovery};
+use crate::asks_first::{Verdict, check_command, check_tool, folder_after};
+use crate::claude_driver::{ALLOW, DENY, allow, is_recovery, refuse};
 use crate::claude_tools as tools;
 use crate::driver::AgentEvent;
 
@@ -23,6 +25,8 @@ const MAX_SHELL_OUTPUT: u64 = 64 * 1024;
 #[serde(default)]
 pub struct State {
     folder: String,
+    /// Where Claude's shell is, if a command has moved it since the turn began.
+    shell_folder: Option<String>,
     conversation: String,
     in_turn: bool,
     /// Messages Claude has picked up for a turn that has not begun yet.
@@ -61,7 +65,6 @@ struct OpenTool {
 pub struct Asked {
     pub input: Value,
     /// Given back when the user allows something for the rest of the chat.
-    pub rules: Vec<Value>,
     tool_call: String,
 }
 
@@ -158,6 +161,7 @@ impl State {
             // Comes at the start of every turn.
             "init" => {
                 self.folder = text_of(&message["cwd"]);
+                self.shell_folder = None;
                 self.begin_turn(events);
             }
             "compact_boundary" => events.push(notice(
@@ -465,13 +469,25 @@ impl State {
         let tool = text_of(&request["tool_name"]);
         let input = request["input"].clone();
         let tool_call = text_of(&request["tool_use_id"]);
-        let rules = rules_for_chat(&request["permission_suggestions"]);
+        // Claude asks about more than the user wants to be asked about.
+        let answer = match self.check(&tool, &input, request["agent_id"].is_string()) {
+            Verdict::Ask(acts) => Err(acts),
+            Verdict::Go => Ok(allow(&key, &input)),
+            Verdict::Refuse(reason) => Ok(refuse(&key, reason)),
+        };
+        let acts = match answer {
+            Ok(input) => {
+                events.push(AgentEvent::Send { input });
+                return;
+            }
+            Err(acts) => acts,
+        };
         let content = if tool == "AskUserQuestion" {
             RequestContent::Questions(questions(&input))
         } else {
             RequestContent::Permission(Permission {
                 title: tools::title(&tool, &input, &self.folder),
-                options: options(&rules),
+                options: options(),
             })
         };
         self.set_status(&tool_call, ToolStatus::Pending, events);
@@ -481,15 +497,34 @@ impl State {
             parent: subagent.and_then(|id| self.callers.get(id).cloned()),
             tool_call: Some(tool_call.clone()),
             content,
+            acts,
         });
-        self.requests.insert(
-            key,
-            Asked {
-                input,
-                rules,
-                tool_call,
-            },
-        );
+        self.requests.insert(key, Asked { input, tool_call });
+    }
+
+    fn check(&mut self, tool: &str, input: &Value, is_subagent: bool) -> Verdict {
+        if ["AskUserQuestion", "ExitPlanMode"].contains(&tool) {
+            return Verdict::Ask(Vec::new());
+        }
+        let start = Path::new(&self.folder);
+        if let Some(command) = input["command"].as_str() {
+            // Claude's shell stays where the last command left it, unless that one failed.
+            let moved = self.shell_folder.as_deref().filter(|_| !is_subagent);
+            let folder = moved.map_or(start, Path::new);
+            let mut verdict = check_command(command, folder);
+            if verdict == Verdict::Go && folder != start {
+                verdict = check_command(command, start);
+            }
+            if !is_subagent && !matches!(verdict, Verdict::Refuse(_)) && command.contains("cd") {
+                let after = folder_after(command, folder);
+                self.shell_folder = Some(after.to_string_lossy().into_owned());
+            }
+            verdict
+        } else if tool.starts_with("mcp__") {
+            check_tool(tool, input, start)
+        } else {
+            Verdict::Go
+        }
     }
 
     fn result(&mut self, message: &Value, events: &mut Vec<AgentEvent>) {
@@ -563,50 +598,16 @@ fn tokens(usage: &Value) -> u64 {
     .sum()
 }
 
-/// The rules Claude Code suggests, kept to this chat instead of the user's settings.
-fn rules_for_chat(suggestions: &Value) -> Vec<Value> {
-    let suggestions = suggestions.as_array().into_iter().flatten();
-    suggestions
-        .filter(|rule| {
-            rule["type"] == "addDirectories"
-                || (rule["type"] == "addRules" && rule["behavior"] == "allow")
-        })
-        .map(|rule| {
-            let mut rule = rule.clone();
-            rule["destination"] = "session".into();
-            rule
-        })
-        .collect()
-}
-
-fn options(rules: &[Value]) -> Vec<PermissionOption> {
-    let option = |id: &str, label: String, kind| PermissionOption {
+fn options() -> Vec<PermissionOption> {
+    let option = |id: &str, label: &str, kind| PermissionOption {
         id: id.into(),
-        label,
+        label: label.into(),
         kind,
     };
-    let mut options = vec![option(ALLOW, "Allow".into(), PermissionKind::AllowOnce)];
-    // Says exactly what else it allows, because a rule can cover more than this call.
-    let mut covered = Vec::new();
-    for rule in rules {
-        for folder in rule["directories"].as_array().into_iter().flatten() {
-            covered.push(format!("the folder {}", text_of(folder)));
-        }
-        for allowed in rule["rules"].as_array().into_iter().flatten() {
-            let tool = text_of(&allowed["toolName"]);
-            covered.push(match allowed["ruleContent"].as_str() {
-                Some(content) => format!("{tool} {content}"),
-                None => format!("everything with {tool}"),
-            });
-        }
-    }
-    if !covered.is_empty() {
-        let covered = tools::on_one_line(&covered.join(", "));
-        let label = format!("Always allow in this chat: {covered}");
-        options.push(option(ALLOW_IN_CHAT, label, PermissionKind::AllowAlways));
-    }
-    options.push(option(DENY, "Deny".into(), PermissionKind::RejectOnce));
-    options
+    vec![
+        option(ALLOW, "Allow", PermissionKind::AllowOnce),
+        option(DENY, "Deny", PermissionKind::RejectOnce),
+    ]
 }
 
 fn questions(input: &Value) -> Questions {
