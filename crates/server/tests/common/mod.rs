@@ -187,9 +187,13 @@ impl TestServer {
             found.extend(below.map(|(id, ..)| *id));
             next += 1;
         }
-        assert!(found.len() > 1, "the agent is not running");
-        let killed = Program::new("kill").arg("-9").args(&found[1..]).status();
-        assert!(killed.unwrap().success());
+        let kill = |id: &str| Program::new("kill").args(["-9", id]).output().unwrap();
+        let agent = found.get(1).expect("the agent is not running");
+        assert!(kill(agent).status.success());
+        // Some of these can have ended by themselves by now.
+        for id in &found[2..] {
+            kill(id);
+        }
     }
 
     pub fn command_line(&self, arguments: &[&str]) -> Option<String> {
