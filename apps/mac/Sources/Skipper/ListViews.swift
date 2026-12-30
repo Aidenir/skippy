@@ -78,7 +78,10 @@ struct AllChatsView: View {
 
     private var chats: [Chat] {
         session.overview.chats.values
-            .filter { search.isEmpty || $0.name.localizedStandardContains(search) }
+            .filter {
+                search.isEmpty
+                    || session.overview.name(of: $0).localizedStandardContains(search)
+            }
             .sorted { $0.updatedAt > $1.updatedAt }
     }
 
