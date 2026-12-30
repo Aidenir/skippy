@@ -42,6 +42,7 @@ pub struct TestServer {
     delay_ms: u32,
     /// Replaces the environment of the server and its agents.
     environment: Option<Vec<(String, String)>>,
+    linear_url: Option<String>,
 }
 
 impl TestServer {
@@ -77,7 +78,16 @@ impl TestServer {
             process: None,
             delay_ms,
             environment,
+            linear_url: None,
         };
+        server.restart();
+        server
+    }
+
+    /// With this address instead of Linear's.
+    pub fn start_with_linear(url: &str) -> Self {
+        let mut server = Self::start(5);
+        server.linear_url = Some(url.to_owned());
         server.restart();
         server
     }
@@ -107,6 +117,9 @@ impl TestServer {
             program.args(["run", "--claude"]).arg(claude);
         } else {
             program.arg("run");
+        }
+        if let Some(url) = &self.linear_url {
+            program.args(["--linear-url", url]);
         }
         let process = program
             .arg("--data-dir")
@@ -388,6 +401,8 @@ pub struct App {
     pub tasks: BTreeMap<TaskId, ProjectTask>,
     pub worktrees: BTreeMap<WorktreeId, Worktree>,
     pub pull_requests: BTreeMap<PullRequestId, PullRequest>,
+    pub tickets: BTreeMap<TicketId, Ticket>,
+    pub services: Vec<Service>,
 }
 
 impl App {
@@ -405,6 +420,8 @@ impl App {
                 self.tasks = by_id(snapshot.tasks, |task| task.id.clone());
                 self.worktrees = by_id(snapshot.worktrees, |worktree| worktree.id.clone());
                 self.pull_requests = by_id(snapshot.pull_requests, |pull| pull.id.clone());
+                self.tickets = by_id(snapshot.tickets, |ticket| ticket.id.clone());
+                self.services = snapshot.services;
             }
             ServerMessage::Event(event) => {
                 let cursor = self.cursor.as_mut().unwrap();
@@ -464,6 +481,13 @@ impl App {
             }
             Change::PullRequest(pull) => {
                 self.pull_requests.insert(pull.id.clone(), pull);
+            }
+            Change::Ticket(ticket) => {
+                self.tickets.insert(ticket.id.clone(), ticket);
+            }
+            Change::Service(service) => {
+                self.services.retain(|other| other.id != service.id);
+                self.services.push(service);
             }
             // No test looks at these yet.
             _ => {}

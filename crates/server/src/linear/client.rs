@@ -19,6 +19,7 @@ const USUAL_WAIT: Duration = Duration::from_secs(5 * 60);
 const LONGEST_WAIT: Duration = Duration::from_secs(60 * 60);
 
 /// A connection to one Linear workspace, as the user the key belongs to.
+#[derive(Clone)]
 pub struct Linear {
     http: Client,
     endpoint: String,

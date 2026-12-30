@@ -1,0 +1,385 @@
+//! Projects that start from a ticket, with the whole server.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use skipper_protocol::*;
+use skipper_server::linear::Keys;
+use skipper_server::linear_service::LinearService;
+use skipper_server::paths::DataDir;
+use skipper_server::store::{Store, now};
+use skipper_server::tasks::NewTask;
+
+use crate::common::{App, Client, PATIENCE, TestDevice, TestServer};
+use crate::stand_in::{KEY, StandIn, Trouble};
+
+struct Setting {
+    stand_in: StandIn,
+    server: TestServer,
+    device: TestDevice,
+    client: Client,
+}
+
+fn id(id: &str) -> TicketId {
+    TicketId(id.into())
+}
+
+/// Waits for something in the stand-in.
+async fn soon(is_so: impl Fn() -> bool) {
+    let wait = async {
+        while !is_so() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(PATIENCE, wait).await.unwrap();
+}
+
+impl Setting {
+    async fn new() -> Self {
+        let stand_in = StandIn::start().await;
+        let server = TestServer::start_with_linear(&stand_in.url);
+        let device = server.pair().await;
+        let client = server.connect(&device, App::default()).await;
+        Self {
+            stand_in,
+            server,
+            device,
+            client,
+        }
+    }
+
+    async fn connected() -> Self {
+        let mut setting = Self::new().await;
+        assert_eq!(setting.connect(KEY).await, CommandOutcome::Done);
+        setting
+    }
+
+    async fn connect(&mut self, key: &str) -> CommandOutcome {
+        let connect = ConnectLinear {
+            api_key: Secret(key.into()),
+        };
+        let connect = Command::ConnectLinear(connect);
+        self.client.command(connect).await
+    }
+
+    async fn find(&mut self, text: &str) -> QueryOutcome {
+        let query = FindTicketsQuery {
+            text: text.into(),
+            limit: 10,
+        };
+        self.client.query(Query::FindTickets(query)).await
+    }
+
+    fn linear(&self) -> Service {
+        let mut services = self.client.app.services.iter();
+        services
+            .find(|service| service.id == ServiceId::Linear)
+            .unwrap()
+            .clone()
+    }
+
+    async fn linear_becomes(&mut self, state: ServiceState) {
+        let is_so = |app: &App| {
+            let mut services = app.services.iter();
+            services.any(|service| service.id == ServiceId::Linear && service.state == state)
+        };
+        self.client.until(is_so).await;
+    }
+
+    async fn project_from(&mut self, ticket: &str) -> ProjectId {
+        let create = Command::CreateProject(CreateProject {
+            title: None,
+            agent_id: AgentId("fake".into()),
+            ticket_id: Some(id(ticket)),
+            repository_folders: vec![],
+        });
+        match self.client.command(create).await {
+            CommandOutcome::ProjectCreated(created) => created.project_id,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn task(&mut self, ticket: &str) -> ProjectTask {
+        let ticket = Some(id(ticket));
+        let find = |app: &App| {
+            let mut tasks = app.tasks.values();
+            tasks.find(|task| task.ticket_id == ticket).cloned()
+        };
+        self.client.until(|app| find(app).is_some()).await;
+        find(&self.client.app).unwrap()
+    }
+
+    async fn work_on(&mut self, ticket: &str) -> ChatId {
+        let start = StartTask {
+            task_id: self.task(ticket).await.id,
+            agent_id: None,
+        };
+        match self.client.command(Command::StartTask(start)).await {
+            CommandOutcome::ChatCreated(created) => created.chat_id,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn finish(&mut self, ticket: &str) {
+        let close = CloseTask {
+            task_id: self.task(ticket).await.id,
+            closed: Some(TaskClosure::Done),
+        };
+        let outcome = self.client.command(Command::CloseTask(close)).await;
+        assert_eq!(outcome, CommandOutcome::Done);
+    }
+
+    async fn becomes(&self, ticket: &str, state: &str) {
+        soon(|| self.stand_in.state(ticket) == state).await;
+    }
+
+    /// A new start reads every ticket again.
+    async fn restart(&mut self) {
+        self.server.restart();
+        self.client = self.server.connect(&self.device, App::default()).await;
+    }
+}
+
+#[tokio::test]
+async fn an_app_can_connect_linear_and_look_for_tickets() {
+    let mut setting = Setting::new().await;
+    setting.stand_in.add("one", None);
+    setting.stand_in.add("two", None);
+    setting.stand_in.give_away("two");
+    let wrong_state = |outcome| match outcome {
+        QueryOutcome::Failed(failure) => failure.reason == FailureReason::WrongState,
+        _ => false,
+    };
+    assert!(wrong_state(setting.find("").await));
+
+    let CommandOutcome::Failed(failure) = setting.connect("wrong").await else {
+        panic!("a wrong key worked");
+    };
+    assert_eq!(failure.reason, FailureReason::Invalid);
+    setting.linear_becomes(ServiceState::SignedOut).await;
+
+    assert_eq!(setting.connect(KEY).await, CommandOutcome::Done);
+    assert_eq!(setting.linear().state, ServiceState::Connected);
+    assert_eq!(setting.linear().account.as_deref(), Some("Kim (Acme)"));
+
+    let keys = |outcome| match outcome {
+        QueryOutcome::Tickets(found) => {
+            let keys = found.tickets.into_iter().map(|ticket| ticket.key);
+            keys.collect::<Vec<_>>()
+        }
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(keys(setting.find("").await), ["ABC-1"]);
+    assert_eq!(keys(setting.find("title two").await), ["ABC-2"]);
+    assert_eq!(keys(setting.find("abc-2").await), ["ABC-2"]);
+    assert!(keys(setting.find("nothing like it").await).is_empty());
+
+    let outcome = setting.client.command(Command::DisconnectLinear).await;
+    assert_eq!(outcome, CommandOutcome::Done);
+    assert_eq!(setting.linear().state, ServiceState::SignedOut);
+    assert!(wrong_state(setting.find("").await));
+
+    // The key went to Linear and into its own file, which is gone again.
+    setting.server.kill();
+    for file in std::fs::read_dir(setting.server.data_dir()).unwrap() {
+        let path = file.unwrap().path();
+        if path.is_file() {
+            let bytes = std::fs::read(&path).unwrap();
+            let has_key = bytes.windows(KEY.len()).any(|part| part == KEY.as_bytes());
+            assert!(!has_key, "{path:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_project_follows_its_ticket() {
+    let mut setting = Setting::connected().await;
+    let stand_in = setting.stand_in.clone();
+    stand_in.add("top", None);
+    stand_in.add("one", Some("top"));
+    stand_in.add("deep", Some("one"));
+    stand_in.add("theirs", Some("top"));
+    stand_in.give_away("theirs");
+    stand_in.change("deep", now(), |issue| {
+        issue["description"] = "Make it blue".into();
+    });
+
+    let project = setting.project_from("top").await;
+    let deep = setting.task("deep").await;
+    let one = setting.task("one").await;
+    let theirs = setting.task("theirs").await;
+    assert_eq!(deep.parent_id, Some(one.id));
+    assert_eq!((one.parent_id, theirs.parent_id), (None, None));
+    assert_eq!(one.title, "Title of one");
+    assert_eq!(setting.client.app.tasks.len(), 3);
+    assert_eq!(setting.client.app.projects[&project].title, "Title of top");
+    // Reading alone changes nothing in Linear.
+    assert_eq!(stand_in.count("SetState"), 0);
+
+    let chat = setting.work_on("deep").await;
+    for ticket in ["deep", "one", "top"] {
+        setting.becomes(ticket, "progress").await;
+    }
+    setting.client.until_idle(&chat).await;
+    let items = setting.client.stored_items(&chat).await;
+    let ItemContent::UserMessage(first) = &items[0].content else {
+        panic!("{items:?}");
+    };
+    assert!(first.text.contains("ABC-3"), "{}", first.text);
+    assert!(first.text.contains("<ticket>\nMake it blue\n</ticket>"));
+
+    // The user moves one back, and more work on it does not undo that.
+    stand_in.move_to("one", "todo", now());
+    setting.client.say(&chat, "Go on").await;
+    setting.client.until_idle(&chat).await;
+    setting.work_on("theirs").await;
+    setting.finish("deep").await;
+    setting.becomes("deep", "done").await;
+    assert_eq!(stand_in.state("one"), "todo");
+    assert_eq!(stand_in.state("theirs"), "todo");
+    assert_eq!(stand_in.state("top"), "progress");
+}
+
+#[tokio::test]
+async fn what_changes_in_linear_reaches_the_project() {
+    let mut setting = Setting::connected().await;
+    let stand_in = setting.stand_in.clone();
+    stand_in.add("only", None);
+    setting.project_from("only").await;
+    let only = setting.task("only").await;
+    assert_eq!(only.parent_id, None);
+
+    stand_in.add("new", Some("only"));
+    stand_in.move_to("only", "done", now());
+    setting.restart().await;
+    let new = setting.task("new").await;
+    assert_eq!(new.parent_id, Some(only.id.clone()));
+    let is_done = |app: &App| app.tasks[&only.id].status == TaskStatus::Done;
+    setting.client.until(is_done).await;
+
+    stand_in.delete("new");
+    setting.restart().await;
+    let is_gone = |app: &App| app.tickets[&id("new")].archived;
+    setting.client.until(is_gone).await;
+    assert_eq!(setting.client.app.tasks.len(), 2);
+}
+
+#[tokio::test]
+async fn a_second_project_can_use_the_same_ticket() {
+    let mut setting = Setting::connected().await;
+    setting.stand_in.add("top", None);
+    setting.stand_in.add("one", Some("top"));
+    setting.project_from("top").await;
+    setting.task("one").await;
+    // The ticket is there already, so the tasks come with the project.
+    let second = setting.project_from("top").await;
+    let app = &setting.client.app;
+    let tasks = app.tasks.values().filter(|task| task.project_id == second);
+    assert_eq!(tasks.count(), 1);
+    assert_eq!(app.projects[&second].title, "Title of top");
+}
+
+#[tokio::test]
+async fn a_lost_connection_only_delays() {
+    let mut setting = Setting::connected().await;
+    setting.stand_in.add("one", None);
+    setting.stand_in.trouble(&[Trouble::HangUp; 5]);
+    setting.project_from("one").await;
+    setting.linear_becomes(ServiceState::Unreachable).await;
+    setting.stand_in.world().troubles.clear();
+    setting.restart().await;
+    setting.task("one").await;
+
+    setting.stand_in.trouble(&[Trouble::HangUp; 5]);
+    setting.work_on("one").await;
+    setting.linear_becomes(ServiceState::Unreachable).await;
+    assert_eq!(setting.stand_in.state("one"), "todo");
+    setting.stand_in.world().troubles.clear();
+    setting.restart().await;
+    setting.becomes("one", "progress").await;
+}
+
+#[tokio::test]
+async fn a_ticket_that_cannot_be_read_stops_nothing() {
+    let mut setting = Setting::connected().await;
+    setting.stand_in.add("one", None);
+    setting.project_from("missing").await;
+    setting.project_from("one").await;
+    setting.task("one").await;
+    assert_eq!(setting.linear().state, ServiceState::Connected);
+}
+
+/// Pull requests are read by another part of the server, so this does its work.
+#[tokio::test]
+async fn pull_requests_show_up_on_the_ticket() {
+    let stand_in = StandIn::start().await;
+    stand_in.add("one", None);
+    let folder = tempfile::tempdir().unwrap();
+    let dir = DataDir::open(folder.path().join("data")).unwrap();
+    let store = Arc::new(Store::open(&dir.database()).unwrap());
+    let linear = LinearService::new(store.clone(), Keys::new(&dir), stand_in.url.clone());
+    let outcome = linear.connect(&Secret(KEY.into())).await.unwrap();
+    assert_eq!(outcome, CommandOutcome::Done);
+    let running = tokio::spawn(async move { linear.run().await });
+
+    let project = Project {
+        id: ProjectId("project".into()),
+        title: String::new(),
+        chat_id: ChatId("chat".into()),
+        agent_id: AgentId("fake".into()),
+        repository_ids: vec![],
+        ticket_id: None,
+        pinned: false,
+        archived: false,
+        created_at: 1,
+        updated_at: 1,
+    };
+    let repository = GitHubRepository {
+        host: "github.com".into(),
+        name: "acme/app".into(),
+    };
+    let mut pull = store
+        .write(|tx| {
+            tx.put_project(&project)?;
+            let new = NewTask {
+                title: "One".into(),
+                ticket_id: Some(id("one")),
+                ..NewTask::default()
+            };
+            let task = tx.add_task(&project.id, new)?;
+            tx.link_pull_request(&task, repository, 7)
+        })
+        .unwrap();
+    soon(|| stand_in.state("one") == "review").await;
+    // The link waits for the title.
+    assert!(stand_in.links("one").is_empty());
+
+    pull.details = Some(details(PullRequestState::Open));
+    store.write(|tx| tx.put_pull_request(&pull)).unwrap();
+    soon(|| !stand_in.links("one").is_empty()).await;
+    let links = stand_in.links("one");
+    assert_eq!(links[0]["url"], "https://github.com/acme/app/pull/7");
+    assert_eq!(links[0]["title"], "Make it blue");
+
+    pull.details = Some(details(PullRequestState::Merged));
+    store.write(|tx| tx.put_pull_request(&pull)).unwrap();
+    soon(|| stand_in.state("one") == "done").await;
+    assert_eq!(stand_in.links("one").len(), 1);
+    running.abort();
+}
+
+fn details(state: PullRequestState) -> PullRequestDetails {
+    PullRequestDetails {
+        title: "Make it blue".into(),
+        state,
+        draft: false,
+        branch: "blue".into(),
+        target_branch: "main".into(),
+        commit: "abc".into(),
+        checks: vec![],
+        open_comments: vec![],
+        blockers: vec![],
+        merge_methods: vec![],
+        default_merge_method: None,
+    }
+}

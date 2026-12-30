@@ -441,6 +441,19 @@ impl Tx<'_> {
                 repository.name, repository.folder
             ));
         }
+        if chat.task_id.is_none()
+            && let Some(ticket) = &project.ticket_id
+        {
+            instructions.push_str(&match self.ticket_for_agent(ticket)? {
+                Some(ticket) => format!(
+                    "\nThe project is about a ticket, and each of its subtickets is a task \
+                     already. If it has none, the ticket itself is the task. The ticket is {ticket}\n"
+                ),
+                None => "\nThe project is about a ticket in Linear that Skipper has not read \
+                         yet. Its subtickets become tasks by themselves.\n"
+                    .to_owned(),
+            });
+        }
         let key = self.create_tools_key(session)?;
         Ok(Some(ProjectStart {
             instructions,

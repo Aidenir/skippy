@@ -13,6 +13,7 @@ use skipper_server::driver::Drivers;
 use skipper_server::fake_driver::FakeDriver;
 use skipper_server::identity::Identity;
 use skipper_server::linear::{ENDPOINT, Key, Keys, Linear};
+use skipper_server::linear_service::LinearService;
 use skipper_server::link::Holders;
 use skipper_server::listener::{check_address, listen};
 use skipper_server::paths::DataDir;
@@ -51,6 +52,9 @@ enum Action {
         /// Offer fake agents, for development. Give the path of skipper-fake-agent.
         #[arg(long)]
         fake_agent: Option<PathBuf>,
+        /// Another address than Linear's, for development.
+        #[arg(long, default_value = ENDPOINT, hide = true)]
+        linear_url: String,
     },
     /// Show a link that pairs one device within five minutes.
     Pair {
@@ -111,7 +115,9 @@ fn main() -> Result<()> {
             name,
             claude,
             fake_agent,
-        } => tokio::runtime::Runtime::new()?.block_on(run(dir, listen, name, claude, fake_agent)),
+            linear_url,
+        } => tokio::runtime::Runtime::new()?
+            .block_on(run(dir, listen, name, claude, fake_agent, linear_url)),
         Action::Pair { address } => pair(&dir, address),
         Action::Devices => {
             for device in Store::open(&dir.database())?.read(|tx| tx.devices(None))? {
@@ -137,13 +143,14 @@ async fn run(
     name: Option<String>,
     claude: Option<PathBuf>,
     fake_agent: Option<PathBuf>,
+    linear_url: String,
 ) -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .with_writer(std::io::stderr)
         .init();
     let _lock = dir.lock()?;
-    let store = Store::open(&dir.database())?;
+    let store = Arc::new(Store::open(&dir.database())?);
     let identity = Arc::new(Identity::load_or_create(&dir)?);
 
     let mut listeners = Vec::new();
@@ -185,6 +192,7 @@ async fn run(
         }
     }
     let server = Arc::new(Server {
+        linear: LinearService::new(store.clone(), Keys::new(&dir), linear_url),
         store,
         dir,
         drivers,
@@ -203,6 +211,8 @@ async fn run(
     server.resume_all()?;
     tokio::spawn(back_up_daily(server.clone()));
     tokio::spawn(look_after_worktrees(server.clone()));
+    let linear = server.clone();
+    tokio::spawn(async move { linear.linear.run().await });
 
     let mut terminate = signal(SignalKind::terminate())?;
     tokio::select! {

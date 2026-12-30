@@ -1,10 +1,12 @@
 //! Keeps Skipper's copy of the tickets and Linear the same.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use anyhow::Result;
+use serde::{Deserialize, Serialize};
 use skipper_protocol::Timestamp;
-use tokio::sync::Notify;
+use tokio::sync::{Mutex, Notify};
 use tokio::time::Instant;
 use tracing::{error, info, warn};
 
@@ -14,6 +16,9 @@ use super::{Account, Keys, Linear, LinearError, Outcome, OwnState, Stage, Ticket
 pub trait Tickets: Send + Sync {
     /// Every ticket that belongs to a project.
     fn known(&self) -> Result<Vec<Known>>;
+
+    /// Ids of tickets that a project needs, but that were never saved.
+    fn unread(&self) -> Result<Vec<String>>;
 
     /// How far changes were read, from the last `save`.
     fn read_until(&self) -> Result<Option<Timestamp>>;
@@ -31,7 +36,8 @@ pub trait Tickets: Send + Sync {
     fn connection(&self, connection: Connection) -> Result<()>;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Known {
     pub ticket: Ticket,
     /// The state Skipper gave it, for as long as it has that state.
@@ -58,7 +64,8 @@ pub struct Write {
     pub action: Action,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Action {
     Stage(Stage),
     PullRequest { url: String, title: String },
@@ -118,29 +125,61 @@ const OVERLAP: Timestamp = 5 * 60 * 1000;
 
 pub struct Syncer<T> {
     pub tickets: T,
-    pub keys: Keys,
-    pub endpoint: String,
-    pub pace: Pace,
-    /// Notified when there is something to write, or a new key.
+    keys: Keys,
+    endpoint: String,
+    pace: Pace,
+    /// Notified when there is something to read or write, or a new key.
     pub wake: Notify,
+    link: Mutex<Option<Link>>,
 }
 
 /// What the loop remembers. Losing it with a restart only costs a few requests.
 #[derive(Default)]
 struct Memory {
-    link: Option<Link>,
+    account: Option<Account>,
     shown: Option<Connection>,
     last_read: Option<Instant>,
     last_read_all: Option<Instant>,
+    /// Unread tickets that Linear did not give. They are tried again when all are read.
+    refused: BTreeSet<String>,
 }
 
-struct Link {
-    account: Account,
+/// The connection to one account.
+#[derive(Clone)]
+pub struct Link {
+    pub account: Account,
     /// Nothing if the key does not work.
-    client: Option<Linear>,
+    pub client: Option<Linear>,
 }
 
 impl<T: Tickets> Syncer<T> {
+    pub fn new(tickets: T, keys: Keys, endpoint: String, pace: Pace) -> Self {
+        Self {
+            tickets,
+            keys,
+            endpoint,
+            pace,
+            wake: Notify::new(),
+            link: Mutex::new(None),
+        }
+    }
+
+    /// The connection to use now. Nothing if there is no account.
+    pub async fn link(&self) -> Result<Option<Link>> {
+        let mut link = self.link.lock().await;
+        let Some(account) = self.keys.account()? else {
+            *link = None;
+            return Ok(None);
+        };
+        if link.as_ref().map(|link| &link.account) != Some(&account) {
+            *link = Some(Link {
+                client: self.open().await?,
+                account,
+            });
+        }
+        Ok(link.clone())
+    }
+
     /// Runs until it is dropped.
     pub async fn run(&self) {
         let mut memory = Memory::default();
@@ -185,32 +224,30 @@ impl<T: Tickets> Syncer<T> {
 
     /// Writes and reads what is due. Errors are only those of this machine.
     async fn round(&self, memory: &mut Memory) -> Result<Connection> {
-        let Some(account) = self.keys.account()? else {
+        let link = self.link().await?;
+        let account = link.as_ref().map(|link| link.account.clone());
+        if memory.account != account {
             *memory = Memory {
-                shown: memory.shown.take(),
-                ..Memory::default()
-            };
-            return Ok(Connection::NotConnected);
-        };
-        if memory.link.as_ref().map(|link| &link.account) != Some(&account) {
-            *memory = Memory {
-                link: Some(Link {
-                    client: self.open().await?,
-                    account: account.clone(),
-                }),
+                account,
                 shown: memory.shown.take(),
                 ..Memory::default()
             };
         }
-        let Some(link) = &mut memory.link else {
+        let Some(Link { account, client }) = link else {
             return Ok(Connection::NotConnected);
         };
-        let Some(client) = &link.client else {
+        let Some(client) = &client else {
             return Ok(Connection::NeedsKey(account));
         };
 
         let mut result = self.write_all(client).await?;
         let is_due = |last: Option<Instant>, every| last.is_none_or(|at| at.elapsed() >= every);
+        if result.is_ok() {
+            if is_due(memory.last_read_all, self.pace.read_all) {
+                memory.refused.clear();
+            }
+            result = self.read_new(client, &mut memory.refused).await?;
+        }
         if result.is_ok() && is_due(memory.last_read, self.pace.read) {
             let everything = is_due(memory.last_read_all, self.pace.read_all);
             result = self.read(client, everything).await?;
@@ -224,7 +261,10 @@ impl<T: Tickets> Syncer<T> {
         Ok(match result {
             Ok(()) => Connection::Connected(account),
             Err(LinearError::BadKey) => {
-                link.client = None;
+                let mut link = self.link.lock().await;
+                if let Some(link) = link.as_mut().filter(|link| link.account == account) {
+                    link.client = None;
+                }
                 Connection::NeedsKey(account)
             }
             Err(why) => Connection::Waiting { account, why },
@@ -283,6 +323,38 @@ impl<T: Tickets> Syncer<T> {
                 }
             });
             self.tickets.finish(write, written.outcome, ticket)?;
+        }
+        Ok(Ok(()))
+    }
+
+    /// Reads tickets that a project started to use, with everything below them.
+    async fn read_new(
+        &self,
+        linear: &Linear,
+        refused: &mut BTreeSet<String>,
+    ) -> Result<Result<(), LinearError>> {
+        for id in self.tickets.unread()? {
+            if refused.contains(&id) {
+                continue;
+            }
+            let found = match linear.changes(std::slice::from_ref(&id), None).await {
+                Ok(found) => found,
+                Err(LinearError::Refused(why)) => {
+                    warn!("Linear refused a ticket: {why}");
+                    Vec::new()
+                }
+                Err(error) => return Ok(Err(error)),
+            };
+            if !found.iter().any(|ticket| ticket.id == id) {
+                refused.insert(id);
+                continue;
+            }
+            self.tickets.save(Changes {
+                changed: found.into_iter().map(|ticket| seen(ticket, None)).collect(),
+                gone: Vec::new(),
+                // Other tickets may have older changes that were not read yet.
+                read_until: self.tickets.read_until()?,
+            })?;
         }
         Ok(Ok(()))
     }

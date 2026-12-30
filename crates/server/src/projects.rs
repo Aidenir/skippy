@@ -136,6 +136,12 @@ impl Tx<'_> {
         chat.id = chat_id.clone();
         chat.project_id = Some(id.clone());
         self.put_chat(&chat)?;
+        // If the ticket has not been read yet, its tasks come when it has.
+        if let Some(ticket) = &project.ticket_id
+            && self.ticket(ticket)?.is_some()
+        {
+            self.add_ticket_tasks(&project, true)?;
+        }
         Ok(CommandOutcome::ProjectCreated(ProjectCreated {
             project_id: id,
             chat_id,

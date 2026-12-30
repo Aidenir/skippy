@@ -15,6 +15,7 @@ use crate::agent_events::Session;
 use crate::driver::{Driver, Drivers, Start};
 use crate::holder::{FromHolder, HolderFiles, ToHolder};
 use crate::identity::write_private;
+use crate::linear_service::LinearService;
 use crate::link::{Holders, Link, ending, read_lines};
 use crate::paths::{DataDir, create_private_dir};
 use crate::store::Store;
@@ -25,11 +26,12 @@ const RETRY: Duration = Duration::from_secs(5);
 
 /// Everything the parts of a server share.
 pub struct Server {
-    pub store: Store,
+    pub store: Arc<Store>,
     pub dir: DataDir,
     pub drivers: Drivers,
     pub holders: Holders,
     pub runners: Runners,
+    pub linear: LinearService,
 }
 
 #[derive(Default)]

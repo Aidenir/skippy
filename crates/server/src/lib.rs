@@ -15,6 +15,7 @@ pub mod github;
 pub mod holder;
 pub mod identity;
 pub mod linear;
+pub mod linear_service;
 pub mod link;
 pub mod listener;
 pub mod paths;
