@@ -47,10 +47,12 @@ public actor FakeServer {
     public static let agents = [
         Agent(
             id: "claude", name: "Claude",
-            abilities: AgentAbilities(interrupt: true, steer: false, resume: true)),
+            abilities: AgentAbilities(interrupt: true, steer: false, resume: true, attachments: false,
+                editWaiting: false, planFirst: false, access: [.folder])),
         Agent(
             id: "codex", name: "Codex",
-            abilities: AgentAbilities(interrupt: true, steer: false, resume: true)),
+            abilities: AgentAbilities(interrupt: true, steer: false, resume: true, attachments: false,
+                editWaiting: false, planFirst: false, access: [.folder])),
     ]
 
     public init(name: String, fingerprint: String, pace: Duration = .milliseconds(60)) {
@@ -165,8 +167,8 @@ public actor FakeServer {
                         openRequests: requests.values.filter { $0.state == .open },
                         openDecisions: [], runningWork: [],
                         projects: [], repositories: [], tasks: [], tickets: [], pullRequests: [],
-                        worktrees: [], terminals: [], planLimits: [], services: [],
-                        settings: ServerSettings(startFolder: nil, defaultAgentId: nil))))
+                        worktrees: [], terminals: [], planLimits: [], webPages: [], services: [],
+                        settings: ServerSettings(startFolder: nil, defaultAgentId: nil, agentDefaults: []))))
         }
         send(.caughtUp)
     }
@@ -197,12 +199,14 @@ public actor FakeServer {
                             pairedAt: paired.device.pairedAt, lastUsedAt: nil,
                             isThisDevice: paired.device.id == deviceId)
                     }))
-        case .findTickets, .findFolders, .changedFiles, .fileChange, .search: return .failed(Self.notYet)
+        case .findTickets, .findFolders, .findFiles, .agentOptions, .attachment, .changedFiles, .fileChange, .search: return .failed(Self.notYet)
         }
     }
 
     // MARK: Commands
 
+    private static let settings = ChatSettings(
+        model: nil, effort: nil, access: .folder, planFirst: false)
     private static let noChat = Failure(reason: .notFound, message: "That chat does not exist.")
     private static let notYet = Failure(
         reason: .unsupported, message: "The example server cannot do that yet.")
@@ -226,7 +230,7 @@ public actor FakeServer {
             guard chats[message.chatId] != nil else { return .failed(Self.noChat) }
             let item = addItem(
                 to: message.chatId, turnId: nil,
-                .userMessage(UserMessage(text: message.text, sender: .user, delivery: .waiting)))
+                .userMessage(UserMessage(text: message.text, attachments: [], sender: .user, delivery: .waiting)))
             startWorking(in: message.chatId)
             return .messageSaved(MessageSaved(itemId: item.id))
         case .interrupt(let interrupt):
@@ -292,7 +296,7 @@ public actor FakeServer {
             Item(
                 id: next.id, chatId: chatId, turnId: turn.id, parentId: nil, position: position,
                 createdAt: next.createdAt,
-                content: .userMessage(UserMessage(text: message.text, sender: .user, delivery: .delivered))))
+                content: .userMessage(UserMessage(text: message.text, attachments: [], sender: .user, delivery: .delivered))))
         work[chatId] = Task { await reply(to: message.text, in: turn) }
     }
 
@@ -414,7 +418,7 @@ public actor FakeServer {
         set(
             Chat(
                 id: id, projectId: nil, taskId: nil, title: title, agentId: agentId,
-                nextAgentId: nil, folder: folder, status: .idle, archived: false, context: context,
+                nextAgentId: nil, settings: Self.settings, folder: folder, status: .idle, archived: false, context: context,
                 createdAt: updatedAt ?? now,
                 updatedAt: updatedAt ?? now))
         return id
@@ -460,7 +464,7 @@ extension Chat {
     ) -> Chat {
         Chat(
             id: id, projectId: projectId, taskId: taskId, title: title ?? self.title,
-            agentId: agentId, nextAgentId: nextAgentId, folder: folder, status: status ?? self.status,
+            agentId: agentId, nextAgentId: nextAgentId, settings: settings, folder: folder, status: status ?? self.status,
             archived: archived ?? self.archived, context: context, createdAt: createdAt, updatedAt: updatedAt)
     }
 }

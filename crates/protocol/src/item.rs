@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
-use crate::{AgentId, ChatId, ItemId, Timestamp, TurnId};
+use crate::{AgentId, Attachment, ChatId, ItemId, Timestamp, TurnId};
 
 /// One entry in a chat.
 #[typeshare]
@@ -44,6 +44,7 @@ pub enum ItemContent {
 #[serde(rename_all = "camelCase")]
 pub struct UserMessage {
     pub text: String,
+    pub attachments: Vec<Attachment>,
     pub sender: Sender,
     pub delivery: Delivery,
 }

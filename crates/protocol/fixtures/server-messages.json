@@ -26,7 +26,15 @@
           "abilities": {
             "interrupt": true,
             "steer": false,
-            "resume": true
+            "resume": true,
+            "attachments": true,
+            "editWaiting": true,
+            "planFirst": true,
+            "access": [
+              "ask",
+              "folder",
+              "full"
+            ]
           }
         }
       ]
@@ -53,6 +61,12 @@
           "title": "Fix the login page",
           "agentId": "fake",
           "nextAgentId": "other",
+          "settings": {
+            "model": "large",
+            "effort": "high",
+            "access": "ask",
+            "planFirst": true
+          },
           "folder": "/work/example",
           "status": "needsYou",
           "archived": false,
@@ -216,7 +230,9 @@
             "host": "github.com",
             "name": "example/website"
           },
-          "trust": "trusted"
+          "trust": "trusted",
+          "setup": "npm install",
+          "suggestedSetup": "npm ci"
         }
       ],
       "tasks": [
@@ -280,6 +296,9 @@
           "state": {
             "type": "ready"
           },
+          "setup": {
+            "type": "done"
+          },
           "createdAt": 1800000000000
         }
       ],
@@ -324,6 +343,18 @@
           "readAt": 1800000000000
         }
       ],
+      "webPages": [
+        {
+          "id": "web-page-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "chatId": "chat-1",
+          "terminalId": null,
+          "port": 3000,
+          "onlyLocal": true,
+          "open": true
+        }
+      ],
       "services": [
         {
           "id": "linear",
@@ -335,7 +366,8 @@
       ],
       "settings": {
         "startFolder": null,
-        "defaultAgentId": null
+        "defaultAgentId": null,
+        "agentDefaults": []
       }
     }
   },
@@ -363,6 +395,12 @@
           "title": "Fix the login page",
           "agentId": "fake",
           "nextAgentId": "other",
+          "settings": {
+            "model": "large",
+            "effort": "high",
+            "access": "ask",
+            "planFirst": true
+          },
           "folder": "/work/example",
           "status": "idle",
           "archived": false,
@@ -563,6 +601,54 @@
       "seq": 48,
       "at": 1800000000000,
       "change": {
+        "type": "request",
+        "data": {
+          "id": "request-1",
+          "chatId": "chat-1",
+          "turnId": "turn-1",
+          "subagentId": "item-5",
+          "toolCallId": "item-3",
+          "createdAt": 1800000000000,
+          "content": {
+            "type": "plan",
+            "data": {
+              "text": "1. Add the form"
+            }
+          },
+          "state": {
+            "type": "answered",
+            "data": {
+              "type": "plan",
+              "data": {
+                "approved": false,
+                "note": "Use the old form"
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 49,
+      "at": 1800000000000,
+      "change": {
+        "type": "itemRemoved",
+        "data": {
+          "chatId": "chat-1",
+          "itemId": "item-1"
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 50,
+      "at": 1800000000000,
+      "change": {
         "type": "item",
         "data": {
           "id": "item-1",
@@ -575,6 +661,14 @@
             "type": "userMessage",
             "data": {
               "text": "Hej! 👋 \"quotes\" and\nnew lines",
+              "attachments": [
+                {
+                  "id": "attachment-1",
+                  "name": "Screen.png",
+                  "mimeType": "image/png",
+                  "sizeBytes": 8
+                }
+              ],
               "sender": "user",
               "delivery": "waiting"
             }
@@ -586,7 +680,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 49,
+      "seq": 51,
       "at": 1800000000000,
       "change": {
         "type": "item",
@@ -648,7 +742,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 50,
+      "seq": 52,
       "at": 1800000000000,
       "change": {
         "type": "item",
@@ -720,7 +814,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 51,
+      "seq": 53,
       "at": 1800000000000,
       "change": {
         "type": "item",
@@ -750,7 +844,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 52,
+      "seq": 54,
       "at": 1800000000000,
       "change": {
         "type": "item",
@@ -775,7 +869,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 53,
+      "seq": 55,
       "at": 1800000000000,
       "change": {
         "type": "item",
@@ -802,7 +896,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 54,
+      "seq": 56,
       "at": 1800000000000,
       "change": {
         "type": "item",
@@ -827,7 +921,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 55,
+      "seq": 57,
       "at": 1800000000000,
       "change": {
         "type": "item",
@@ -853,7 +947,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 56,
+      "seq": 58,
       "at": 1800000000000,
       "change": {
         "type": "item",
@@ -879,7 +973,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 57,
+      "seq": 59,
       "at": 1800000000000,
       "change": {
         "type": "item",
@@ -894,6 +988,7 @@
             "type": "userMessage",
             "data": {
               "text": "The check Build failed.",
+              "attachments": [],
               "sender": "skipper",
               "delivery": "delivered"
             }
@@ -905,7 +1000,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 58,
+      "seq": 60,
       "at": 1800000000000,
       "change": {
         "type": "item",
@@ -930,7 +1025,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 59,
+      "seq": 61,
       "at": 1800000000000,
       "change": {
         "type": "project",
@@ -956,7 +1051,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 60,
+      "seq": 62,
       "at": 1800000000000,
       "change": {
         "type": "repository",
@@ -968,7 +1063,9 @@
             "host": "github.com",
             "name": "example/website"
           },
-          "trust": "undecided"
+          "trust": "undecided",
+          "setup": "npm install",
+          "suggestedSetup": "npm ci"
         }
       }
     }
@@ -976,7 +1073,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 61,
+      "seq": 63,
       "at": 1800000000000,
       "change": {
         "type": "task",
@@ -999,7 +1096,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 62,
+      "seq": 64,
       "at": 1800000000000,
       "change": {
         "type": "task",
@@ -1022,7 +1119,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 63,
+      "seq": 65,
       "at": 1800000000000,
       "change": {
         "type": "ticket",
@@ -1047,7 +1144,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 64,
+      "seq": 66,
       "at": 1800000000000,
       "change": {
         "type": "pullRequest",
@@ -1108,7 +1205,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 65,
+      "seq": 67,
       "at": 1800000000000,
       "change": {
         "type": "pullRequest",
@@ -1139,7 +1236,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 66,
+      "seq": 68,
       "at": 1800000000000,
       "change": {
         "type": "worktree",
@@ -1153,55 +1250,8 @@
           "state": {
             "type": "creating"
           },
-          "createdAt": 1800000000000
-        }
-      }
-    }
-  },
-  {
-    "type": "event",
-    "data": {
-      "seq": 67,
-      "at": 1800000000000,
-      "change": {
-        "type": "worktree",
-        "data": {
-          "id": "worktree-1",
-          "projectId": "project-1",
-          "taskId": "task-1",
-          "repositoryId": "repository-1",
-          "folder": "/work/trees/website-1",
-          "branch": "add-form",
-          "state": {
-            "type": "kept",
-            "data": {
-              "message": "One commit is not pushed."
-            }
-          },
-          "createdAt": 1800000000000
-        }
-      }
-    }
-  },
-  {
-    "type": "event",
-    "data": {
-      "seq": 68,
-      "at": 1800000000000,
-      "change": {
-        "type": "worktree",
-        "data": {
-          "id": "worktree-1",
-          "projectId": "project-1",
-          "taskId": "task-1",
-          "repositoryId": "repository-1",
-          "folder": "/work/trees/website-1",
-          "branch": "add-form",
-          "state": {
-            "type": "failed",
-            "data": {
-              "message": "The branch exists already."
-            }
+          "setup": {
+            "type": "done"
           },
           "createdAt": 1800000000000
         }
@@ -1223,7 +1273,13 @@
           "folder": "/work/trees/website-1",
           "branch": "add-form",
           "state": {
-            "type": "removed"
+            "type": "kept",
+            "data": {
+              "message": "One commit is not pushed."
+            }
+          },
+          "setup": {
+            "type": "done"
           },
           "createdAt": 1800000000000
         }
@@ -1234,6 +1290,153 @@
     "type": "event",
     "data": {
       "seq": 70,
+      "at": 1800000000000,
+      "change": {
+        "type": "worktree",
+        "data": {
+          "id": "worktree-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "repositoryId": "repository-1",
+          "folder": "/work/trees/website-1",
+          "branch": "add-form",
+          "state": {
+            "type": "failed",
+            "data": {
+              "message": "The branch exists already."
+            }
+          },
+          "setup": {
+            "type": "done"
+          },
+          "createdAt": 1800000000000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 71,
+      "at": 1800000000000,
+      "change": {
+        "type": "worktree",
+        "data": {
+          "id": "worktree-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "repositoryId": "repository-1",
+          "folder": "/work/trees/website-1",
+          "branch": "add-form",
+          "state": {
+            "type": "removed"
+          },
+          "setup": {
+            "type": "done"
+          },
+          "createdAt": 1800000000000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 72,
+      "at": 1800000000000,
+      "change": {
+        "type": "worktree",
+        "data": {
+          "id": "worktree-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "repositoryId": "repository-1",
+          "folder": "/work/trees/website-1",
+          "branch": "add-form",
+          "state": {
+            "type": "ready"
+          },
+          "setup": {
+            "type": "running"
+          },
+          "createdAt": 1800000000000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 73,
+      "at": 1800000000000,
+      "change": {
+        "type": "worktree",
+        "data": {
+          "id": "worktree-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "repositoryId": "repository-1",
+          "folder": "/work/trees/website-1",
+          "branch": "add-form",
+          "state": {
+            "type": "ready"
+          },
+          "setup": {
+            "type": "failed",
+            "data": {
+              "message": "The command ended with code 1.",
+              "output": "npm error\n"
+            }
+          },
+          "createdAt": 1800000000000
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 74,
+      "at": 1800000000000,
+      "change": {
+        "type": "webPage",
+        "data": {
+          "id": "web-page-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "chatId": null,
+          "terminalId": "terminal-1",
+          "port": 3000,
+          "onlyLocal": true,
+          "open": true
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 75,
+      "at": 1800000000000,
+      "change": {
+        "type": "webPage",
+        "data": {
+          "id": "web-page-1",
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "chatId": "chat-1",
+          "terminalId": null,
+          "port": 3000,
+          "onlyLocal": true,
+          "open": false
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 76,
       "at": 1800000000000,
       "change": {
         "type": "terminal",
@@ -1259,7 +1462,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 71,
+      "seq": 77,
       "at": 1800000000000,
       "change": {
         "type": "terminal",
@@ -1282,7 +1485,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 72,
+      "seq": 78,
       "at": 1800000000000,
       "change": {
         "type": "terminal",
@@ -1305,7 +1508,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 73,
+      "seq": 79,
       "at": 1800000000000,
       "change": {
         "type": "planLimits",
@@ -1343,7 +1546,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 74,
+      "seq": 80,
       "at": 1800000000000,
       "change": {
         "type": "planLimits",
@@ -1380,7 +1583,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 75,
+      "seq": 81,
       "at": 1800000000000,
       "change": {
         "type": "pullRequest",
@@ -1430,7 +1633,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 76,
+      "seq": 82,
       "at": 1800000000000,
       "change": {
         "type": "decision",
@@ -1473,7 +1676,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 77,
+      "seq": 83,
       "at": 1800000000000,
       "change": {
         "type": "decision",
@@ -1513,13 +1716,24 @@
   {
     "type": "event",
     "data": {
-      "seq": 78,
+      "seq": 84,
       "at": 1800000000000,
       "change": {
         "type": "settings",
         "data": {
           "startFolder": "/work",
-          "defaultAgentId": "fake"
+          "defaultAgentId": "fake",
+          "agentDefaults": [
+            {
+              "agentId": "fake",
+              "settings": {
+                "model": "large",
+                "effort": "high",
+                "access": "ask",
+                "planFirst": true
+              }
+            }
+          ]
         }
       }
     }
@@ -1527,7 +1741,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 79,
+      "seq": 85,
       "at": 1800000000000,
       "change": {
         "type": "service",
@@ -1544,7 +1758,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 80,
+      "seq": 86,
       "at": 1800000000000,
       "change": {
         "type": "service",
@@ -1688,6 +1902,14 @@
                 "type": "userMessage",
                 "data": {
                   "text": "Hej! 👋 \"quotes\" and\nnew lines",
+                  "attachments": [
+                    {
+                      "id": "attachment-1",
+                      "name": "Screen.png",
+                      "mimeType": "image/png",
+                      "sizeBytes": 8
+                    }
+                  ],
                   "sender": "user",
                   "delivery": "waiting"
                 }
@@ -1917,6 +2139,7 @@
                 "type": "userMessage",
                 "data": {
                   "text": "The check Build failed.",
+                  "attachments": [],
                   "sender": "skipper",
                   "delivery": "delivered"
                 }
@@ -2056,6 +2279,66 @@
               "isRepository": true
             }
           ]
+        }
+      }
+    }
+  },
+  {
+    "type": "queryResult",
+    "data": {
+      "id": "query-1",
+      "outcome": {
+        "type": "files",
+        "data": {
+          "files": [
+            {
+              "path": "src/form.html",
+              "isFolder": false
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "type": "queryResult",
+    "data": {
+      "id": "query-1",
+      "outcome": {
+        "type": "agentOptions",
+        "data": {
+          "models": [
+            {
+              "id": "large",
+              "name": "Large",
+              "description": "For hard work",
+              "effortLevels": [
+                "low",
+                "high"
+              ],
+              "defaultEffort": "low",
+              "isDefault": true
+            }
+          ],
+          "commands": [
+            {
+              "name": "review",
+              "description": "Reads the changes",
+              "argumentHint": "[file]"
+            }
+          ]
+        }
+      }
+    }
+  },
+  {
+    "type": "queryResult",
+    "data": {
+      "id": "query-1",
+      "outcome": {
+        "type": "attachment",
+        "data": {
+          "data": "iVBORw0KGgo="
         }
       }
     }

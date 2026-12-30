@@ -460,6 +460,7 @@ async fn bad_commands_change_nothing() {
             folder: "relative".into(),
         }),
         Command::CreateChat(CreateChat {
+            settings: None,
             agent_id: agent(),
             folder: Some(folder),
             title: None,

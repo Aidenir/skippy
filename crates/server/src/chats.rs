@@ -6,10 +6,10 @@ use std::path::Path;
 use anyhow::Result;
 use rusqlite::params;
 use skipper_protocol::{
-    AgentId, Answer, AnswerRequest, Chat, ChatCreated, ChatId, ChatItems, ChatStatus, Command,
-    CommandCall, CommandOutcome, CreateChat, Delivery, DeviceId, Devices, Failure, FailureReason,
-    Item, ItemContent, ItemId, MessageSaved, Query, QueryOutcome, RequestContent, RequestState,
-    SendMessage, Sender, UserMessage,
+    AgentId, Answer, AnswerRequest, Chat, ChatCreated, ChatId, ChatItems, ChatSettings, ChatStatus,
+    Command, CommandCall, CommandOutcome, CreateChat, Delivery, DeviceId, Devices, Failure,
+    FailureReason, Item, ItemContent, ItemId, MessageSaved, Query, QueryOutcome, RequestContent,
+    RequestState, SendMessage, Sender, UserMessage,
 };
 
 use crate::driver::Drivers;
@@ -120,9 +120,13 @@ impl Tx<'_> {
             }
             Command::AnswerRequest(answer) => self.answer_request(answer, drivers),
             Command::AnswerDecision(command) => Ok((self.answer_decision(command)?, Vec::new())),
-            Command::SwitchAgent(_) | Command::ContinueAutomaticWork(_) => {
-                Ok((not_yet(), Vec::new()))
-            }
+            Command::EditChatSettings(_)
+            | Command::UploadAttachment(_)
+            | Command::EditMessage(_)
+            | Command::RemoveMessage(_)
+            | Command::SetRepositorySetup(_)
+            | Command::SwitchAgent(_)
+            | Command::ContinueAutomaticWork(_) => Ok((not_yet(), Vec::new())),
             Command::RemoveDevice(remove) => {
                 let outcome = if self.remove_device(&remove.device_id)? {
                     CommandOutcome::Done
@@ -167,6 +171,13 @@ impl Tx<'_> {
     ) -> Result<CommandOutcome> {
         if drivers.find(&create.agent_id).is_none() {
             return Ok(no_agent());
+        }
+        if create
+            .settings
+            .as_ref()
+            .is_some_and(|settings| *settings != ChatSettings::default())
+        {
+            return Ok(not_yet());
         }
         let folder;
         if let Some(task_id) = &create.task_id {
@@ -225,6 +236,7 @@ impl Tx<'_> {
             title: title.to_owned(),
             agent_id: agent_id.clone(),
             next_agent_id: None,
+            settings: ChatSettings::default(),
             folder: folder.to_owned(),
             status: ChatStatus::Idle,
             archived: false,
@@ -244,6 +256,9 @@ impl Tx<'_> {
     }
 
     fn save_message(&self, send: &SendMessage) -> Result<CommandOutcome> {
+        if !send.attachments.is_empty() {
+            return Ok(not_yet());
+        }
         let Some(chat) = self.chat(&send.chat_id)? else {
             return Ok(no_chat());
         };
@@ -269,6 +284,7 @@ impl Tx<'_> {
             position: self.next_position(&chat.id)?,
             created_at: self.now,
             content: ItemContent::UserMessage(UserMessage {
+                attachments: Vec::new(),
                 text: text.to_owned(),
                 sender,
                 delivery: Delivery::Waiting,
@@ -394,6 +410,9 @@ impl Tx<'_> {
             Query::FindTickets(query) => self.find_tickets(query),
             // Folders are found without the database.
             Query::FindFolders(_)
+            | Query::FindFiles(_)
+            | Query::AgentOptions(_)
+            | Query::Attachment(_)
             | Query::ChangedFiles(_)
             | Query::FileChange(_)
             | Query::Search(_) => Ok(QueryOutcome::Failed(Failure {

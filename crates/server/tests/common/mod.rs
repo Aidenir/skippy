@@ -563,6 +563,7 @@ impl Client {
 
     pub async fn create_chat(&mut self, server: &TestServer, agent: &str) -> ChatId {
         let create = Command::CreateChat(CreateChat {
+            settings: None,
             agent_id: AgentId(agent.into()),
             folder: Some(server.folder()),
             title: None,
@@ -605,6 +606,7 @@ impl Client {
 
     pub async fn say(&mut self, chat: &ChatId, text: &str) -> ItemId {
         let send = Command::SendMessage(SendMessage {
+            attachments: vec![],
             chat_id: chat.clone(),
             text: text.into(),
         });

@@ -5,6 +5,7 @@
 //! together is described in `docs/protocol.md`.
 
 mod agent;
+mod attachment;
 mod changes;
 mod chat;
 mod command;
@@ -25,9 +26,11 @@ mod task;
 mod terminal;
 mod terminal_frame;
 mod ticket;
+mod web_page;
 mod worktree;
 
 pub use agent::*;
+pub use attachment::*;
 pub use changes::*;
 pub use chat::*;
 pub use command::*;
@@ -48,6 +51,7 @@ pub use task::*;
 pub use terminal::*;
 pub use terminal_frame::*;
 pub use ticket::*;
+pub use web_page::*;
 pub use worktree::*;
 
 /// The newest protocol version this build speaks.

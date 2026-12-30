@@ -272,6 +272,10 @@ impl Tx<'_> {
             trust: known
                 .as_ref()
                 .map_or(RepositoryTrust::Undecided, |known| known.trust),
+            setup: known.as_ref().and_then(|known| known.setup.clone()),
+            suggested_setup: known
+                .as_ref()
+                .and_then(|known| known.suggested_setup.clone()),
         };
         if known.as_ref() != Some(&repository) {
             self.put_repository(&repository)?;

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
-use crate::{AgentId, ChatId, ProjectId, TaskId, Timestamp, TurnId};
+use crate::{AgentId, ChatId, ChatSettings, ProjectId, TaskId, Timestamp, TurnId};
 
 /// A chat with an agent. The chat belongs to Skipper, not to the agent.
 #[typeshare]
@@ -18,6 +18,8 @@ pub struct Chat {
     pub agent_id: AgentId,
     /// Takes over when the running turn has ended.
     pub next_agent_id: Option<AgentId>,
+    /// A change counts from the next message.
+    pub settings: ChatSettings,
     /// The folder on the server that the agent works in.
     pub folder: String,
     pub status: ChatStatus,

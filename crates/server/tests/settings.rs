@@ -10,6 +10,7 @@ use skipper_protocol::{
 
 async fn chat_in(client: &mut Client, folder: Option<&str>) -> CommandOutcome {
     let create = Command::CreateChat(CreateChat {
+        settings: None,
         agent_id: AgentId("fake".into()),
         folder: folder.map(Into::into),
         title: None,
@@ -23,6 +24,7 @@ async fn edit(client: &mut Client, folder: Option<&str>, agent: Option<&str>) ->
     let edit = Command::EditSettings(EditSettings {
         start_folder: folder.map(Into::into),
         default_agent_id: agent.map(|agent| AgentId(agent.into())),
+        agent_defaults: None,
     });
     client.command(edit).await
 }
@@ -64,6 +66,7 @@ async fn new_chats_start_in_the_start_folder() {
     let expected = ServerSettings {
         start_folder: Some(format!("{home}/code")),
         default_agent_id: Some(AgentId("fake".into())),
+        agent_defaults: vec![],
     };
     assert_eq!(client.app.settings, expected);
 

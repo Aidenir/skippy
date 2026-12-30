@@ -15,7 +15,10 @@ CREATE INDEX decisions_pull_request ON decisions (pull_request_id)
 -- What was saved before these existed gets them.
 UPDATE projects SET value = json_set(value,
     '$.automaticFixes', json('true'), '$.automaticReplies', json('false'));
-UPDATE items SET value = json_set(value, '$.content.data.sender', 'user')
+UPDATE chats SET value = json_set(value,
+    '$.settings', json('{"access":"folder","planFirst":false}'));
+UPDATE items SET value = json_set(value,
+    '$.content.data.sender', 'user', '$.content.data.attachments', json('[]'))
     WHERE value ->> '$.content.type' = 'userMessage';
 UPDATE plan_limits SET value = json_set(value, '$.automaticWork', json('{"type":"allowed"}'));
 

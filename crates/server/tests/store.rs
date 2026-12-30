@@ -13,6 +13,7 @@ fn open() -> (tempfile::TempDir, Store) {
 
 fn chat(tx: &Tx) -> Chat {
     Chat {
+        settings: ChatSettings::default(),
         id: ChatId(new_id()),
         project_id: None,
         task_id: None,
@@ -288,6 +289,7 @@ fn a_database_from_before_automatic_work_keeps_its_content() {
         .read(|tx| tx.items(&ChatId("chat-1".into()), None, 10))
         .unwrap();
     let message = UserMessage {
+        attachments: vec![],
         text: "Hej! 👋".into(),
         sender: Sender::User,
         delivery: Delivery::Delivered,
@@ -323,6 +325,8 @@ fn a_project_and_all_that_belongs_to_it_is_saved_and_announced() {
         updated_at: 1,
     };
     let repository = Repository {
+        setup: None,
+        suggested_setup: None,
         id: RepositoryId("repository".into()),
         name: "website".into(),
         folder: "/work/website".into(),
@@ -358,6 +362,7 @@ fn a_project_and_all_that_belongs_to_it_is_saved_and_announced() {
         updated_at: 1,
     };
     let worktree = Worktree {
+        setup: None,
         id: WorktreeId("worktree".into()),
         project_id: project_id.clone(),
         task_id: Some(task_id.clone()),

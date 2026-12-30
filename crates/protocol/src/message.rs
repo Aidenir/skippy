@@ -5,7 +5,7 @@ use crate::{
     AttachTerminal, Chat, ChatId, Command, CommandId, CommandOutcome, Decision, DetachTerminal,
     Hello, Item, ItemId, LogId, Pair, Paired, PlanLimits, Project, ProjectTask, PullRequest, Query,
     QueryId, QueryOutcome, Refused, Repository, Request, ServerSettings, Service, SignIn, Terminal,
-    TerminalDetached, Ticket, Timestamp, Turn, Welcome, Worktree,
+    TerminalDetached, Ticket, Timestamp, Turn, WebPage, Welcome, Worktree,
 };
 
 /// Everything a client can send.
@@ -85,6 +85,8 @@ pub struct Snapshot {
     pub terminals: Vec<Terminal>,
     /// One for each agent that reports limits.
     pub plan_limits: Vec<PlanLimits>,
+    /// Those that are open.
+    pub web_pages: Vec<WebPage>,
     pub services: Vec<Service>,
     pub settings: ServerSettings,
 }
@@ -108,6 +110,7 @@ pub enum Change {
     Chat(Chat),
     Turn(Turn),
     Item(Item),
+    ItemRemoved(ItemRemoved),
     TextAppended(TextAppended),
     Request(Request),
     Decision(Decision),
@@ -118,9 +121,19 @@ pub enum Change {
     PullRequest(PullRequest),
     Worktree(Worktree),
     Terminal(Terminal),
+    WebPage(WebPage),
     PlanLimits(PlanLimits),
     Service(Service),
     Settings(ServerSettings),
+}
+
+/// The user took back a message.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemRemoved {
+    pub chat_id: ChatId,
+    pub item_id: ItemId,
 }
 
 /// Adds to the text of a message or thought, or to the output of a shell.

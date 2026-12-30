@@ -47,8 +47,56 @@ fn agent() -> Agent {
             interrupt: true,
             steer: false,
             resume: true,
+            attachments: true,
+            edit_waiting: true,
+            plan_first: true,
+            access: vec![Access::Ask, Access::Folder, Access::Full],
         },
     }
+}
+
+fn chat_settings() -> ChatSettings {
+    ChatSettings {
+        model: Some("large".into()),
+        effort: Some("high".into()),
+        access: Access::Ask,
+        plan_first: true,
+    }
+}
+
+fn attachment() -> Attachment {
+    Attachment {
+        id: AttachmentId("attachment-1".into()),
+        name: "Screen.png".into(),
+        mime_type: "image/png".into(),
+        size_bytes: 8,
+    }
+}
+
+fn web_page(chat_id: Option<ChatId>, open: bool) -> WebPage {
+    WebPage {
+        id: WebPageId("web-page-1".into()),
+        project_id: Some(project_id()),
+        task_id: Some(task_id()),
+        terminal_id: chat_id.is_none().then(terminal_id),
+        chat_id,
+        port: 3000,
+        only_local: true,
+        open,
+    }
+}
+
+fn plan() -> RequestContent {
+    RequestContent::Plan(ProposedPlan {
+        text: "1. Add the form".into(),
+    })
+}
+
+fn plan_answer() -> Answer {
+    Answer::Plan(PlanAnswer {
+        approved: false,
+        note: Some("Use the old form".into()),
+    })
 }
 
 fn chat(status: ChatStatus) -> Chat {
@@ -59,6 +107,7 @@ fn chat(status: ChatStatus) -> Chat {
         title: "Fix the login page".into(),
         agent_id: AgentId("fake".into()),
         next_agent_id: Some(AgentId("other".into())),
+        settings: chat_settings(),
         folder: "/work/example".into(),
         status,
         archived: false,
@@ -149,6 +198,8 @@ fn repository(trust: RepositoryTrust) -> Repository {
         folder: "/work/website".into(),
         github: Some(github()),
         trust,
+        setup: Some("npm install".into()),
+        suggested_setup: Some("npm ci".into()),
     }
 }
 
@@ -238,6 +289,7 @@ fn worktree(state: WorktreeState) -> Worktree {
         folder: "/work/trees/website-1".into(),
         branch: "add-form".into(),
         state,
+        setup: Some(WorktreeSetup::Done),
         created_at: 1_800_000_000_000,
     }
 }
@@ -383,6 +435,19 @@ fn project_changes() -> Vec<Change> {
             message: "The branch exists already.".into(),
         }))),
         Change::Worktree(worktree(WorktreeState::Removed)),
+        Change::Worktree(Worktree {
+            setup: Some(WorktreeSetup::Running),
+            ..worktree(WorktreeState::Ready)
+        }),
+        Change::Worktree(Worktree {
+            setup: Some(WorktreeSetup::Failed(SetupFailure {
+                message: "The command ended with code 1.".into(),
+                output: "npm error\n".into(),
+            })),
+            ..worktree(WorktreeState::Ready)
+        }),
+        Change::WebPage(web_page(None, true)),
+        Change::WebPage(web_page(Some(chat_id()), false)),
         Change::Terminal(terminal(TerminalState::Exited(TerminalExit {
             code: Some(1),
         }))),
@@ -422,6 +487,10 @@ fn project_changes() -> Vec<Change> {
         Change::Settings(ServerSettings {
             start_folder: Some("/work".into()),
             default_agent_id: Some(AgentId("fake".into())),
+            agent_defaults: vec![AgentDefaults {
+                agent_id: AgentId("fake".into()),
+                settings: chat_settings(),
+            }],
         }),
         Change::Service(service(ServiceId::Linear, ServiceState::SignInRejected)),
         Change::Service(service(
@@ -475,6 +544,7 @@ fn items() -> Vec<Item> {
                 1,
                 ItemContent::UserMessage(UserMessage {
                     text: "Hej! 👋 \"quotes\" and\nnew lines".into(),
+                    attachments: vec![attachment()],
                     sender: Sender::User,
                     delivery: Delivery::Waiting,
                 }),
@@ -550,6 +620,7 @@ fn items() -> Vec<Item> {
             11,
             ItemContent::UserMessage(UserMessage {
                 text: "The check Build failed.".into(),
+                attachments: vec![],
                 sender: Sender::Skipper,
                 delivery: Delivery::Delivered,
             }),
@@ -637,6 +708,7 @@ fn client_messages() {
             title: None,
             project_id: None,
             task_id: None,
+            settings: None,
         }),
         Command::CreateChat(CreateChat {
             agent_id: AgentId("fake".into()),
@@ -644,10 +716,40 @@ fn client_messages() {
             title: None,
             project_id: None,
             task_id: None,
+            settings: Some(chat_settings()),
         }),
         Command::EditSettings(EditSettings {
             start_folder: Some("~/code".into()),
             default_agent_id: None,
+            agent_defaults: Some(AgentDefaults {
+                agent_id: AgentId("fake".into()),
+                settings: ChatSettings::default(),
+            }),
+        }),
+        Command::EditChatSettings(EditChatSettings {
+            chat_id: chat_id(),
+            settings: chat_settings(),
+        }),
+        Command::UploadAttachment(UploadAttachment {
+            attachment: attachment(),
+            offset: 0,
+            data: "iVBORw0KGgo=".into(),
+        }),
+        Command::EditMessage(EditMessage {
+            item_id: ItemId("item-1".into()),
+            text: "Hello again".into(),
+            attachments: vec![],
+        }),
+        Command::RemoveMessage(RemoveMessage {
+            item_id: ItemId("item-1".into()),
+        }),
+        Command::SetRepositorySetup(SetRepositorySetup {
+            repository_id: repository_id(),
+            command: Some("npm install".into()),
+        }),
+        Command::AnswerRequest(AnswerRequest {
+            request_id: RequestId("request-3".into()),
+            answer: plan_answer(),
         }),
         Command::RenameChat(RenameChat {
             chat_id: chat_id(),
@@ -660,6 +762,7 @@ fn client_messages() {
         Command::SendMessage(SendMessage {
             chat_id: chat_id(),
             text: "Hello".into(),
+            attachments: vec![AttachmentId("attachment-1".into())],
         }),
         Command::Interrupt(Interrupt { chat_id: chat_id() }),
         Command::AnswerRequest(AnswerRequest {
@@ -794,6 +897,19 @@ fn client_messages() {
             repositories_only: true,
             limit: 20,
         }),
+        Query::FindFiles(FindFilesQuery {
+            chat_id: chat_id(),
+            text: "form".into(),
+            limit: 20,
+        }),
+        Query::AgentOptions(AgentOptionsQuery {
+            agent_id: AgentId("fake".into()),
+            chat_id: Some(chat_id()),
+        }),
+        Query::Attachment(AttachmentQuery {
+            attachment_id: AttachmentId("attachment-1".into()),
+            offset: 0,
+        }),
         Query::ChangedFiles(ChangedFilesQuery {
             place: ChangesPlace::Worktree(WorktreeId("worktree-1".into())),
         }),
@@ -866,6 +982,11 @@ fn server_messages() {
             RequestState::Answered(questions_answer()),
         )),
         Change::Request(request(permission(), RequestState::Withdrawn)),
+        Change::Request(request(plan(), RequestState::Answered(plan_answer()))),
+        Change::ItemRemoved(ItemRemoved {
+            chat_id: chat_id(),
+            item_id: ItemId("item-1".into()),
+        }),
     ];
     changes.extend(items().into_iter().map(Change::Item));
     changes.extend(project_changes());
@@ -912,6 +1033,7 @@ fn server_messages() {
             worktrees: vec![worktree(WorktreeState::Ready)],
             terminals: vec![terminal(TerminalState::Running)],
             plan_limits: vec![plan_limits(AutomaticWork::Allowed)],
+            web_pages: vec![web_page(Some(chat_id()), true)],
             services: vec![service(ServiceId::Linear, ServiceState::Connected)],
             settings: ServerSettings::default(),
         }),
@@ -987,6 +1109,30 @@ fn server_messages() {
                     path: "/work/website".into(),
                     is_repository: true,
                 }],
+            }),
+            QueryOutcome::Files(FoundFiles {
+                files: vec![FoundFile {
+                    path: "src/form.html".into(),
+                    is_folder: false,
+                }],
+            }),
+            QueryOutcome::AgentOptions(AgentOptions {
+                models: vec![Model {
+                    id: "large".into(),
+                    name: "Large".into(),
+                    description: Some("For hard work".into()),
+                    effort_levels: vec!["low".into(), "high".into()],
+                    default_effort: Some("low".into()),
+                    is_default: true,
+                }],
+                commands: vec![AgentCommand {
+                    name: "review".into(),
+                    description: "Reads the changes".into(),
+                    argument_hint: Some("[file]".into()),
+                }],
+            }),
+            QueryOutcome::Attachment(AttachmentPart {
+                data: "iVBORw0KGgo=".into(),
             }),
             QueryOutcome::ChangedFiles(ChangedFiles {
                 files: vec![changed_file()],

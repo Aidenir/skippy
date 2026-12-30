@@ -12,7 +12,7 @@ private func item(
 }
 
 private func said(_ text: String, _ delivery: Delivery = .delivered) -> ItemContent {
-    .userMessage(UserMessage(text: text, sender: .user, delivery: delivery))
+    .userMessage(UserMessage(text: text, attachments: [], sender: .user, delivery: delivery))
 }
 
 private func wrote(_ text: String, complete: Bool = true) -> ItemContent {

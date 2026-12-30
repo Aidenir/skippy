@@ -312,6 +312,8 @@ impl Tx<'_> {
             worktrees: self.worktrees()?,
             terminals: self.terminals()?,
             plan_limits: self.plan_limits()?,
+            // Nothing looks for them yet.
+            web_pages: Vec::new(),
             services: self.services()?,
             settings: self.settings()?,
         })

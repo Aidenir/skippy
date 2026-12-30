@@ -385,7 +385,7 @@ impl Agent {
                 .flat_map(|answer| answer.option_ids.into_iter().chain(answer.text))
                 .collect::<Vec<_>>()
                 .join(", "),
-            Answer::Permission(_) => String::new(),
+            Answer::Permission(_) | Answer::Plan(_) => String::new(),
         };
         self.speak(&["You picked ", &picked, "."])
     }

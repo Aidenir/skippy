@@ -8,7 +8,8 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use skipper_protocol::{
-    Agent, AgentAbilities, AgentId, Answer, ItemId, PermissionKind, QuestionAnswer, RequestContent,
+    Access, Agent, AgentAbilities, AgentId, Answer, ItemId, PermissionKind, QuestionAnswer,
+    RequestContent,
 };
 
 use crate::claude_output::{State, read};
@@ -162,6 +163,10 @@ impl Driver for ClaudeDriver {
                 // A message only joins the turn if Claude uses another tool in it.
                 steer: false,
                 resume: true,
+                attachments: false,
+                edit_waiting: false,
+                plan_first: false,
+                access: vec![Access::Folder],
             },
         }
     }

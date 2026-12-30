@@ -82,6 +82,10 @@ The client picks a unique id for each command. If the connection drops before th
 
 What the server does not do yet fails with `unsupported`.
 
+A repository can have a setup command, which prepares each new worktree. A file in the repository can only suggest one. The user approves it by sending the exact text back with `setRepositorySetup`, so a change to the file afterwards has no effect.
+
+A `WebPage` is something that an agent or a terminal started and that a browser can open.
+
 ## Decisions
 
 What an agent asks is a request. What Skipper itself asks is a decision: a text and a few options, of which the user picks one with `answerDecision`. The snapshot has those that are open. A client can show every `kind` in the same way.
@@ -107,6 +111,14 @@ What an agent asks is a request. What Skipper itself asks is a decision: a text 
 `ServerSettings` holds what the user chose for the server, and all devices share it. It is in the snapshot, and `editSettings` changes only what it is given. A chat that is created without a folder starts in the start folder. Until the user has picked one, that fails with `invalid`, because an agent changes files in its chat's folder without asking.
 
 `findFolders` suggests folders while the user types. Its result can arrive after the results of later queries, so a client ignores a result it no longer needs. Commands that take a folder also accept a path that starts with `~`.
+
+## Choices in a chat
+
+An agent's abilities say what its chats can do, and a client hides the rest. `agentOptions` asks for its models, effort levels and commands. They are in the agent's own words and change with its updates, so nothing here lists them. `editChatSettings` replaces all settings of a chat, which count from the next message. New chats begin with the user's defaults for that agent.
+
+Files are uploaded in parts before the message that carries them, under a UUID that the client chooses. Their names are only shown. They never decide where the server keeps a file.
+
+`editMessage` and `removeMessage` work until the agent has taken the message in. After that they fail with `wrongState`. With `planFirst`, the agent asks a request of the type `plan` before it changes anything.
 
 ## Terminals
 

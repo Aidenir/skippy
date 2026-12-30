@@ -67,6 +67,7 @@ async fn an_unpaired_device_gets_nothing_beyond_pairing() {
             limit: 10,
         }))),
         text(&command(Command::SendMessage(SendMessage {
+            attachments: vec![],
             chat_id: chat.clone(),
             text: "hello".into(),
         }))),

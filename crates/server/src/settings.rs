@@ -5,7 +5,7 @@ use std::path::Path;
 use anyhow::Result;
 use skipper_protocol::{Change, CommandOutcome, EditSettings, FailureReason, ServerSettings};
 
-use crate::chats::failed;
+use crate::chats::{failed, not_yet};
 use crate::driver::Drivers;
 use crate::folders::expand;
 use crate::projects::no_agent;
@@ -33,6 +33,9 @@ impl Tx<'_> {
                 ));
             }
             settings.start_folder = Some(folder);
+        }
+        if command.agent_defaults.is_some() {
+            return Ok(not_yet());
         }
         if let Some(agent_id) = &command.default_agent_id {
             if drivers.find(agent_id).is_none() {

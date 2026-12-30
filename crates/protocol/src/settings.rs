@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
-use crate::AgentId;
+use crate::{AgentId, ChatSettings};
 
 /// What the user chose for this server. All devices share it.
 #[typeshare]
@@ -13,4 +13,14 @@ pub struct ServerSettings {
     pub start_folder: Option<String>,
     /// The agent that a client suggests for new chats and projects.
     pub default_agent_id: Option<AgentId>,
+    /// How new chats begin, for the agents where the user chose that.
+    pub agent_defaults: Vec<AgentDefaults>,
+}
+
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentDefaults {
+    pub agent_id: AgentId,
+    pub settings: ChatSettings,
 }

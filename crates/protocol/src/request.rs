@@ -27,6 +27,16 @@ pub struct Request {
 pub enum RequestContent {
     Permission(Permission),
     Questions(Questions),
+    Plan(ProposedPlan),
+}
+
+/// What the agent would do. It changes nothing before the user agrees.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposedPlan {
+    /// Markdown.
+    pub text: String,
 }
 
 #[typeshare]
@@ -106,6 +116,17 @@ pub enum RequestState {
 pub enum Answer {
     Permission(PermissionAnswer),
     Questions(QuestionsAnswer),
+    Plan(PlanAnswer),
+}
+
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanAnswer {
+    /// Lets the agent begin, and turns `planFirst` off for the chat.
+    pub approved: bool,
+    /// What to change about the plan.
+    pub note: Option<String>,
 }
 
 #[typeshare]

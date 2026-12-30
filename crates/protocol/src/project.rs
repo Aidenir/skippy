@@ -40,6 +40,10 @@ pub struct Repository {
     /// Missing when it is not on GitHub.
     pub github: Option<GitHubRepository>,
     pub trust: RepositoryTrust,
+    /// The user's command that prepares each new worktree, such as `npm install`.
+    pub setup: Option<String>,
+    /// What a file in the repository suggests for it. It never runs by itself.
+    pub suggested_setup: Option<String>,
 }
 
 #[typeshare]

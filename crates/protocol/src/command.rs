@@ -2,10 +2,11 @@ use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
 use crate::{
-    AgentId, Answer, ChangedFiles, ChangesPlace, ChatId, DecisionId, DeviceId, FileChange, Item,
+    AgentDefaults, AgentId, AgentOptions, Answer, AttachmentId, AttachmentPart, AttachmentQuery,
+    ChangedFiles, ChangesPlace, ChatId, ChatSettings, DecisionId, DeviceId, FileChange, Item,
     ItemId, MergeMethod, ProjectId, PullRequestId, RepositoryId, Request, RequestId, SearchResults,
     Secret, TaskClosure, TaskId, TerminalId, TerminalPlace, Ticket, TicketId, Timestamp, Turn,
-    WorktreeId,
+    UploadAttachment, WorktreeId,
 };
 
 /// Something the client wants done.
@@ -16,7 +17,11 @@ pub enum Command {
     CreateChat(CreateChat),
     RenameChat(RenameChat),
     ArchiveChat(ArchiveChat),
+    EditChatSettings(EditChatSettings),
+    UploadAttachment(UploadAttachment),
     SendMessage(SendMessage),
+    EditMessage(EditMessage),
+    RemoveMessage(RemoveMessage),
     Interrupt(Interrupt),
     AnswerRequest(AnswerRequest),
     SwitchAgent(SwitchAgent),
@@ -29,6 +34,7 @@ pub enum Command {
     AddRepository(AddRepository),
     RemoveRepository(RemoveRepository),
     TrustRepository(TrustRepository),
+    SetRepositorySetup(SetRepositorySetup),
     CreateTask(CreateTask),
     EditTask(EditTask),
     StartTask(StartTask),
@@ -61,6 +67,8 @@ pub struct CreateChat {
     pub project_id: Option<ProjectId>,
     /// Another chat in a task of that project.
     pub task_id: Option<TaskId>,
+    /// The defaults for the agent when missing.
+    pub settings: Option<ChatSettings>,
 }
 
 #[typeshare]
@@ -86,6 +94,38 @@ pub struct ArchiveChat {
 pub struct SendMessage {
     pub chat_id: ChatId,
     pub text: String,
+    /// Uploaded before.
+    pub attachments: Vec<AttachmentId>,
+}
+
+/// Replaces all settings of a chat.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditChatSettings {
+    pub chat_id: ChatId,
+    pub settings: ChatSettings,
+}
+
+/// Changes a message that the agent has not taken in yet. It fails with `wrongState` when
+/// the agent was faster.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EditMessage {
+    pub item_id: ItemId,
+    pub text: String,
+    /// Those it keeps, and new ones that were uploaded.
+    pub attachments: Vec<AttachmentId>,
+}
+
+/// Takes back a message that the agent has not taken in yet. It fails with `wrongState`
+/// when the agent was faster.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoveMessage {
+    pub item_id: ItemId,
 }
 
 /// Interrupts the chat's running turn.
@@ -149,6 +189,8 @@ pub struct EditSettings {
     /// A path on the server.
     pub start_folder: Option<String>,
     pub default_agent_id: Option<AgentId>,
+    /// Replaces the defaults of this one agent.
+    pub agent_defaults: Option<AgentDefaults>,
 }
 
 /// Also creates the project's own chat.
@@ -204,6 +246,17 @@ pub struct RemoveRepository {
 pub struct TrustRepository {
     pub repository_id: RepositoryId,
     pub trusted: bool,
+}
+
+/// Sets the command that prepares each new worktree. A client approves a suggestion by
+/// sending the exact text that the user saw, because the file it came from can change.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetRepositorySetup {
+    pub repository_id: RepositoryId,
+    /// No command when missing.
+    pub command: Option<String>,
 }
 
 #[typeshare]
@@ -408,6 +461,9 @@ pub enum Query {
     Devices,
     FindTickets(FindTicketsQuery),
     FindFolders(FindFoldersQuery),
+    FindFiles(FindFilesQuery),
+    AgentOptions(AgentOptionsQuery),
+    Attachment(AttachmentQuery),
     ChangedFiles(ChangedFilesQuery),
     FileChange(FileChangeQuery),
     Search(SearchQuery),
@@ -451,6 +507,28 @@ pub struct FindFoldersQuery {
     pub limit: u32,
 }
 
+/// Finds files in a chat's folder while the user types a mention.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FindFilesQuery {
+    pub chat_id: ChatId,
+    /// Part of a name or path.
+    pub text: String,
+    /// The server may return fewer.
+    pub limit: u32,
+}
+
+/// Asks the agent what it offers. Other results can arrive before this one.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentOptionsQuery {
+    pub agent_id: AgentId,
+    /// Also returns the commands that come with this chat's folder.
+    pub chat_id: Option<ChatId>,
+}
+
 /// Lists what changed. Other results can arrive before this one.
 #[typeshare]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -487,6 +565,9 @@ pub enum QueryOutcome {
     Devices(Devices),
     Tickets(Tickets),
     Folders(Folders),
+    Files(FoundFiles),
+    AgentOptions(AgentOptions),
+    Attachment(AttachmentPart),
     ChangedFiles(ChangedFiles),
     FileChange(FileChange),
     SearchResults(SearchResults),
@@ -526,6 +607,23 @@ pub struct Device {
     pub last_used_at: Option<Timestamp>,
     /// This is the device that asked.
     pub is_this_device: bool,
+}
+
+/// Best match first.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundFiles {
+    pub files: Vec<FoundFile>,
+}
+
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FoundFile {
+    /// Relative to the chat's folder.
+    pub path: String,
+    pub is_folder: bool,
 }
 
 /// Best match first.
