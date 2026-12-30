@@ -75,3 +75,9 @@ extension ServerSession {
             ?? ChatSettings(model: nil, effort: nil, planFirst: false, fast: false)
     }
 }
+
+extension ServerSession {
+    public func name(ofAgent id: AgentId) -> String {
+        agents.first { $0.id == id }?.name ?? id
+    }
+}

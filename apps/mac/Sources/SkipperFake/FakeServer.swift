@@ -40,7 +40,7 @@ public actor FakeServer {
 
     private(set) var chats: [ChatId: Chat] = [:]
     private var items: [ChatId: [Item]] = [:]
-    private var turns: [TurnId: Turn] = [:]
+    private(set) var turns: [TurnId: Turn] = [:]
     private var requests: [RequestId: Request] = [:]
     var projects: [ProjectId: Project] = [:]
     var repositories: [RepositoryId: Repository] = [:]
@@ -249,6 +249,7 @@ public actor FakeServer {
         case .editSettings(let edit): return editSettings(edit)
         case .editChatSettings(let edit):
             return change(edit.chatId) { $0.with(settings: edit.settings) }
+        case .switchAgent(let change): return switchAgent(change)
         case .uploadAttachment(let upload): return receive(upload)
         case .editMessage(let edit): return self.edit(edit)
         case .removeMessage(let remove): return self.remove(remove)
@@ -286,18 +287,9 @@ public actor FakeServer {
             let item = send(message.text, attachments: attachments, to: message.chatId)
             return .messageSaved(MessageSaved(itemId: item.id))
         case .interrupt(let interrupt):
-            let running = turns.values.first { $0.chatId == interrupt.chatId && $0.end == nil }
-            guard let turn = running else {
+            guard stop(interrupt.chatId) else {
                 return .failed(Failure(reason: .wrongState, message: "Nothing is running."))
             }
-            work.removeValue(forKey: interrupt.chatId)?.cancel()
-            for request in requests.values
-            where request.chatId == interrupt.chatId && request.state == .open {
-                set(request.with(state: .withdrawn))
-            }
-            end(turn, .interrupted)
-            setStatus(.idle, of: interrupt.chatId)
-            startWorking(in: interrupt.chatId)
             return .done
         case .answerRequest(let answer):
             guard let request = requests[answer.requestId] else {
@@ -319,6 +311,21 @@ public actor FakeServer {
             return .done
         default: return .failed(Self.notYet)
         }
+    }
+
+    /// Ends the running turn, if there is one.
+    func stop(_ chatId: ChatId) -> Bool {
+        guard let turn = turns.values.first(where: { $0.chatId == chatId && $0.end == nil })
+        else { return false }
+        work.removeValue(forKey: chatId)?.cancel()
+        for request in requests.values where request.chatId == chatId && request.state == .open {
+            set(request.with(state: .withdrawn))
+        }
+        end(turn, .interrupted)
+        setStatus(.idle, of: chatId)
+        takeOver(in: chatId)
+        startWorking(in: chatId)
+        return true
     }
 
     func hasOpenRequest(_ chatId: ChatId) -> Bool {
@@ -437,6 +444,7 @@ public actor FakeServer {
         work[turn.chatId] = nil
         end(turn, .finished)
         setStatus(.idle, of: turn.chatId)
+        takeOver(in: turn.chatId)
         finishedWork(in: turn.chatId)
         startWorking(in: turn.chatId)
     }

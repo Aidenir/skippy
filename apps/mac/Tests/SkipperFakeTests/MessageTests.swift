@@ -89,3 +89,38 @@ private func connect() async throws -> (ExampleServer, ServerSession) {
         .removeStandingAnswer(RemoveStandingAnswer(standingAnswerId: answer.id)))
     try await wait { session.overview.standingAnswers(in: project.id).isEmpty }
 }
+
+@Test @MainActor func anotherAgentTakesOverAChat() async throws {
+    let (_, session) = try await connect()
+    defer { session.stop() }
+    // Its agent waits for an answer, so the switch waits too.
+    let id = try #require(
+        session.overview.quickChats.first { !session.overview.requests(in: $0.id).isEmpty }).id
+    let first = try #require(session.overview.chats[id]).agentId
+    let other = try #require(session.agents.first { $0.id != first }).id
+    session.open(id)
+    try await wait { session.timeline(for: id).timeline != nil }
+    func choose(_ agentId: AgentId, interrupt: Bool) async {
+        let change = SwitchAgent(chatId: id, agentId: agentId, interrupt: interrupt)
+        #expect(await session.perform(.switchAgent(change)) == .done)
+    }
+    await choose(other, interrupt: false)
+    try await wait { session.overview.chats[id]?.nextAgentId == other }
+    #expect(session.overview.chats[id]?.agentId == first)
+    await choose(first, interrupt: false)
+    try await wait { session.overview.chats[id]?.nextAgentId == nil }
+    #expect(session.overview.chats[id]?.agentId == first)
+
+    await choose(other, interrupt: true)
+    try await wait { session.overview.chats[id]?.agentId == other }
+    #expect(session.overview.chats[id]?.nextAgentId == nil)
+    try await wait {
+        session.timeline(for: id).timeline?.rows.contains { row in
+            if case .agentSwitch(_, let change) = row {
+                change.from == first && change.to == other
+            } else {
+                false
+            }
+        } ?? false
+    }
+}

@@ -31,6 +31,7 @@ struct TimelineRowView: View, Equatable {
                 CodeView(text: shell.output.isEmpty ? "No output yet" : shell.output)
             }
         case .notice(_, let notice): NoticeView(notice: notice)
+        case .agentSwitch(_, let change): AgentSwitchNotice(change: change)
         case .standingAnswer(_, let note): StandingAnswerNotice(note: note)
         case .answered(let request, let answer): AnsweredView(request: request, answer: answer)
         case .stopped(_, let end): StoppedView(end: end)

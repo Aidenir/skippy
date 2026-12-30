@@ -101,7 +101,7 @@ struct AgentName: View {
     var body: some View {
         HStack(spacing: 6) {
             Circle().fill(Theme.agent(id)).frame(width: 6, height: 6)
-            Text(session.agents.first { $0.id == id }?.name ?? id)
+            Text(session.name(ofAgent: id))
                 .foregroundStyle(Theme.agent(id))
         }
     }
