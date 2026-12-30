@@ -233,7 +233,12 @@ impl Tx<'_> {
         }
         let (session, key) = self.request_source(&request.id)?;
         let driver = drivers.get(&session.agent_id)?;
-        let input = driver.answer(&key, &request.content, &command.answer);
+        let input = driver.answer(
+            &session.driver_state,
+            &key,
+            &request.content,
+            &command.answer,
+        );
         self.add_input(&session.id, &input)?;
         request.state = RequestState::Answered(command.answer.clone());
         self.put_request(&request)?;

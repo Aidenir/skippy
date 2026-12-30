@@ -102,7 +102,11 @@ pub async fn run(dir: &Path) -> Result<()> {
 
 async fn hold(files: &HolderFiles, launch: &Launch) -> Result<ExitStatus> {
     let listener = UnixListener::bind(files.socket()).context("could not open the socket")?;
-    let mut child = Command::new(&launch.program)
+    let mut command = Command::new(&launch.program);
+    for name in &launch.without {
+        command.env_remove(name);
+    }
+    let mut child = command
         .args(&launch.arguments)
         .envs(&launch.environment)
         .current_dir(&launch.folder)

@@ -30,8 +30,10 @@ pub trait Driver: Send + Sync {
     /// during a turn. The agent has it once `AgentEvent::MessageTaken` arrives.
     fn message(&self, id: &ItemId, text: &str) -> String;
 
-    /// The input that answers a request. `key` is the agent's own name for it.
-    fn answer(&self, key: &str, content: &RequestContent, answer: &Answer) -> String;
+    /// The input that answers a request. `key` is the agent's own name for it, and
+    /// `state` is what the driver saved so far.
+    fn answer(&self, state: &Value, key: &str, content: &RequestContent, answer: &Answer)
+    -> String;
 
     /// The input that interrupts the running turn.
     fn interrupt(&self) -> String;
@@ -47,6 +49,8 @@ pub struct Launch {
     pub program: String,
     pub arguments: Vec<String>,
     pub environment: BTreeMap<String, String>,
+    /// Variables of the server that the agent must not get.
+    pub without: Vec<String>,
     pub folder: String,
 }
 
@@ -63,6 +67,8 @@ pub enum AgentEvent {
     Conversation {
         resume_id: String,
     },
+    /// The conversation it was told to continue is gone, so the next start is a new one.
+    ConversationLost,
     TurnStarted {
         by: TurnStart,
     },

@@ -1,0 +1,399 @@
+//! Runs the real Claude Code, with a stand-in for the model. These tests need Claude Code
+//! and no account: `cargo test -p skipper-server --test claude -- --ignored`.
+
+mod common;
+
+use std::path::PathBuf;
+
+use common::model::Model;
+use common::{App, Client, TestServer};
+use serde_json::json;
+use skipper_protocol::*;
+
+async fn begin(delay_ms: u64) -> (Model, TestServer, Client, ChatId) {
+    let model = Model::start(delay_ms).await;
+    let server = TestServer::start_with_claude(&model.url);
+    let device = server.pair().await;
+    let mut client = server.connect(&device, App::default()).await;
+    let chat = client.create_chat(&server, "claude").await;
+    (model, server, client, chat)
+}
+
+fn tool(name: &str, input: serde_json::Value) -> serde_json::Value {
+    json!({ "name": name, "input": input })
+}
+
+fn calls(calls: &[serde_json::Value]) -> String {
+    json!(calls).to_string()
+}
+
+fn pick(option: &str) -> Answer {
+    Answer::Permission(PermissionAnswer {
+        option_id: option.into(),
+        note: None,
+    })
+}
+
+fn tools(app: &App) -> Vec<&ToolCall> {
+    let items = app.in_order().into_iter();
+    items
+        .filter_map(|item| match &item.content {
+            ItemContent::ToolCall(call) => Some(call),
+            _ => None,
+        })
+        .collect()
+}
+
+fn ends(app: &App) -> Vec<TurnEndReason> {
+    let ends = app.turns.values().filter_map(|turn| turn.end.as_ref());
+    ends.map(|end| end.reason).collect()
+}
+
+fn words(app: &App) -> usize {
+    app.said().join("").split_whitespace().count()
+}
+
+fn text(block: &Block) -> &str {
+    match block {
+        Block::Text(text) => &text.text,
+        other => panic!("expected text, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn a_conversation_streams_and_continues() {
+    let (model, _server, mut client, chat) = begin(0).await;
+    client.say(&chat, "count 30").await;
+    client.until_idle(&chat).await;
+    let second = client.say(&chat, "hello").await;
+    client.until(|app| app.said().len() == 2).await;
+    client.until_idle(&chat).await;
+
+    let numbers: String = (1..=30).map(|number| format!("{number} ")).collect();
+    assert_eq!(client.app.said(), [numbers, "Done: hello".to_owned()]);
+    assert_eq!(client.app.delivery(&second), Some(Delivery::Delivered));
+    assert_eq!(client.app.turns_started_by(), [TurnStart::Message; 2]);
+    assert_eq!(ends(&client.app), [TurnEndReason::Finished; 2]);
+    assert_eq!(client.app.notices(), 0);
+    assert!(model.seen.lock().unwrap().contains("count 30"));
+    let context = client.app.chats[&chat].context.clone().unwrap();
+    assert_eq!(context.used_tokens, 1020);
+    assert!(context.size_tokens >= 200_000);
+    assert_eq!(context.cost, None);
+}
+
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn an_answer_continues_when_the_server_is_killed() {
+    let (_model, mut server, mut client, chat) = begin(20).await;
+    let device = server.pair().await;
+    client.say(&chat, "count 100000").await;
+    let mut seen = 0;
+    for _ in 0..2 {
+        client.until(|app| words(app) > seen + 10).await;
+        server.kill();
+        let app = client.leave();
+        seen = words(&app);
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        server.restart();
+        client = server.connect(&device, app).await;
+        seen = seen.max(words(&client.app));
+    }
+    client.until(|app| words(app) > seen + 10).await;
+    let interrupt = Command::Interrupt(Interrupt {
+        chat_id: chat.clone(),
+    });
+    assert_eq!(client.command(interrupt).await, CommandOutcome::Done);
+    client.until_idle(&chat).await;
+
+    let count = words(&client.app);
+    let numbers: String = (1..=count).map(|number| format!("{number} ")).collect();
+    assert_eq!(client.app.said(), [numbers]);
+    assert_eq!(client.app.turns_started_by(), [TurnStart::Message]);
+    assert_eq!(ends(&client.app), [TurnEndReason::Interrupted]);
+
+    client.say(&chat, "hello").await;
+    client.until(|app| app.said().len() == 2).await;
+    client.until_idle(&chat).await;
+    assert_eq!(client.app.said()[1], "Done: hello");
+}
+
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn claude_works_freely_in_the_folder_and_asks_outside_it() {
+    let (_model, mut server, mut client, chat) = begin(0).await;
+    let device = server.pair().await;
+    let inside = PathBuf::from(server.folder()).join("inside.txt");
+    let outside = tempfile::tempdir().unwrap();
+    let outside = outside.path().join("outside.txt");
+    let message = calls(&[
+        tool("Write", json!({ "file_path": inside, "content": "one\n" })),
+        tool(
+            "Edit",
+            json!({ "file_path": inside, "old_string": "one", "new_string": "two" }),
+        ),
+        tool("Write", json!({ "file_path": outside, "content": "no\n" })),
+        tool("Write", json!({ "file_path": outside, "content": "yes\n" })),
+    ]);
+    client.say(&chat, &message).await;
+
+    client.until(|app| app.open_request().is_some()).await;
+    assert_eq!(std::fs::read_to_string(&inside).unwrap(), "two\n");
+    let request = client.app.open_request().unwrap().clone();
+    let RequestContent::Permission(permission) = &request.content else {
+        panic!("expected a permission");
+    };
+    assert_eq!(permission.title, format!("Write {}", outside.display()));
+    assert_eq!(client.answer(pick("deny")).await, CommandOutcome::Done);
+
+    // The next one is answered by a server that did not see the question.
+    client
+        .until(|app| app.open_request().is_some_and(|open| open.id != request.id))
+        .await;
+    assert!(!outside.exists());
+    server.restart();
+    let mut client = server.connect(&device, client.leave()).await;
+    assert_eq!(client.answer(pick("allow")).await, CommandOutcome::Done);
+    client.until_idle(&chat).await;
+    assert_eq!(std::fs::read_to_string(&outside).unwrap(), "yes\n");
+
+    let tools = tools(&client.app);
+    let status: Vec<ToolStatus> = tools.iter().map(|tool| tool.status).collect();
+    use ToolStatus::{Failed, Succeeded};
+    assert_eq!(status, [Succeeded, Succeeded, Failed, Succeeded]);
+    assert_eq!(tools[1].kind, ToolKind::Edit);
+    let [Block::Diff(diff)] = tools[1].content.as_slice() else {
+        panic!("expected a change");
+    };
+    assert_eq!(
+        (diff.old_text.as_deref(), diff.new_text.as_str()),
+        (Some("one"), "two")
+    );
+}
+
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn a_command_can_be_allowed_for_the_whole_chat() {
+    let (_model, server, mut client, chat) = begin(0).await;
+    let command = "awk 'BEGIN { print 40 + 2 }'";
+    let run = tool("Bash", json!({ "command": command }));
+    client.say(&chat, &calls(&[run.clone(), run])).await;
+    client.until(|app| app.open_request().is_some()).await;
+    let request = client.app.open_request().unwrap().clone();
+    let RequestContent::Permission(permission) = &request.content else {
+        panic!("expected a permission");
+    };
+    assert_eq!(permission.title, command);
+    let always = &permission.options[1];
+    assert_eq!(always.kind, PermissionKind::AllowAlways);
+    assert!(always.label.contains("awk"), "{}", always.label);
+    let answer = pick(&always.id);
+    client.answer(answer).await;
+    client.until_idle(&chat).await;
+
+    assert_eq!(client.app.requests.len(), 1, "it asked again");
+    let tools = tools(&client.app);
+    assert_eq!(tools.len(), 2);
+    for tool in tools {
+        assert_eq!(text(&tool.content[0]), "42");
+    }
+    // The user's own settings stay as they were.
+    assert!(!PathBuf::from(server.folder()).join(".claude").exists());
+}
+
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn questions_reach_the_user() {
+    let (model, _server, mut client, chat) = begin(0).await;
+    let option = |label: &str| json!({ "label": label, "description": "" });
+    let ask = tool(
+        "AskUserQuestion",
+        json!({ "questions": [
+            { "question": "Which colour?", "header": "Colour", "multiSelect": false,
+              "options": [option("Red"), option("Blue")] },
+            { "question": "Which sizes?", "header": "Size", "multiSelect": true,
+              "options": [option("Small"), option("Large")] },
+        ]}),
+    );
+    client.say(&chat, &calls(&[ask])).await;
+    client.until(|app| app.open_request().is_some()).await;
+    let answer = |question: &str, options: &[&str], text: Option<&str>| QuestionAnswer {
+        question_id: question.into(),
+        option_ids: options.iter().map(|id| (*id).to_owned()).collect(),
+        text: text.map(str::to_owned),
+    };
+    let answers = vec![answer("0", &["1"], None), answer("1", &["0"], Some("huge"))];
+    let outcome = client
+        .answer(Answer::Questions(QuestionsAnswer { answers }))
+        .await;
+    assert_eq!(outcome, CommandOutcome::Done);
+    client.until_idle(&chat).await;
+    let seen = model.seen.lock().unwrap().clone();
+    assert!(seen.contains(r#"\"Which colour?\"=\"Blue\""#), "{seen}");
+    assert!(seen.contains(r#"\"Which sizes?\"=\"Small, huge\""#));
+}
+
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn a_subagent_shows_its_work_and_asks() {
+    let (_model, _server, mut client, chat) = begin(0).await;
+    let work = calls(&[tool(
+        "Bash",
+        json!({ "command": "awk 'BEGIN { print 7 }'" }),
+    )]);
+    let start = tool(
+        "Agent",
+        json!({ "description": "Look around", "prompt": work,
+                "subagent_type": "general-purpose", "run_in_background": false }),
+    );
+    client.say(&chat, &calls(&[start])).await;
+    client.until(|app| app.open_request().is_some()).await;
+    let request = client.app.open_request().unwrap().clone();
+    client.answer(pick("allow")).await;
+    client.until_idle(&chat).await;
+
+    let subagent = &client.app.items[&request.subagent_id.unwrap()];
+    let expected = Subagent {
+        title: "Look around".into(),
+        status: WorkStatus::Succeeded,
+    };
+    assert_eq!(subagent.content, ItemContent::Subagent(expected));
+    let tool = &client.app.items[&request.tool_call_id.unwrap()];
+    assert_eq!(tool.parent_id.as_ref(), Some(&subagent.id));
+    let said = client.app.items.values().any(|item| {
+        item.parent_id.as_ref() == Some(&subagent.id)
+            && matches!(&item.content, ItemContent::AgentMessage(text) if text.complete)
+    });
+    assert!(said, "the subagent's own words are missing");
+}
+
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn a_background_shell_outlives_the_turn_and_starts_another() {
+    let (_model, _server, mut client, chat) = begin(0).await;
+    let command = "sleep 2; echo from the background";
+    let run = tool(
+        "Bash",
+        json!({ "command": command, "run_in_background": true }),
+    );
+    client.say(&chat, &calls(&[run])).await;
+    client.until(|app| ends(app).len() == 2).await;
+    client.until_idle(&chat).await;
+
+    assert_eq!(
+        client.app.turns_started_by(),
+        [TurnStart::Message, TurnStart::Agent]
+    );
+    let shells: Vec<&BackgroundShell> = client
+        .app
+        .items
+        .values()
+        .filter_map(|item| match &item.content {
+            ItemContent::Shell(shell) => Some(shell),
+            _ => None,
+        })
+        .collect();
+    let [shell] = shells.as_slice() else {
+        panic!("expected one shell, got {shells:?}");
+    };
+    assert_eq!(shell.command, command);
+    assert_eq!(shell.status, WorkStatus::Succeeded);
+    assert_eq!(shell.exit_code, Some(0));
+    assert!(shell.output.starts_with("from the background\n"));
+}
+
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn a_message_during_a_turn_arrives_once() {
+    let (_model, _server, mut client, chat) = begin(0).await;
+    let run = tool("Bash", json!({ "command": "sleep 2" }));
+    client.say(&chat, &calls(&[run])).await;
+    client.until(|app| !tools(app).is_empty()).await;
+    let second = client.say(&chat, "and this").await;
+    client
+        .until(|app| app.delivery(&second) == Some(Delivery::Delivered))
+        .await;
+    client.until_idle(&chat).await;
+    // Claude takes it along with the result of the tool.
+    assert_eq!(client.app.turns.len(), 1);
+    assert!(client.app.said().last().unwrap().contains("and this"));
+}
+
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn claude_continues_after_its_process_is_killed() {
+    let (model, server, mut client, chat) = begin(20).await;
+    client.say(&chat, "count 100000").await;
+    // Claude Code saves the conversation a moment after it begins.
+    client.until(|app| words(app) > 50).await;
+    kill_claude(&server);
+    client.until(|app| ends(app).len() == 2).await;
+    client.until_idle(&chat).await;
+
+    assert_eq!(
+        client.app.turns_started_by(),
+        [TurnStart::Message, TurnStart::Recovery]
+    );
+    assert_eq!(
+        ends(&client.app),
+        [TurnEndReason::AgentLost, TurnEndReason::Finished]
+    );
+    assert!(client.app.said()[1].contains("You were interrupted"));
+    // It is the same conversation, and the user never sees Skipper's own message.
+    assert!(model.seen.lock().unwrap().contains("count 100000"));
+    let messages = client.app.items.values();
+    let messages = messages.filter(|item| matches!(item.content, ItemContent::UserMessage(_)));
+    assert_eq!(messages.count(), 1);
+}
+
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn a_lost_conversation_does_not_block_the_chat() {
+    let (_model, server, mut client, chat) = begin(0).await;
+    client.say(&chat, "one").await;
+    client.until_idle(&chat).await;
+    kill_claude(&server);
+    std::fs::remove_dir_all(PathBuf::from(server.folder()).join("home/.claude/projects")).unwrap();
+
+    client.say(&chat, "two").await;
+    client.until(|app| app.said().len() == 2).await;
+    client.until_idle(&chat).await;
+    assert_eq!(client.app.said()[1], "Done: two");
+    let told = client.app.items.values().any(|item| {
+        matches!(&item.content, ItemContent::Notice(notice)
+            if notice.text.contains("starts without it"))
+    });
+    assert!(told);
+}
+
+/// Kills only the Claude Code that this test's server started, found by its holder.
+fn kill_claude(server: &TestServer) {
+    let output = std::process::Command::new("ps")
+        .args(["-axo", "pid=,ppid=,command="])
+        .output()
+        .unwrap();
+    let output = String::from_utf8(output.stdout).unwrap();
+    let processes: Vec<(&str, &str, String)> = output
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let (id, parent) = (words.next()?, words.next()?);
+            Some((id, parent, words.collect::<Vec<_>>().join(" ")))
+        })
+        .collect();
+    let folder = server.data_dir().display().to_string();
+    let (holder, ..) = processes
+        .iter()
+        .find(|(_, _, command)| command.contains(" hold ") && command.contains(&folder))
+        .expect("the holder is not running");
+    let (claude, ..) = processes
+        .iter()
+        .find(|(_, parent, _)| parent == holder)
+        .expect("Claude Code is not running");
+    let killed = std::process::Command::new("kill")
+        .args(["-9", claude])
+        .status()
+        .unwrap();
+    assert!(killed.success());
+}
