@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use rusqlite::params;
-use skipper_protocol::{AgentId, Change, PlanLimit, PlanLimits, Timestamp};
+use skipper_protocol::{AgentId, AutomaticWork, Change, PlanLimit, PlanLimits, Timestamp};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tracing::debug;
 
@@ -141,6 +141,7 @@ impl Tx<'_> {
             agent_id: agent.clone(),
             limits: answer.limits,
             uses_paid_extra: answer.uses_paid_extra,
+            automatic_work: AutomaticWork::Allowed,
             read_at: self.now,
         })
     }

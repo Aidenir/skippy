@@ -868,6 +868,7 @@ fn permission(title: String) -> Permission {
         id: id.into(),
         label: label.into(),
         kind,
+        lasting: None,
     };
     let options = vec![
         option("allow", "Allow", PermissionKind::AllowOnce),

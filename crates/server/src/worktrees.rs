@@ -112,7 +112,11 @@ impl Tx<'_> {
         let branch = match branch {
             Some(branch) if git::is_branch_name(branch) => branch.to_owned(),
             Some(branch) => return Ok(Err(format!("{branch} cannot be the name of a branch."))),
-            None => branch_name(&task.title, &task.id.0),
+            None => match &task.ticket_id {
+                // Its title can be anyone's words, and agents get to see the branch.
+                Some(ticket) => branch_name(&self.ticket_key(ticket)?, &task.id.0),
+                None => branch_name(&task.title, &task.id.0),
+            },
         };
         // Two repositories can have the same name, and the folder of the other one may
         // not have been made yet.
@@ -127,6 +131,7 @@ impl Tx<'_> {
             folder.set_file_name(format!("{}-{}", repository.name, &id[id.len() - 4..]));
         }
         let worktree = Worktree {
+            setup: None,
             id: WorktreeId(id),
             project_id: task.project_id.clone(),
             task_id: Some(task.id.clone()),

@@ -326,6 +326,7 @@ impl RepositoryNode {
                 || blockers.contains(&MergeBlocker::ChecksNotStarted));
         Reading {
             details: PullRequestDetails {
+                outsider: None,
                 title: node.title,
                 state,
                 draft: node.is_draft,
@@ -366,6 +367,7 @@ impl Thread {
     fn into_comment(self) -> Option<ReviewComment> {
         let comment = self.comments.nodes.into_iter().next()?;
         Some(ReviewComment {
+            author_can_push: false,
             // GitHub's own name for people who deleted their account.
             author: comment.author.map_or("ghost".into(), |author| author.login),
             text: comment.body,

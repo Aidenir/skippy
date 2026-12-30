@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
-use crate::{ChatId, ItemId, RequestId, Timestamp, TurnId};
+use crate::{ChatId, ItemId, LastingChoice, RequestId, Timestamp, TurnId};
 
 /// Something an agent asked the user. It stays open until it is answered or
 /// withdrawn, also when the server restarts.
@@ -27,6 +27,16 @@ pub struct Request {
 pub enum RequestContent {
     Permission(Permission),
     Questions(Questions),
+    Plan(ProposedPlan),
+}
+
+/// What the agent would do. It changes nothing before the user agrees.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposedPlan {
+    /// Markdown.
+    pub text: String,
 }
 
 #[typeshare]
@@ -46,6 +56,8 @@ pub struct PermissionOption {
     pub id: String,
     pub label: String,
     pub kind: PermissionKind,
+    /// Picking this one also gives this standing answer.
+    pub lasting: Option<LastingChoice>,
 }
 
 #[typeshare]
@@ -106,6 +118,17 @@ pub enum RequestState {
 pub enum Answer {
     Permission(PermissionAnswer),
     Questions(QuestionsAnswer),
+    Plan(PlanAnswer),
+}
+
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanAnswer {
+    /// Lets the agent begin, and turns `planFirst` off for the chat.
+    pub approved: bool,
+    /// What to change about the plan.
+    pub note: Option<String>,
 }
 
 #[typeshare]

@@ -45,6 +45,9 @@ impl Driver for FakeDriver {
                 interrupt: true,
                 steer: self.steers,
                 resume: true,
+                attachments: false,
+                edit_waiting: false,
+                plan_first: false,
             },
         }
     }

@@ -7,7 +7,7 @@
 //! there cannot lose anything. `switch.json` exists for as long as that is undecided.
 
 use std::fs::{File, Permissions};
-use std::io::{self, ErrorKind};
+use std::io::ErrorKind;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -27,6 +27,7 @@ use crate::store;
 
 const PROGRAM: &str = "skipper-server";
 const POLL: Duration = Duration::from_millis(50);
+const BUSY_PATIENCE: Duration = Duration::from_secs(5);
 /// How long an old server gets to stop, or to come back.
 const STOP_PATIENCE: Duration = Duration::from_secs(30);
 /// How long a server on trial waits for an installer that may be gone. Longer than an
@@ -80,12 +81,29 @@ pub struct Installer<'a> {
     pub patience: Duration,
     /// The service has new options, so the running version has to start again with them.
     pub new_options: bool,
+    /// From `wait_for_other_installer`, which comes before reading the old options.
+    pub only_one: File,
+}
+
+/// Keeps other installers waiting until the result is dropped.
+pub fn wait_for_other_installer(dir: &DataDir) -> Result<File> {
+    create_private_dir(&dir.versions())?;
+    let path = dir.versions().join("lock");
+    let deadline = Instant::now() + 2 * TRIAL_LIMIT;
+    loop {
+        if let Some(lock) = lock_file(&path)? {
+            return Ok(lock);
+        }
+        if Instant::now() >= deadline {
+            bail!("another update is still running");
+        }
+        std::thread::sleep(POLL);
+    }
 }
 
 impl Installer<'_> {
     /// Copies `program` into the data folder and runs it as the service from now on.
     pub fn install(&self, program: &Path, skip_failed: bool) -> Result<Outcome> {
-        let _only_one = self.wait_for_other_installer()?;
         self.recover()?;
 
         let version = version_of(program)?;
@@ -155,21 +173,6 @@ impl Installer<'_> {
 
     fn backup(&self) -> PathBuf {
         self.dir.backups().join("before-update.db")
-    }
-
-    fn wait_for_other_installer(&self) -> Result<File> {
-        create_private_dir(&self.dir.versions())?;
-        let path = self.dir.versions().join("lock");
-        let deadline = Instant::now() + 2 * TRIAL_LIMIT;
-        loop {
-            if let Some(lock) = lock_file(&path)? {
-                return Ok(lock);
-            }
-            if Instant::now() >= deadline {
-                bail!("another update is still running");
-            }
-            std::thread::sleep(POLL);
-        }
     }
 
     fn copy_program(&self, program: &Path, name: &str) -> Result<()> {
@@ -420,17 +423,18 @@ impl Trial {
 
 /// Runs the program to ask for its version.
 pub fn version_of(program: &Path) -> Result<Version> {
-    let mut tries = 0;
+    let deadline = Instant::now() + BUSY_PATIENCE;
     let output = loop {
-        let output = Command::new(program).arg("--version").output();
-        // A program that was just written can still be open in a process that started at that
-        // moment.
-        let is_busy = |error: &io::Error| error.kind() == ErrorKind::ExecutableFileBusy;
-        if tries == 20 || !output.as_ref().is_err_and(is_busy) {
-            break output;
+        match Command::new(program).arg("--version").output() {
+            // A process that another thread started while the file was being written can
+            // keep it open for a moment.
+            Err(error)
+                if error.kind() == ErrorKind::ExecutableFileBusy && Instant::now() < deadline =>
+            {
+                std::thread::sleep(POLL);
+            }
+            result => break result,
         }
-        tries += 1;
-        std::thread::sleep(Duration::from_millis(50));
     };
     let output = output.with_context(|| format!("could not run {}", program.display()))?;
     let text = String::from_utf8_lossy(&output.stdout);
@@ -484,4 +488,26 @@ fn remove_dir(path: &Path) -> Result<()> {
 
 fn sync_dir(path: &Path) -> Result<()> {
     Ok(File::open(path)?.sync_all()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+
+    use super::*;
+
+    #[test]
+    fn it_waits_until_nobody_writes_to_the_program() {
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("server");
+        let mut file = File::create(&program).unwrap();
+        file.write_all(b"#!/bin/sh\necho skipper-server 1.2.3\n")
+            .unwrap();
+        file.set_permissions(Permissions::from_mode(0o700)).unwrap();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            drop(file);
+        });
+        assert_eq!(version_of(&program).unwrap(), Version::new(1, 2, 3));
+    }
 }

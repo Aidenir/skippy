@@ -105,6 +105,9 @@ impl Driver for CodexDriver {
                 interrupt: true,
                 steer: true,
                 resume: true,
+                attachments: false,
+                edit_waiting: false,
+                plan_first: false,
             },
         }
     }

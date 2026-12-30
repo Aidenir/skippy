@@ -12,6 +12,7 @@ use skipper_protocol::{
 
 use crate::chats::{Affected, failed, short_title};
 use crate::driver::Drivers;
+use crate::folders::expand;
 use crate::git::find_checkout;
 use crate::paths::{DataDir, create_private_dir};
 use crate::store::{Tx, new_id, to_json};
@@ -120,6 +121,7 @@ impl Tx<'_> {
             ticket_id: command.ticket_id.clone(),
             pinned: false,
             archived: false,
+            automatic_fixes: true,
             created_at: self.now,
             updated_at: self.now,
         };
@@ -136,6 +138,8 @@ impl Tx<'_> {
         chat.id = chat_id.clone();
         chat.project_id = Some(id.clone());
         self.put_chat(&chat)?;
+        // If the ticket has not been read yet, its tasks come when it has.
+        self.add_ticket_tasks(&project)?;
         Ok(CommandOutcome::ProjectCreated(ProjectCreated {
             project_id: id,
             chat_id,
@@ -165,6 +169,7 @@ impl Tx<'_> {
             project.agent_id = agent_id.clone();
         }
         project.pinned = command.pinned.unwrap_or(project.pinned);
+        project.automatic_fixes = command.automatic_fixes.unwrap_or(project.automatic_fixes);
         let mut affected = Vec::new();
         if let Some(archived) = command.archived
             && archived != project.archived
@@ -178,6 +183,8 @@ impl Tx<'_> {
             }
         }
         self.put_project(&project)?;
+        // Its ticket may have been read or changed while it was archived.
+        self.add_ticket_tasks(&project)?;
         Ok((CommandOutcome::Done, affected))
     }
 
@@ -265,6 +272,11 @@ impl Tx<'_> {
             trust: known
                 .as_ref()
                 .map_or(RepositoryTrust::Undecided, |known| known.trust),
+            setup: known.as_ref().and_then(|known| known.setup.clone()),
+            main_branch: known.as_ref().and_then(|known| known.main_branch),
+            suggested_setup: known
+                .as_ref()
+                .and_then(|known| known.suggested_setup.clone()),
         };
         if known.as_ref() != Some(&repository) {
             self.put_repository(&repository)?;
@@ -274,7 +286,8 @@ impl Tx<'_> {
 }
 
 fn checkout(folder: &str) -> Option<crate::git::Checkout> {
-    let folder = Path::new(folder);
+    let folder = expand(folder);
+    let folder = Path::new(&folder);
     if !folder.is_absolute() {
         return None;
     }

@@ -615,6 +615,7 @@ fn tokens(usage: &Value) -> u64 {
 
 fn options() -> Vec<PermissionOption> {
     let option = |id: &str, label: &str, kind| PermissionOption {
+        lasting: None,
         id: id.into(),
         label: label.into(),
         kind,

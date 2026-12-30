@@ -6,7 +6,7 @@ use super::read::{Issue, Nodes, TICKET_FIELDS, WorkflowState};
 use super::{Linear, LinearError, State, StateKind, Ticket};
 
 /// How far the work on a ticket is. Each team has its own names for this in Linear.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Stage {
     Started,

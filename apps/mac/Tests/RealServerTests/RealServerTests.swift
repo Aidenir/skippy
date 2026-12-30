@@ -93,7 +93,8 @@ private func wait(for what: String, until condition: () -> Bool) async throws {
         session.start()
         try await wait(for: "the connection") { session.status == .online }
         let create = CreateChat(
-            agentId: "fake", folder: NSHomeDirectory(), title: nil, projectId: nil, taskId: nil)
+            agentId: "fake", folder: NSHomeDirectory(), title: nil, projectId: nil, taskId: nil,
+            settings: nil)
         guard case .chatCreated(let created) = await session.perform(.createChat(create)) else {
             throw ServerError(description: "The chat was not created")
         }

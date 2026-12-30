@@ -18,8 +18,11 @@ use skipper_server::driver::Drivers;
 use skipper_server::fake_driver::FakeDriver;
 use skipper_server::github::{self, Gh};
 use skipper_server::identity::Identity;
-use skipper_server::install::{Installer, Outcome, Trial, read_json, write_json};
+use skipper_server::install::{
+    Installer, Outcome, Trial, read_json, wait_for_other_installer, write_json,
+};
 use skipper_server::linear::{ENDPOINT, Key, Keys, Linear};
+use skipper_server::linear_service::LinearService;
 use skipper_server::link::Holders;
 use skipper_server::listener::{check_address, listen};
 use skipper_server::paths::DataDir;
@@ -68,6 +71,9 @@ enum Action {
         /// Do not read the limits of the user's plans, for tests.
         #[arg(long, hide = true)]
         without_plan_limits: bool,
+        /// Another address than Linear's, for development.
+        #[arg(long, default_value = ENDPOINT, hide = true)]
+        linear_url: String,
         /// The GitHub whose login apps are shown.
         #[arg(long, hide = true, default_value = "github.com")]
         github_host: String,
@@ -162,6 +168,7 @@ fn main() -> Result<()> {
             claude,
             codex,
             fake_agent,
+            linear_url,
             github_host,
             github_seconds,
             without_plan_limits,
@@ -175,11 +182,12 @@ fn main() -> Result<()> {
                 dir,
                 listen,
                 name,
-                (
-                    ClaudeDriver { program: claude },
-                    CodexDriver { program: codex },
-                ),
-                fake_agent,
+                Agents {
+                    claude: ClaudeDriver { program: claude },
+                    codex: CodexDriver { program: codex },
+                    fake: fake_agent,
+                },
+                linear_url,
                 !without_plan_limits,
                 github,
             ))
@@ -239,6 +247,8 @@ fn background_service(dir: &DataDir, options: Vec<String>) -> Result<Box<dyn Ser
 fn install(dir: &DataDir, program: &Path, skip_failed: bool, options: Vec<String>) -> Result<()> {
     // Goes on when the app or terminal that started it is closed.
     let _ = nix::unistd::setsid();
+    // Until the options are saved, so that no other installer works with old ones.
+    let only_one = wait_for_other_installer(dir)?;
     let old_options: Vec<String> = read_json(&dir.service())?.unwrap_or_default();
     let new_options = !options.is_empty() && options != old_options;
     let options = if new_options { options } else { old_options };
@@ -248,6 +258,7 @@ fn install(dir: &DataDir, program: &Path, skip_failed: bool, options: Vec<String
         service: service.as_ref(),
         patience: START_PATIENCE,
         new_options,
+        only_one,
     };
     match installer.install(program, skip_failed)? {
         Outcome::AlreadyRunning => println!("This version is already running."),
@@ -282,12 +293,18 @@ fn update(dir: &DataDir, from: &str) -> Result<()> {
     }
 }
 
+struct Agents {
+    claude: ClaudeDriver,
+    codex: CodexDriver,
+    fake: Option<PathBuf>,
+}
+
 async fn run(
     dir: DataDir,
     addresses: Vec<SocketAddr>,
     name: Option<String>,
-    (claude, codex): (ClaudeDriver, CodexDriver),
-    fake_agent: Option<PathBuf>,
+    agents: Agents,
+    linear_url: String,
     reads_plan_limits: bool,
     github: github::Settings,
 ) -> Result<()> {
@@ -297,7 +314,7 @@ async fn run(
         .init();
     let _lock = dir.lock()?;
     let trial = Trial::begin(&dir)?;
-    let prepared = prepare(dir, addresses, name, claude, codex, fake_agent).await;
+    let prepared = prepare(dir, addresses, name, agents, linear_url).await;
     if let (Some(trial), Err(error)) = (&trial, &prepared) {
         trial.fail(error);
     }
@@ -319,6 +336,8 @@ async fn run(
         tokio::spawn(plan_limits::watch(server.clone()));
     }
     tokio::spawn(look_after_worktrees(server.clone()));
+    let linear = server.clone();
+    tokio::spawn(async move { linear.linear.run().await });
     tokio::spawn(github::connect(server.clone(), github));
 
     let mut terminate = signal(SignalKind::terminate())?;
@@ -334,11 +353,10 @@ async fn prepare(
     dir: DataDir,
     addresses: Vec<SocketAddr>,
     name: Option<String>,
-    claude: ClaudeDriver,
-    codex: CodexDriver,
-    fake_agent: Option<PathBuf>,
+    agents: Agents,
+    linear_url: String,
 ) -> Result<(Arc<Server>, Arc<Identity>, Vec<TcpListener>)> {
-    let store = Store::open(&dir.database())?;
+    let store = Arc::new(Store::open(&dir.database())?);
     let identity = Arc::new(Identity::load_or_create(&dir)?);
 
     let mut listeners = Vec::new();
@@ -363,6 +381,11 @@ async fn prepare(
     })?;
 
     let mut drivers = Drivers::default();
+    let Agents {
+        claude,
+        codex,
+        fake,
+    } = agents;
     drivers.add(claude.clone());
     drivers.add(codex.clone());
     tokio::spawn(async move {
@@ -371,7 +394,7 @@ async fn prepare(
         let version = codex.version().await;
         check_version("Codex", version, codex_driver::TESTED_VERSION);
     });
-    if let Some(program) = fake_agent {
+    if let Some(program) = fake {
         let program = program
             .canonicalize()
             .context("the fake agent is missing")?;
@@ -384,6 +407,7 @@ async fn prepare(
         }
     }
     let server = Arc::new(Server {
+        linear: LinearService::new(store.clone(), Keys::new(&dir), linear_url),
         store,
         dir,
         drivers,

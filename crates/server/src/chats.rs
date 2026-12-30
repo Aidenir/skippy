@@ -3,19 +3,20 @@
 use std::collections::HashSet;
 use std::path::Path;
 
-use anyhow::Result;
+use anyhow::{Result, bail};
 use rusqlite::params;
 use skipper_protocol::{
-    AgentId, Answer, AnswerRequest, Chat, ChatCreated, ChatId, ChatItems, ChatStatus, Command,
-    CommandCall, CommandOutcome, CreateChat, Delivery, DeviceId, Devices, Failure, FailureReason,
-    Item, ItemContent, ItemId, MessageSaved, Query, QueryOutcome, RequestContent, RequestState,
-    SendMessage, UserMessage,
+    AgentId, Answer, AnswerRequest, Chat, ChatCreated, ChatId, ChatItems, ChatSettings, ChatStatus,
+    Command, CommandCall, CommandId, CommandOutcome, CreateChat, Delivery, DeviceId, Devices,
+    Failure, FailureReason, Item, ItemContent, ItemId, MessageSaved, Query, QueryOutcome,
+    RequestContent, RequestState, SendMessage, Sender, UserMessage,
 };
 
 use crate::driver::Drivers;
+use crate::folders::expand;
 use crate::paths::{DataDir, create_private_dir};
 use crate::projects::no_agent;
-use crate::store::{Tx, new_id};
+use crate::store::{Tx, new_id, to_json};
 
 const MAX_ITEMS: u32 = 200;
 const MAX_TITLE_CHARS: usize = 80;
@@ -52,30 +53,42 @@ impl Tx<'_> {
         drivers: &Drivers,
         dir: &DataDir,
     ) -> Result<(CommandOutcome, Affected)> {
-        let earlier = self.one(
-            "SELECT outcome FROM commands WHERE device_id = ?1 AND id = ?2",
-            [&device.0, &call.id.0],
-        )?;
-        if let Some(outcome) = earlier {
+        if let Some(outcome) = self.earlier_outcome(device, &call.id)? {
             return Ok((outcome, Vec::new()));
         }
         // Saved first, because removing a device also removes its commands.
-        let outcome_json = |outcome: &CommandOutcome| serde_json::to_string(outcome);
-        self.run(
-            "INSERT INTO commands (device_id, id, at, outcome) VALUES (?1, ?2, ?3, ?4)",
-            params![
-                device.0,
-                call.id.0,
-                self.now as i64,
-                outcome_json(&CommandOutcome::Done)?
-            ],
-        )?;
+        self.remember_outcome(device, &call.id, &CommandOutcome::Done)?;
         let (outcome, affected) = self.execute(&call.command, drivers, dir)?;
         self.run(
             "UPDATE commands SET outcome = ?3 WHERE device_id = ?1 AND id = ?2",
-            params![device.0, call.id.0, outcome_json(&outcome)?],
+            params![device.0, call.id.0, to_json(&outcome)?],
         )?;
         Ok((outcome, affected))
+    }
+
+    pub(crate) fn earlier_outcome(
+        &self,
+        device: &DeviceId,
+        command: &CommandId,
+    ) -> Result<Option<CommandOutcome>> {
+        self.one(
+            "SELECT outcome FROM commands WHERE device_id = ?1 AND id = ?2",
+            [&device.0, &command.0],
+        )
+    }
+
+    /// Does nothing if the command has an outcome already.
+    pub(crate) fn remember_outcome(
+        &self,
+        device: &DeviceId,
+        command: &CommandId,
+        outcome: &CommandOutcome,
+    ) -> Result<()> {
+        self.run(
+            "INSERT OR IGNORE INTO commands (device_id, id, at, outcome) VALUES (?1, ?2, ?3, ?4)",
+            params![device.0, command.0, self.now as i64, to_json(outcome)?],
+        )?;
+        Ok(())
     }
 
     pub fn forget_old_commands(&self) -> Result<()> {
@@ -118,6 +131,18 @@ impl Tx<'_> {
                 Ok((outcome, vec![interrupt.chat_id.clone()]))
             }
             Command::AnswerRequest(answer) => self.answer_request(answer, drivers),
+            Command::AnswerDecision(command) => Ok((self.answer_decision(command)?, Vec::new())),
+            Command::EditChatSettings(_)
+            | Command::UploadAttachment(_)
+            | Command::EditMessage(_)
+            | Command::RemoveMessage(_)
+            | Command::SetRepositorySetup(_)
+            | Command::SaveFile(_)
+            | Command::DismissOutsideMerge(_)
+            | Command::SetStandingAnswer(_)
+            | Command::RemoveStandingAnswer(_)
+            | Command::SwitchAgent(_)
+            | Command::ContinueAutomaticWork(_) => Ok((not_yet(), Vec::new())),
             Command::RemoveDevice(remove) => {
                 let outcome = if self.remove_device(&remove.device_id)? {
                     CommandOutcome::Done
@@ -125,6 +150,9 @@ impl Tx<'_> {
                     failed(FailureReason::NotFound, "That device is not paired.")
                 };
                 Ok((outcome, Vec::new()))
+            }
+            Command::EditSettings(command) => {
+                Ok((self.edit_settings(command, drivers)?, Vec::new()))
             }
             Command::CreateProject(command) => {
                 Ok((self.create_project(command, drivers, dir)?, Vec::new()))
@@ -145,8 +173,10 @@ impl Tx<'_> {
             Command::OpenTerminal(command) => Ok((self.open_terminal(command)?, Vec::new())),
             Command::ResizeTerminal(command) => Ok((self.resize_terminal(command)?, Vec::new())),
             Command::CloseTerminal(command) => Ok((self.close_terminal(command)?, Vec::new())),
-            Command::ConnectLinear(_) | Command::DisconnectLinear | Command::UpdateServer => {
-                Ok((not_yet(), Vec::new()))
+            Command::UpdateServer => Ok((not_yet(), Vec::new())),
+            // These wait for Linear, which a transaction must not.
+            Command::ConnectLinear(_) | Command::DisconnectLinear => {
+                bail!("this command does not run in a transaction")
             }
         }
     }
@@ -160,7 +190,14 @@ impl Tx<'_> {
         if drivers.find(&create.agent_id).is_none() {
             return Ok(no_agent());
         }
-        let mut folder = create.folder.clone();
+        if create
+            .settings
+            .as_ref()
+            .is_some_and(|settings| *settings != ChatSettings::default())
+        {
+            return Ok(not_yet());
+        }
+        let folder;
         if let Some(task_id) = &create.task_id {
             let task = self.task(task_id)?;
             let task = task.filter(|task| Some(&task.project_id) == create.project_id.as_ref());
@@ -177,6 +214,15 @@ impl Tx<'_> {
             return Ok(failed(
                 FailureReason::Invalid,
                 "A project has one chat of its own. Other chats belong to a task.",
+            ));
+        } else if let Some(given) = &create.folder {
+            folder = expand(given);
+        } else if let Some(start) = self.settings()?.start_folder {
+            folder = start;
+        } else {
+            return Ok(failed(
+                FailureReason::Invalid,
+                "Choose the folder that new chats start in first.",
             ));
         }
         let path = Path::new(&folder);
@@ -207,6 +253,8 @@ impl Tx<'_> {
             task_id: None,
             title: title.to_owned(),
             agent_id: agent_id.clone(),
+            next_agent_id: None,
+            settings: ChatSettings::default(),
             folder: folder.to_owned(),
             status: ChatStatus::Idle,
             archived: false,
@@ -226,18 +274,26 @@ impl Tx<'_> {
     }
 
     fn save_message(&self, send: &SendMessage) -> Result<CommandOutcome> {
+        if !send.attachments.is_empty() {
+            return Ok(not_yet());
+        }
         let Some(chat) = self.chat(&send.chat_id)? else {
             return Ok(no_chat());
         };
         if send.text.trim().is_empty() {
             return Ok(failed(FailureReason::Invalid, "The message is empty."));
         }
-        let item_id = self.add_user_message(chat, &send.text)?;
+        let item_id = self.add_user_message(chat, &send.text, Sender::User)?;
         Ok(CommandOutcome::MessageSaved(MessageSaved { item_id }))
     }
 
     /// Saves a message for the chat's agent, which then has work to do.
-    pub(crate) fn add_user_message(&self, mut chat: Chat, text: &str) -> Result<ItemId> {
+    pub(crate) fn add_user_message(
+        &self,
+        mut chat: Chat,
+        text: &str,
+        sender: Sender,
+    ) -> Result<ItemId> {
         let item = Item {
             id: ItemId(new_id()),
             chat_id: chat.id.clone(),
@@ -246,7 +302,9 @@ impl Tx<'_> {
             position: self.next_position(&chat.id)?,
             created_at: self.now,
             content: ItemContent::UserMessage(UserMessage {
+                attachments: Vec::new(),
                 text: text.to_owned(),
+                sender,
                 delivery: Delivery::Waiting,
             }),
         };
@@ -367,7 +425,20 @@ impl Tx<'_> {
                     has_more,
                 }))
             }
-            Query::FindTickets(query) => self.find_tickets(query),
+            Query::FindTickets(_) => bail!("this query does not run in a transaction"),
+            // Folders are found without the database.
+            Query::FindFolders(_)
+            | Query::FindFiles(_)
+            | Query::ListFolder(_)
+            | Query::ReadFile(_)
+            | Query::AgentOptions(_)
+            | Query::Attachment(_)
+            | Query::ChangedFiles(_)
+            | Query::FileChange(_)
+            | Query::Search(_) => Ok(QueryOutcome::Failed(Failure {
+                reason: FailureReason::Unsupported,
+                message: "This server cannot do that yet.".into(),
+            })),
             Query::Devices => Ok(QueryOutcome::Devices(Devices {
                 devices: self.devices(Some(device))?,
             })),

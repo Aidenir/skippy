@@ -117,7 +117,7 @@ Agents in a project get a few tools from Skipper, in `agent_tools.rs`: create, s
 
 Agents may use git and open pull requests without asking, and "What waits for the user" counts here too. These rules stop an agent that forgets, not one that tries, because it has the user's own access. Protecting the branch on GitHub is the stronger guard.
 
-Tickets, terminals, plan limits and merging are still being built. Their commands fail with `unsupported`.
+Tickets, terminals, plan limits, merging, automatic fixes, switching agents, reading changes and search are still being built. Their commands fail with `unsupported`.
 
 ## Pull requests
 

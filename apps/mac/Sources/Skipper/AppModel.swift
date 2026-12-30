@@ -217,7 +217,8 @@ final class AppModel {
     func createChat(agentId: AgentId, folder: String, message: String) async -> String? {
         guard let session else { return nil }
         let create = CreateChat(
-            agentId: agentId, folder: folder, title: nil, projectId: nil, taskId: nil)
+            agentId: agentId, folder: folder, title: nil, projectId: nil, taskId: nil,
+            settings: nil)
         switch await session.perform(.createChat(create)) {
         case .chatCreated(let created):
             destinations[session.server.id] = .chat(created.chatId)
