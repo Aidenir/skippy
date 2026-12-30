@@ -122,9 +122,15 @@ extension FakeServer {
         ask(
             .permission(
                 Permission(
-                    title: "Install the package “qrcode”",
+                    title: "npm install qrcode && npm run build && npm test -- --run src/gift-cards",
                     options: [
                         PermissionOption(id: "yes", label: "Allow", kind: .allowOnce),
+                        PermissionOption(
+                            id: "always",
+                            label: "Always allow in this chat: commands that start with npm install, "
+                                + "commands that start with npm run build, and commands that start "
+                                + "with npm test, in the folder of this chat",
+                            kind: .allowAlways),
                         PermissionOption(id: "no", label: "Don’t allow", kind: .rejectOnce),
                     ])), in: turn)
         return chat
