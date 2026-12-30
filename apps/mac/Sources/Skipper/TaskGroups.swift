@@ -98,7 +98,10 @@ struct TaskPullRequests: View {
                     let isDraft = pullRequest.details?.draft == true
                     row("arrow.triangle.pull", isDraft ? Theme.muted : Theme.green) {
                         WebLink(text: "#\(pullRequest.number)", url: pullRequest.url)
-                        Text(pullRequest.summary)
+                        // The line above can already say it.
+                        if pullRequest.summary.asSentence != session.overview.activity(of: task) {
+                            Text(pullRequest.summary)
+                        }
                     }
                 }
                 if let last = merged.last {

@@ -125,6 +125,8 @@ final class AppModel {
     func start(arguments: [String]) async {
         guard !started else { return }
         started = true
+        // The settings window does not take this from its view.
+        NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
         reconnectOnWake()
         if arguments.contains("--example") {
             await openExample()
