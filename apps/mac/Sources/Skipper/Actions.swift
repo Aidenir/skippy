@@ -155,7 +155,7 @@ extension AppModel {
             .editProject(
                 EditProject(
                     projectId: project.id, title: nil, agentId: nil, pinned: !project.pinned,
-                    archived: nil)))
+                    archived: nil, automaticFixes: nil)))
     }
 
     func setArchived(_ project: Project, _ archived: Bool) {
@@ -163,7 +163,7 @@ extension AppModel {
             .editProject(
                 EditProject(
                     projectId: project.id, title: nil, agentId: nil, pinned: nil,
-                    archived: archived)))
+                    archived: archived, automaticFixes: nil)))
     }
 
     func confirmArchive(_ project: Project) {

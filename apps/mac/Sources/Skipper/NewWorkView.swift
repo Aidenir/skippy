@@ -149,7 +149,8 @@ struct NewWorkView: View {
         if asksForFolder {
             let path = cleaned(folder)
             if startFolder == nil || keepsFolder {
-                let edit = EditSettings(startFolder: path, defaultAgentId: nil)
+                let edit = EditSettings(
+                    startFolder: path, defaultAgentId: nil, agentDefaults: nil)
                 if case .failed(let problem)? = await model.session?.perform(.editSettings(edit)) {
                     return problem.message
                 }

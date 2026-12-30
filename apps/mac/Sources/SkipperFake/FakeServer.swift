@@ -49,7 +49,7 @@ public actor FakeServer {
     var pullRequests: [PullRequestId: PullRequest] = [:]
     var planLimits: [PlanLimits] = []
     var services: [ServiceId: Service] = [:]
-    var settings = ServerSettings(startFolder: nil, defaultAgentId: nil)
+    var settings = ServerSettings(startFolder: nil, defaultAgentId: nil, agentDefaults: [])
     /// What the fake Linear has. A ticket moves to `tickets` when a project uses it.
     var linear: [Ticket] = []
     private var work: [ChatId: Task<Void, Never>] = [:]
@@ -57,10 +57,14 @@ public actor FakeServer {
     public static let agents = [
         Agent(
             id: "claude", name: "Claude",
-            abilities: AgentAbilities(interrupt: true, steer: false, resume: true)),
+            abilities: AgentAbilities(
+                interrupt: true, steer: false, resume: true, attachments: false,
+                editWaiting: false, planFirst: false)),
         Agent(
             id: "codex", name: "Codex",
-            abilities: AgentAbilities(interrupt: true, steer: false, resume: true)),
+            abilities: AgentAbilities(
+                interrupt: true, steer: false, resume: true, attachments: false,
+                editWaiting: false, planFirst: false)),
     ]
 
     public init(name: String, fingerprint: String, pace: Duration = .milliseconds(60)) {
@@ -173,12 +177,12 @@ public actor FakeServer {
                         cursor: Cursor(logId: logId, seq: seq), chats: Array(chats.values),
                         runningTurns: turns.values.filter { $0.end == nil },
                         openRequests: requests.values.filter { $0.state == .open },
-                        projects: Array(projects.values),
+                        openDecisions: [], runningWork: [], projects: Array(projects.values),
                         repositories: Array(repositories.values), tasks: Array(tasks.values),
                         tickets: Array(tickets.values),
                         pullRequests: Array(pullRequests.values), worktrees: [], terminals: [],
-                        planLimits: planLimits, services: Array(services.values),
-                        settings: settings)))
+                        planLimits: planLimits, webPages: [], services: Array(services.values),
+                        standingAnswers: [], settings: settings)))
         }
         send(.caughtUp)
     }
@@ -211,11 +215,13 @@ public actor FakeServer {
                     }))
         case .findTickets(let query): return findTickets(query.text)
         case .findFolders(let query): return findFolders(query)
+        default: return .failed(Self.notYet)
         }
     }
 
     // MARK: Commands
 
+    private static let chatSettings = ChatSettings(model: nil, effort: nil, planFirst: false)
     private static let noChat = Failure(reason: .notFound, message: "That chat does not exist.")
     static let notYet = Failure(
         reason: .unsupported, message: "The example server cannot do that yet.")
@@ -303,7 +309,7 @@ public actor FakeServer {
     func send(_ text: String, to chatId: ChatId) -> Item {
         let item = addItem(
             to: chatId, turnId: nil,
-            .userMessage(UserMessage(text: text, delivery: .waiting)))
+            .userMessage(UserMessage(text: text, attachments: [], sender: .user, delivery: .waiting)))
         startWorking(in: chatId)
         return item
     }
@@ -333,7 +339,10 @@ public actor FakeServer {
             Item(
                 id: next.id, chatId: chatId, turnId: turn.id, parentId: nil, position: position,
                 createdAt: next.createdAt,
-                content: .userMessage(UserMessage(text: message.text, delivery: .delivered))))
+                content: .userMessage(
+                    UserMessage(
+                        text: message.text, attachments: message.attachments,
+                        sender: message.sender, delivery: .delivered))))
         work[chatId] = Task { await reply(to: message.text, in: turn) }
     }
 
@@ -457,7 +466,7 @@ public actor FakeServer {
         set(
             Chat(
                 id: id, projectId: projectId, taskId: taskId, title: title, agentId: agentId,
-                folder: folder, status: .idle, archived: false, context: context,
+                nextAgentId: nil, settings: Self.chatSettings, folder: folder, status: .idle, archived: false, context: context,
                 createdAt: updatedAt ?? now,
                 updatedAt: updatedAt ?? now))
         return id
@@ -503,7 +512,8 @@ extension Chat {
     ) -> Chat {
         Chat(
             id: id, projectId: projectId, taskId: taskId, title: title ?? self.title,
-            agentId: agentId, folder: folder, status: status ?? self.status,
+            agentId: agentId, nextAgentId: nextAgentId, settings: settings, folder: folder,
+            status: status ?? self.status,
             archived: archived ?? self.archived,
             context: context, createdAt: createdAt, updatedAt: updatedAt)
     }

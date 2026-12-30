@@ -201,6 +201,7 @@ public final class ServerSession {
         case .item(let item):
             timelines[item.chatId]?.timeline?.update(item)
             outgoing.removeAll { $0.itemId == item.id }
+        case .itemRemoved(let gone): timelines[gone.chatId]?.timeline?.remove(gone.itemId)
         case .textAppended(let change): timelines[change.chatId]?.timeline?.append(change)
         default: break
         }
@@ -311,7 +312,7 @@ public final class ServerSession {
     public func sendMessage(_ text: String, to chatId: ChatId) {
         let id = UUID().uuidString
         outgoing.append(OutgoingMessage(id: id, chatId: chatId, text: text))
-        let command = Command.sendMessage(SendMessage(chatId: chatId, text: text))
+        let command = Command.sendMessage(SendMessage(chatId: chatId, text: text, attachments: []))
         enqueue(CommandCall(id: id, command: command)) { [weak self] outcome in
             self?.finishMessage(id, outcome)
         }

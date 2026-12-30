@@ -71,7 +71,8 @@ extension FakeServer {
         set(
             Repository(
                 id: repository.id, name: repository.name, folder: repository.folder,
-                github: repository.github, trust: decision.trusted ? .trusted : .refused))
+                github: repository.github, trust: decision.trusted ? .trusted : .refused, setup: repository.setup,
+                suggestedSetup: repository.suggestedSetup, mainBranch: repository.mainBranch))
         let waiting = projects.values.filter { $0.repositoryIds.contains(repository.id) }
             .map(\.id)
         for chat in chats.values {
@@ -210,7 +211,8 @@ extension FakeServer {
             Project(
                 id: id, title: title, chatId: chatId, agentId: agentId,
                 repositoryIds: repositoryIds, ticketId: ticketId, pinned: pinned,
-                archived: false, createdAt: updatedAt ?? now, updatedAt: updatedAt ?? now))
+                archived: false, automaticFixes: false, createdAt: updatedAt ?? now,
+                updatedAt: updatedAt ?? now))
         return id
     }
 
@@ -245,7 +247,8 @@ extension FakeServer {
                     title: task.title, state: state, draft: false, branch: "task-\(number)",
                     targetBranch: "main", commit: "abc\(number)", checks: checks,
                     openComments: [], blockers: blockers, mergeMethods: [.squash, .merge],
-                    defaultMergeMethod: .squash), problem: nil, merge: nil, updatedAt: now))
+                    defaultMergeMethod: .squash), problem: nil, merge: nil, fix: nil, outsideMerge: nil,
+                updatedAt: now))
     }
 
     /// The repository in a folder, which is new to the server at first.
@@ -256,7 +259,8 @@ extension FakeServer {
         let name = folder.split(separator: "/").last.map(String.init) ?? folder
         let repository = Repository(
             id: UUID().uuidString, name: name, folder: folder,
-            github: GitHubRepository(host: "github.com", name: "example/\(name)"), trust: trust)
+            github: GitHubRepository(host: "github.com", name: "example/\(name)"), trust: trust,
+            setup: nil, suggestedSetup: nil, mainBranch: nil)
         set(repository)
         return repository.id
     }
@@ -302,7 +306,8 @@ extension Project {
             id: id, title: title ?? self.title, chatId: chatId,
             agentId: agentId ?? self.agentId, repositoryIds: repositoryIds ?? self.repositoryIds,
             ticketId: ticketId, pinned: pinned ?? self.pinned,
-            archived: archived ?? self.archived, createdAt: createdAt, updatedAt: updatedAt)
+            archived: archived ?? self.archived, automaticFixes: automaticFixes,
+            createdAt: createdAt, updatedAt: updatedAt)
     }
 }
 
@@ -329,7 +334,8 @@ extension PullRequest {
     fileprivate func with(details: PullRequestDetails) -> PullRequest {
         PullRequest(
             id: id, projectId: projectId, taskId: taskId, repository: repository, number: number,
-            url: url, details: details, problem: problem, merge: merge, updatedAt: updatedAt)
+            url: url, details: details, problem: problem, merge: merge, fix: fix,
+            outsideMerge: outsideMerge, updatedAt: updatedAt)
     }
 }
 

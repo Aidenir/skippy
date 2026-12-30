@@ -88,12 +88,12 @@ private func wait(for what: String, until condition: () -> Bool) async throws {
     #expect(folder.name == "shop")
     #expect(folder.parent == "/work")
     await session.perform(
-        .editSettings(EditSettings(startFolder: folder.path, defaultAgentId: "codex")))
+        .editSettings(EditSettings(startFolder: folder.path, defaultAgentId: "codex", agentDefaults: nil)))
     try await wait(for: "the settings") { session.overview.settings.startFolder == "/work/shop" }
     #expect(session.defaultAgentId == "codex")
 
     let create = CreateChat(
-        agentId: "codex", folder: nil, title: nil, projectId: nil, taskId: nil)
+        agentId: "codex", folder: nil, title: nil, projectId: nil, taskId: nil, settings: nil)
     guard case .chatCreated(let created) = await session.perform(.createChat(create)) else {
         throw Failed(description: "The chat was not created")
     }
@@ -101,7 +101,7 @@ private func wait(for what: String, until condition: () -> Bool) async throws {
         session.overview.chats[created.chatId]?.folder == "/work/shop"
     }
 
-    let wrong = EditSettings(startFolder: "/nowhere", defaultAgentId: nil)
+    let wrong = EditSettings(startFolder: "/nowhere", defaultAgentId: nil, agentDefaults: nil)
     guard case .failed(let failure) = await session.perform(.editSettings(wrong)) else {
         throw Failed(description: "A folder that does not exist was accepted")
     }

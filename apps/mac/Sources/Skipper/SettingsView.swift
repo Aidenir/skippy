@@ -101,7 +101,7 @@ private struct GeneralSettings: View {
                 .font(.system(size: 13)).foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
                 FolderField(session: session, text: $folder) { path in
-                    save(EditSettings(startFolder: path, defaultAgentId: nil))
+                    save(EditSettings(startFolder: path, defaultAgentId: nil, agentDefaults: nil))
                 }
                 if let failure {
                     Text(failure).font(.system(size: 13)).foregroundStyle(Theme.red)
@@ -117,7 +117,7 @@ private struct GeneralSettings: View {
                     selection: Binding {
                         session.defaultAgentId ?? ""
                     } set: { id in
-                        save(EditSettings(startFolder: nil, defaultAgentId: id))
+                        save(EditSettings(startFolder: nil, defaultAgentId: id, agentDefaults: nil))
                     }
                 ) {
                     ForEach(session.agents, id: \.id) { Text($0.name).tag($0.id) }

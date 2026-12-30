@@ -2,10 +2,11 @@ use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
 use crate::{
-    AttachTerminal, Chat, ChatId, Command, CommandId, CommandOutcome, DetachTerminal, Hello, Item,
-    ItemId, LogId, Pair, Paired, PlanLimits, Project, ProjectTask, PullRequest, Query, QueryId,
-    QueryOutcome, Refused, Repository, Request, Service, SignIn, Terminal, TerminalDetached,
-    Ticket, Timestamp, Turn, Welcome, Worktree,
+    AttachTerminal, Chat, ChatId, Command, CommandId, CommandOutcome, Decision, DetachTerminal,
+    Hello, Item, ItemId, LogId, Pair, Paired, PlanLimits, Project, ProjectTask, PullRequest, Query,
+    QueryId, QueryOutcome, Refused, Repository, Request, ServerSettings, Service, SignIn,
+    StandingAnswer, StandingAnswerRemoved, Terminal, TerminalDetached, Ticket, Timestamp, Turn,
+    WebPage, Welcome, Worktree,
 };
 
 /// Everything a client can send.
@@ -70,6 +71,9 @@ pub struct Snapshot {
     pub chats: Vec<Chat>,
     pub running_turns: Vec<Turn>,
     pub open_requests: Vec<Request>,
+    pub open_decisions: Vec<Decision>,
+    /// The subagents and shells that are running, in all chats.
+    pub running_work: Vec<Item>,
     pub projects: Vec<Project>,
     pub repositories: Vec<Repository>,
     pub tasks: Vec<ProjectTask>,
@@ -82,7 +86,11 @@ pub struct Snapshot {
     pub terminals: Vec<Terminal>,
     /// One for each agent that reports limits.
     pub plan_limits: Vec<PlanLimits>,
+    /// Those that are open.
+    pub web_pages: Vec<WebPage>,
     pub services: Vec<Service>,
+    pub standing_answers: Vec<StandingAnswer>,
+    pub settings: ServerSettings,
 }
 
 /// One numbered change. Numbers only go up, but can skip.
@@ -99,13 +107,17 @@ pub struct Event {
 /// Except for appended text, each change carries the whole new value.
 #[typeshare]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+// Boxing would only save memory for the few that exist at once.
+#[allow(clippy::large_enum_variant)]
 #[serde(tag = "type", content = "data", rename_all = "camelCase")]
 pub enum Change {
     Chat(Chat),
     Turn(Turn),
     Item(Item),
+    ItemRemoved(ItemRemoved),
     TextAppended(TextAppended),
     Request(Request),
+    Decision(Decision),
     Project(Project),
     Repository(Repository),
     Task(ProjectTask),
@@ -113,8 +125,21 @@ pub enum Change {
     PullRequest(PullRequest),
     Worktree(Worktree),
     Terminal(Terminal),
+    WebPage(WebPage),
     PlanLimits(PlanLimits),
     Service(Service),
+    Settings(ServerSettings),
+    StandingAnswer(StandingAnswer),
+    StandingAnswerRemoved(StandingAnswerRemoved),
+}
+
+/// The user took back a message.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemRemoved {
+    pub chat_id: ChatId,
+    pub item_id: ItemId,
 }
 
 /// Adds to the text of a message or thought, or to the output of a shell.

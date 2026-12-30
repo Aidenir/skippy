@@ -16,7 +16,8 @@ extension FakeServer {
         }
         settings = ServerSettings(
             startFolder: edit.startFolder ?? settings.startFolder,
-            defaultAgentId: edit.defaultAgentId ?? settings.defaultAgentId)
+            defaultAgentId: edit.defaultAgentId ?? settings.defaultAgentId,
+            agentDefaults: settings.agentDefaults)
         publish(.settings(settings))
         return .done
     }

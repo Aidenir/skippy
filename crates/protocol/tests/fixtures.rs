@@ -47,8 +47,69 @@ fn agent() -> Agent {
             interrupt: true,
             steer: false,
             resume: true,
+            attachments: true,
+            edit_waiting: true,
+            plan_first: true,
         },
     }
+}
+
+fn chat_settings() -> ChatSettings {
+    ChatSettings {
+        model: Some("large".into()),
+        effort: Some("high".into()),
+        plan_first: true,
+    }
+}
+
+fn attachment() -> Attachment {
+    Attachment {
+        id: AttachmentId("attachment-1".into()),
+        name: "Screen.png".into(),
+        mime_type: "image/png".into(),
+        size_bytes: 8,
+    }
+}
+
+fn web_page(chat_id: Option<ChatId>, open: bool) -> WebPage {
+    WebPage {
+        id: WebPageId("web-page-1".into()),
+        project_id: Some(project_id()),
+        task_id: Some(task_id()),
+        terminal_id: chat_id.is_none().then(terminal_id),
+        chat_id,
+        port: 3000,
+        only_local: true,
+        open,
+    }
+}
+
+fn standing_answer(place: AnswerPlace, words: Option<&str>) -> StandingAnswer {
+    StandingAnswer {
+        id: StandingAnswerId("standing-answer-1".into()),
+        action: AskedFirst::Merge,
+        place,
+        allowed: true,
+        words: words.map(|text| UsersWords {
+            chat_id: chat_id(),
+            item_id: ItemId("item-1".into()),
+            text: text.into(),
+        }),
+        given_at: 1_800_000_000_000,
+    }
+}
+
+fn plan() -> RequestContent {
+    RequestContent::Plan(ProposedPlan {
+        text: "1. Add the form".into(),
+    })
+}
+
+fn plan_answer() -> Answer {
+    Answer::Plan(PlanAnswer {
+        approved: false,
+        note: Some("Use the old form".into()),
+    })
 }
 
 fn chat(status: ChatStatus) -> Chat {
@@ -58,6 +119,8 @@ fn chat(status: ChatStatus) -> Chat {
         task_id: Some(task_id()),
         title: "Fix the login page".into(),
         agent_id: AgentId("fake".into()),
+        next_agent_id: Some(AgentId("other".into())),
+        settings: chat_settings(),
         folder: "/work/example".into(),
         status,
         archived: false,
@@ -134,6 +197,7 @@ fn project() -> Project {
         ticket_id: Some(TicketId("ticket-1".into())),
         pinned: true,
         archived: false,
+        automatic_fixes: true,
         created_at: 1_800_000_000_000,
         updated_at: 1_800_000_001_000,
     }
@@ -146,6 +210,9 @@ fn repository(trust: RepositoryTrust) -> Repository {
         folder: "/work/website".into(),
         github: Some(github()),
         trust,
+        setup: Some("npm install".into()),
+        suggested_setup: Some("npm ci".into()),
+        main_branch: Some(MainBranchRule::CanBeBypassed),
     }
 }
 
@@ -194,6 +261,11 @@ fn pull_request(details: Option<PullRequestDetails>, merge: Option<MergeProgress
         details,
         problem: None,
         merge,
+        fix: None,
+        outside_merge: Some(OutsideMerge {
+            account: Some("example".into()),
+            at: 1_800_000_000_000,
+        }),
         updated_at: 1_800_000_000_000,
     }
 }
@@ -214,6 +286,7 @@ fn pull_request_details() -> PullRequestDetails {
         }],
         open_comments: vec![ReviewComment {
             author: "example".into(),
+            author_can_push: true,
             text: "Why two?".into(),
             path: Some("form.html".into()),
             line: Some(3),
@@ -234,6 +307,7 @@ fn worktree(state: WorktreeState) -> Worktree {
         folder: "/work/trees/website-1".into(),
         branch: "add-form".into(),
         state,
+        setup: Some(WorktreeSetup::Done),
         created_at: 1_800_000_000_000,
     }
 }
@@ -252,7 +326,7 @@ fn terminal(state: TerminalState) -> Terminal {
     }
 }
 
-fn plan_limits() -> PlanLimits {
+fn plan_limits(automatic_work: AutomaticWork) -> PlanLimits {
     PlanLimits {
         agent_id: AgentId("fake".into()),
         limits: vec![
@@ -272,7 +346,77 @@ fn plan_limits() -> PlanLimits {
             },
         ],
         uses_paid_extra: false,
+        automatic_work,
         read_at: 1_800_000_000_000,
+    }
+}
+
+fn decision(state: DecisionState) -> Decision {
+    Decision {
+        id: DecisionId("decision-1".into()),
+        kind: DecisionKind::FixesFailed,
+        text: "Try to fix Build again?".into(),
+        details: Some("Three attempts did not help.".into()),
+        quote: Some(Quote {
+            author: "example".into(),
+            text: "Why two?".into(),
+            url: Some("https://github.com/example/website/pull/12#discussion_r1".into()),
+        }),
+        options: vec![
+            QuestionOption {
+                id: "again".into(),
+                label: "Try again".into(),
+                description: Some("Three more attempts".into()),
+            },
+            QuestionOption {
+                id: "stop".into(),
+                label: "Leave it".into(),
+                description: None,
+            },
+        ],
+        project_id: Some(project_id()),
+        task_id: Some(task_id()),
+        pull_request_id: Some(PullRequestId("pull-request-1".into())),
+        created_at: 1_800_000_000_000,
+        state,
+    }
+}
+
+fn changed_file() -> ChangedFile {
+    ChangedFile {
+        path: "src/form.html".into(),
+        old_path: Some("form.html".into()),
+        kind: FileChangeKind::Renamed,
+        added_lines: Some(1),
+        removed_lines: Some(1),
+        uncommitted: true,
+    }
+}
+
+fn file_change(content: FileChangeContent) -> QueryOutcome {
+    QueryOutcome::FileChange(FileChange {
+        file: changed_file(),
+        content,
+    })
+}
+
+fn changed_line(kind: LineKind, text: &str) -> ChangedLine {
+    ChangedLine {
+        kind,
+        text: text.into(),
+    }
+}
+
+fn found(target: SearchTarget) -> SearchResult {
+    let piece = |text: &str, matches| SearchText {
+        text: text.into(),
+        matches,
+    };
+    SearchResult {
+        target,
+        title: vec![piece("Add a ", false), piece("form", true)],
+        excerpt: Some(vec![piece("With two fields", false)]),
+        updated_at: 1_800_000_000_000,
     }
 }
 
@@ -309,12 +453,70 @@ fn project_changes() -> Vec<Change> {
             message: "The branch exists already.".into(),
         }))),
         Change::Worktree(worktree(WorktreeState::Removed)),
+        Change::Worktree(Worktree {
+            setup: Some(WorktreeSetup::Running),
+            ..worktree(WorktreeState::Ready)
+        }),
+        Change::Worktree(Worktree {
+            setup: Some(WorktreeSetup::Failed(SetupFailure {
+                message: "The command ended with code 1.".into(),
+                output: "npm error\n".into(),
+            })),
+            ..worktree(WorktreeState::Ready)
+        }),
+        Change::StandingAnswer(standing_answer(
+            AnswerPlace::Project(project_id()),
+            Some("You can merge everything in this project"),
+        )),
+        Change::StandingAnswerRemoved(StandingAnswerRemoved {
+            standing_answer_id: StandingAnswerId("standing-answer-1".into()),
+        }),
+        Change::WebPage(web_page(None, true)),
+        Change::WebPage(web_page(Some(chat_id()), false)),
         Change::Terminal(terminal(TerminalState::Exited(TerminalExit {
             code: Some(1),
         }))),
         Change::Terminal(terminal(TerminalState::Lost)),
         Change::Terminal(terminal(TerminalState::Closed)),
-        Change::PlanLimits(plan_limits()),
+        Change::PlanLimits(plan_limits(AutomaticWork::Paused(PausedWork {
+            since: 1_800_000_000_000,
+            until: Some(1_800_000_003_000),
+        }))),
+        Change::PlanLimits(plan_limits(AutomaticWork::Continued(ContinuedWork {
+            until: None,
+        }))),
+        Change::PullRequest(PullRequest {
+            fix: Some(AutomaticFix {
+                state: FixState::Working,
+                problems: vec![
+                    FixProblem::Check(FailedCheck {
+                        name: "Build".into(),
+                        url: Some("https://github.com/example/website/actions/runs/1".into()),
+                    }),
+                    FixProblem::Comment(FixedComment {
+                        author: "example".into(),
+                        url: "https://github.com/example/website/pull/12#discussion_r1".into(),
+                    }),
+                    FixProblem::Conflicts,
+                ],
+                attempt: 2,
+                max_attempts: 3,
+                chat_id: Some(chat_id()),
+            }),
+            ..pull_request(None, None)
+        }),
+        Change::Decision(decision(DecisionState::Answered(DecisionAnswer {
+            option_id: "again".into(),
+        }))),
+        Change::Decision(decision(DecisionState::Withdrawn)),
+        Change::Settings(ServerSettings {
+            start_folder: Some("/work".into()),
+            default_agent_id: Some(AgentId("fake".into())),
+            agent_defaults: vec![AgentDefaults {
+                agent_id: AgentId("fake".into()),
+                settings: chat_settings(),
+            }],
+        }),
         Change::Service(service(ServiceId::Linear, ServiceState::SignInRejected)),
         Change::Service(service(
             ServiceId::GitHub,
@@ -367,6 +569,8 @@ fn items() -> Vec<Item> {
                 1,
                 ItemContent::UserMessage(UserMessage {
                     text: "Hej! 👋 \"quotes\" and\nnew lines".into(),
+                    attachments: vec![attachment()],
+                    sender: Sender::User,
                     delivery: Delivery::Waiting,
                 }),
             )
@@ -430,6 +634,30 @@ fn items() -> Vec<Item> {
         ),
         child,
         item(
+            10,
+            ItemContent::StandingAnswer(StandingAnswerNote {
+                answer: standing_answer(AnswerPlace::Task(task_id()), Some("Go ahead")),
+                removed: false,
+            }),
+        ),
+        item(
+            10,
+            ItemContent::AgentSwitch(AgentSwitch {
+                from: AgentId("fake".into()),
+                to: AgentId("other".into()),
+                brief: "The user wants a form.".into(),
+            }),
+        ),
+        item(
+            11,
+            ItemContent::UserMessage(UserMessage {
+                text: "The check Build failed.".into(),
+                attachments: vec![],
+                sender: Sender::Skipper,
+                delivery: Delivery::Delivered,
+            }),
+        ),
+        item(
             9,
             ItemContent::Other(OtherContent {
                 kind: "compaction".into(),
@@ -460,11 +688,22 @@ fn permission() -> RequestContent {
                 id: "yes".into(),
                 label: "Allow".into(),
                 kind: PermissionKind::AllowOnce,
+                lasting: None,
             },
             PermissionOption {
                 id: "no".into(),
                 label: "Reject".into(),
                 kind: PermissionKind::RejectOnce,
+                lasting: None,
+            },
+            PermissionOption {
+                id: "always".into(),
+                label: "Allow, and don't ask again in this project".into(),
+                kind: PermissionKind::AllowAlways,
+                lasting: Some(LastingChoice {
+                    action: AskedFirst::Merge,
+                    place: AnswerPlace::Project(project_id()),
+                }),
             },
         ],
     })
@@ -508,10 +747,69 @@ fn client_messages() {
     let commands = [
         Command::CreateChat(CreateChat {
             agent_id: AgentId("fake".into()),
-            folder: "/work/example".into(),
+            folder: Some("/work/example".into()),
             title: None,
             project_id: None,
             task_id: None,
+            settings: None,
+        }),
+        Command::CreateChat(CreateChat {
+            agent_id: AgentId("fake".into()),
+            folder: None,
+            title: None,
+            project_id: None,
+            task_id: None,
+            settings: Some(chat_settings()),
+        }),
+        Command::EditSettings(EditSettings {
+            start_folder: Some("~/code".into()),
+            default_agent_id: None,
+            agent_defaults: Some(AgentDefaults {
+                agent_id: AgentId("fake".into()),
+                settings: ChatSettings::default(),
+            }),
+        }),
+        Command::EditChatSettings(EditChatSettings {
+            chat_id: chat_id(),
+            settings: chat_settings(),
+        }),
+        Command::UploadAttachment(UploadAttachment {
+            attachment: attachment(),
+            offset: 0,
+            data: "iVBORw0KGgo=".into(),
+        }),
+        Command::EditMessage(EditMessage {
+            item_id: ItemId("item-1".into()),
+            text: "Hello again".into(),
+            attachments: vec![],
+        }),
+        Command::RemoveMessage(RemoveMessage {
+            item_id: ItemId("item-1".into()),
+        }),
+        Command::DismissOutsideMerge(DismissOutsideMerge {
+            pull_request_id: PullRequestId("pull-request-1".into()),
+        }),
+        Command::SetStandingAnswer(SetStandingAnswer {
+            action: AskedFirst::PushToMainBranch,
+            place: AnswerPlace::Chat(chat_id()),
+            allowed: false,
+        }),
+        Command::RemoveStandingAnswer(RemoveStandingAnswer {
+            standing_answer_id: StandingAnswerId("standing-answer-1".into()),
+        }),
+        Command::SaveFile(SaveFile {
+            place: FilesPlace::Worktree(WorktreeId("worktree-1".into())),
+            path: "src/form.html".into(),
+            text: "<form>\n".into(),
+            version: Some("version-1".into()),
+        }),
+        Command::SetRepositorySetup(SetRepositorySetup {
+            repository_id: repository_id(),
+            command: Some("npm install".into()),
+        }),
+        Command::AnswerRequest(AnswerRequest {
+            request_id: RequestId("request-3".into()),
+            answer: plan_answer(),
         }),
         Command::RenameChat(RenameChat {
             chat_id: chat_id(),
@@ -524,6 +822,7 @@ fn client_messages() {
         Command::SendMessage(SendMessage {
             chat_id: chat_id(),
             text: "Hello".into(),
+            attachments: vec![AttachmentId("attachment-1".into())],
         }),
         Command::Interrupt(Interrupt { chat_id: chat_id() }),
         Command::AnswerRequest(AnswerRequest {
@@ -533,6 +832,18 @@ fn client_messages() {
         Command::AnswerRequest(AnswerRequest {
             request_id: RequestId("request-2".into()),
             answer: questions_answer(),
+        }),
+        Command::SwitchAgent(SwitchAgent {
+            chat_id: chat_id(),
+            agent_id: AgentId("other".into()),
+            interrupt: true,
+        }),
+        Command::AnswerDecision(AnswerDecision {
+            decision_id: DecisionId("decision-1".into()),
+            option_id: "again".into(),
+        }),
+        Command::ContinueAutomaticWork(ContinueAutomaticWork {
+            agent_id: AgentId("fake".into()),
         }),
         Command::RemoveDevice(RemoveDevice {
             device_id: DeviceId("device-2".into()),
@@ -549,6 +860,7 @@ fn client_messages() {
             agent_id: None,
             pinned: Some(true),
             archived: None,
+            automatic_fixes: Some(false),
         }),
         Command::AddRepository(AddRepository {
             project_id: project_id(),
@@ -639,6 +951,43 @@ fn client_messages() {
             text: "login".into(),
             limit: 20,
         }),
+        Query::FindFolders(FindFoldersQuery {
+            text: "~/code/we".into(),
+            repositories_only: true,
+            limit: 20,
+        }),
+        Query::FindFiles(FindFilesQuery {
+            chat_id: chat_id(),
+            text: "form".into(),
+            limit: 20,
+        }),
+        Query::ListFolder(ListFolderQuery {
+            place: FilesPlace::Chat(chat_id()),
+            path: String::new(),
+        }),
+        Query::ReadFile(ReadFileQuery {
+            place: FilesPlace::Worktree(WorktreeId("worktree-1".into())),
+            path: "src/form.html".into(),
+        }),
+        Query::AgentOptions(AgentOptionsQuery {
+            agent_id: AgentId("fake".into()),
+            chat_id: Some(chat_id()),
+        }),
+        Query::Attachment(AttachmentQuery {
+            attachment_id: AttachmentId("attachment-1".into()),
+            offset: 0,
+        }),
+        Query::ChangedFiles(ChangedFilesQuery {
+            place: ChangesPlace::Worktree(WorktreeId("worktree-1".into())),
+        }),
+        Query::FileChange(FileChangeQuery {
+            place: ChangesPlace::PullRequest(PullRequestId("pull-request-1".into())),
+            path: "src/form.html".into(),
+        }),
+        Query::Search(SearchQuery {
+            text: "form".into(),
+            limit: 20,
+        }),
     ];
     let mut messages = vec![
         ClientMessage::Pair(Pair {
@@ -700,6 +1049,11 @@ fn server_messages() {
             RequestState::Answered(questions_answer()),
         )),
         Change::Request(request(permission(), RequestState::Withdrawn)),
+        Change::Request(request(plan(), RequestState::Answered(plan_answer()))),
+        Change::ItemRemoved(ItemRemoved {
+            chat_id: chat_id(),
+            item_id: ItemId("item-1".into()),
+        }),
     ];
     changes.extend(items().into_iter().map(Change::Item));
     changes.extend(project_changes());
@@ -730,6 +1084,14 @@ fn server_messages() {
                 request(permission(), RequestState::Open),
                 request(questions(), RequestState::Open),
             ],
+            open_decisions: vec![decision(DecisionState::Open)],
+            running_work: vec![item(
+                5,
+                ItemContent::Subagent(Subagent {
+                    title: "Search the tests".into(),
+                    status: WorkStatus::Running,
+                }),
+            )],
             projects: vec![project()],
             repositories: vec![repository(RepositoryTrust::Trusted)],
             tasks: vec![task(TaskStatus::Working, None)],
@@ -737,8 +1099,11 @@ fn server_messages() {
             pull_requests: vec![pull_request(None, None)],
             worktrees: vec![worktree(WorktreeState::Ready)],
             terminals: vec![terminal(TerminalState::Running)],
-            plan_limits: vec![plan_limits()],
+            plan_limits: vec![plan_limits(AutomaticWork::Allowed)],
+            web_pages: vec![web_page(Some(chat_id()), true)],
             services: vec![service(ServiceId::Linear, ServiceState::Connected)],
+            standing_answers: vec![standing_answer(AnswerPlace::Server, None)],
+            settings: ServerSettings::default(),
         }),
         ServerMessage::CaughtUp,
         ServerMessage::TerminalDetached(TerminalDetached {
@@ -774,6 +1139,12 @@ fn server_messages() {
             CommandOutcome::TerminalOpened(TerminalOpened {
                 terminal_id: terminal_id(),
             }),
+            CommandOutcome::FileSaved(FileSaved {
+                version: "version-2".into(),
+            }),
+            CommandOutcome::FileChanged(FileChanged {
+                version: Some("version-3".into()),
+            }),
             CommandOutcome::Failed(failure()),
         ]
         .map(|outcome| {
@@ -806,6 +1177,83 @@ fn server_messages() {
             }),
             QueryOutcome::Tickets(Tickets {
                 tickets: vec![ticket()],
+            }),
+            QueryOutcome::Folders(Folders {
+                folders: vec![Folder {
+                    path: "/work/website".into(),
+                    is_repository: true,
+                }],
+            }),
+            QueryOutcome::Files(FoundFiles {
+                files: vec![FoundFile {
+                    path: "src/form.html".into(),
+                    is_folder: false,
+                }],
+            }),
+            QueryOutcome::Folder(FolderContents {
+                entries: vec![FolderEntry {
+                    name: "src".into(),
+                    is_folder: true,
+                }],
+                has_more: false,
+            }),
+            QueryOutcome::File(FileContent::Text(TextFile {
+                text: "<form>\n".into(),
+                version: "version-1".into(),
+            })),
+            QueryOutcome::File(FileContent::Binary),
+            QueryOutcome::File(FileContent::TooLarge),
+            QueryOutcome::AgentOptions(AgentOptions {
+                models: vec![Model {
+                    id: "large".into(),
+                    name: "Large".into(),
+                    description: Some("For hard work".into()),
+                    effort_levels: vec!["low".into(), "high".into()],
+                    default_effort: Some("low".into()),
+                    is_default: true,
+                }],
+                commands: vec![AgentCommand {
+                    name: "review".into(),
+                    description: "Reads the changes".into(),
+                    argument_hint: Some("[file]".into()),
+                }],
+            }),
+            QueryOutcome::Attachment(AttachmentPart {
+                data: "iVBORw0KGgo=".into(),
+            }),
+            QueryOutcome::ChangedFiles(ChangedFiles {
+                files: vec![changed_file()],
+                has_more: false,
+            }),
+            file_change(FileChangeContent::Text(TextChange {
+                hunks: vec![Hunk {
+                    old_start: 3,
+                    new_start: 3,
+                    heading: Some("<body>".into()),
+                    lines: vec![
+                        changed_line(LineKind::Unchanged, "<form>"),
+                        changed_line(LineKind::Removed, "<input>"),
+                        changed_line(LineKind::Added, "<input name=\"a\">"),
+                    ],
+                }],
+            })),
+            file_change(FileChangeContent::Binary),
+            file_change(FileChangeContent::TooLarge),
+            QueryOutcome::SearchResults(SearchResults {
+                results: vec![
+                    found(SearchTarget::Project(project_id())),
+                    found(SearchTarget::Task(task_id())),
+                    found(SearchTarget::Chat(chat_id())),
+                    found(SearchTarget::Message(MessageTarget {
+                        chat_id: chat_id(),
+                        item_id: ItemId("item-2".into()),
+                        position: 2,
+                    })),
+                    found(SearchTarget::Ticket(TicketId("ticket-1".into()))),
+                    found(SearchTarget::PullRequest(PullRequestId(
+                        "pull-request-1".into(),
+                    ))),
+                ],
             }),
             QueryOutcome::Failed(failure()),
         ]

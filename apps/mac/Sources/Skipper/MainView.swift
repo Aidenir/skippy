@@ -44,7 +44,7 @@ struct MainView: View {
                     .editProject(
                         EditProject(
                             projectId: project.id, title: $0, agentId: nil, pinned: nil,
-                            archived: nil))
+                            archived: nil, automaticFixes: nil))
                 }
             case .newTask(let project): TaskEditor(projectId: project.id, task: nil)
             case .editTask(let task): TaskEditor(projectId: task.projectId, task: task)

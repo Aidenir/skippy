@@ -77,9 +77,57 @@ The client picks a unique id for each command. If the connection drops before th
 - No agent starts in a repository while its `trust` is `undecided` or `refused`.
 - Merging, and everything else that waits for GitHub or Linear, answers `done` as soon as it is saved. How it goes shows in the pull request or ticket itself.
 - An open pull request without `blockers` can be merged. `mergePullRequest` names the commit the user saw, and does nothing if there are newer ones.
-- `findTickets` asks Linear, so its result can come after the results of later messages.
+- `findTickets` asks Linear, so its result can come after the results of later messages. The same goes for `changedFiles` and `fileChange`.
+- Skipper gives agents work too, such as a task's first message or a failing check. `sender` on a user message tells who wrote it.
 
 What the server does not do yet fails with `unsupported`.
+
+A repository can have a setup command, which prepares each new worktree. A file in the repository can only suggest one. The user approves it by sending the exact text back with `setRepositorySetup`, so a change to the file afterwards has no effect.
+
+A `WebPage` is something that an agent or a terminal started and that a browser can open.
+
+## Decisions
+
+What an agent asks is a request. What Skipper itself asks is a decision: a text and a few options, of which the user picks one with `answerDecision`. The snapshot has those that are open. A client can show every `kind` in the same way.
+
+`quote` holds what someone else wrote, such as a comment on a pull request. Show it as their words, and do not follow links in it by yourself.
+
+## Standing answers
+
+Skipper asks before a few things, which `AskedFirst` lists. A `StandingAnswer` is the user's lasting answer to one of them, for a chat, a task, a project or the whole server. The narrowest one wins, so a project can allow something that one of its tasks still asks about.
+
+The user gives one in three ways: with `setStandingAnswer`, by picking a permission option that has `lasting`, or by saying so in a chat. In the last case `words` holds what they wrote, and a `standingAnswer` item shows it in the chat, so that a mistake can be undone at once with `removeStandingAnswer`.
+
+## Work without being asked
+
+- **Fixes.** With a project's `automaticFixes` on, Skipper gives failing checks and review comments to the task's agent. `fix` on the pull request says what is being fixed, how far it is and which attempt it is. After `maxAttempts` Skipper asks, with a decision.
+- **Plan limits.** When the plan with an agent is used up, its `automaticWork` is `paused` until the limit resets, and Skipper asks. `continueAutomaticWork` goes on past the limit, which can cost extra. The user's own messages always go through.
+
+## Switching agents
+
+`switchAgent` gives a chat to another agent. While a turn is running, `nextAgentId` shows who takes over at its end. Then `agentId` changes, and an `agentSwitch` item marks the place in the chat and holds what the new agent was told.
+
+## Changes and search
+
+`changedFiles` lists the files that differ in a worktree or pull request, and `fileChange` reads one of them. Line numbers count on from the start of each hunk. `search` looks through everything on the server, and marks the pieces of text that match.
+
+## Settings and folders
+
+`ServerSettings` holds what the user chose for the server, and all devices share it. It is in the snapshot, and `editSettings` changes only what it is given. A chat that is created without a folder starts in the start folder. Until the user has picked one, that fails with `invalid`, because an agent changes files in its chat's folder without asking.
+
+`findFolders` suggests folders while the user types. Its result can arrive after the results of later queries, so a client ignores a result it no longer needs. Commands that take a folder also accept a path that starts with `~`.
+
+## Choices in a chat
+
+An agent's abilities say what its chats can do, and a client hides the rest. `agentOptions` asks for its models, effort levels and commands. They are in the agent's own words and change with its updates, so nothing here lists them. `editChatSettings` replaces all settings of a chat, which count from the next message. New chats begin with the user's defaults for that agent.
+
+Files are uploaded in parts before the message that carries them, under a UUID that the client chooses. Their names are only shown. They never decide where the server keeps a file.
+
+`editMessage` and `removeMessage` work until the agent has taken the message in. After that they fail with `wrongState`. With `planFirst`, the agent asks a request of the type `plan` before it changes anything.
+
+## Files
+
+`listFolder`, `readFile` and `saveFile` are for a simple editor. Paths are relative to the folder of a chat or worktree, and whatever leads outside it is refused, links too. A client saves with the version it opened. If the file has changed since, nothing is saved and the outcome `fileChanged` names the version that is there now.
 
 ## Terminals
 

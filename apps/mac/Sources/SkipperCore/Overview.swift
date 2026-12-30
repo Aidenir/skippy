@@ -14,7 +14,8 @@ public struct Overview: Sendable, Equatable {
     public private(set) var worktrees: [WorktreeId: Worktree] = [:]
     public private(set) var planLimits: [AgentId: PlanLimits] = [:]
     public private(set) var services: [ServiceId: Service] = [:]
-    public private(set) var settings = ServerSettings(startFolder: nil, defaultAgentId: nil)
+    public private(set) var settings = ServerSettings(
+        startFolder: nil, defaultAgentId: nil, agentDefaults: [])
 
     public init() {}
 
@@ -55,7 +56,10 @@ public struct Overview: Sendable, Equatable {
         case .planLimits(let limits): planLimits[limits.agentId] = limits
         case .service(let service): services[service.id] = service
         case .settings(let settings): self.settings = settings
-        case .item, .textAppended, .terminal: break
+        // The app does not show these yet, or a `Timeline` does.
+        case .item, .itemRemoved, .textAppended, .terminal, .decision, .webPage, .standingAnswer,
+            .standingAnswerRemoved:
+            break
         }
     }
 
