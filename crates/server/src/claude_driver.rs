@@ -110,6 +110,12 @@ fn settings_input(old: &ChatSettings, new: &ChatSettings, with_mode: bool) -> St
         let request = json!({ "subtype": "apply_flag_settings", "settings": settings });
         set("effort", &request);
     }
+    // It is paid for separately, so Claude only gets it from here.
+    if new.fast != old.fast {
+        let settings = json!({ "fastMode": new.fast });
+        let request = json!({ "subtype": "apply_flag_settings", "settings": settings });
+        set("fast", &request);
+    }
     if with_mode && new.plan_first != old.plan_first {
         let request = json!({ "subtype": "set_permission_mode", "mode": mode(new) });
         set("mode", &request);

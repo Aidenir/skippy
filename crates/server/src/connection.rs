@@ -320,8 +320,11 @@ impl SignedIn {
                 return Ok(Err(RefusedReason::DeviceRemoved));
             }
             let device = self.device.clone();
+            let id = call.id.clone();
+            // Like other commands, it is finished even if the app hangs up.
+            let running = tokio::spawn(async move { server.change_waiting(&device, &call).await });
             self.slow.spawn(async move {
-                let outcome = match server.change_waiting(&device, &call).await {
+                let outcome = match running.await.unwrap_or_else(|error| Err(error.into())) {
                     Ok(Some(outcome)) => outcome,
                     // The connection notices by itself when its device was removed.
                     Ok(None) => CommandOutcome::Failed(internal_failure()),
@@ -330,10 +333,7 @@ impl SignedIn {
                         CommandOutcome::Failed(internal_failure())
                     }
                 };
-                ServerMessage::CommandResult(CommandResult {
-                    id: call.id,
-                    outcome,
-                })
+                ServerMessage::CommandResult(CommandResult { id, outcome })
             });
             return Ok(Ok(()));
         }

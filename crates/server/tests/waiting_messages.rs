@@ -4,7 +4,8 @@ mod common;
 
 use common::{App, Client, TestServer};
 use skipper_protocol::{
-    ChatId, ChatStatus, Command, CommandOutcome, EditMessage, FailureReason, ItemId, RemoveMessage,
+    ChatId, ChatStatus, ClientMessage, Command, CommandCall, CommandId, CommandOutcome,
+    EditMessage, EditSettings, FailureReason, ItemId, RemoveMessage,
 };
 
 async fn edit(client: &mut Client, id: &ItemId, text: &str) -> CommandOutcome {
@@ -75,6 +76,65 @@ async fn a_waiting_message_can_change_or_go_away() {
     let chat_items = |app: &App| app.items.keys().cloned().collect::<Vec<_>>();
     assert!(!chat_items(&again.app).contains(&second));
     assert!(client.app.items.contains_key(&fourth));
+}
+
+#[tokio::test]
+async fn a_change_is_finished_although_the_app_hangs_up() {
+    let server = TestServer::start(10);
+    let device = server.pair().await;
+    let mut client = server.connect(&device, App::default()).await;
+    let (chat, _) = busy(&server, &mut client, "fake").await;
+    let changed = client.say(&chat, "one").await;
+    let gone = client.say(&chat, "two").await;
+    let commands = [
+        Command::EditMessage(EditMessage {
+            item_id: changed.clone(),
+            text: "count 7".into(),
+            attachments: Vec::new(),
+        }),
+        Command::RemoveMessage(RemoveMessage {
+            item_id: gone.clone(),
+        }),
+    ];
+    let calls: Vec<CommandCall> = commands
+        .into_iter()
+        .enumerate()
+        .map(|(number, command)| CommandCall {
+            id: CommandId(format!("change-{number}")),
+            command,
+        })
+        .collect();
+    for call in &calls {
+        client
+            .wire
+            .send(&ClientMessage::Command(call.clone()))
+            .await;
+    }
+    // Commands start in order, so after this one the server has both. Then the app hangs up.
+    let nothing = Command::EditSettings(EditSettings {
+        start_folder: None,
+        default_agent_id: None,
+        agent_defaults: None,
+    });
+    assert_eq!(client.command(nothing).await, CommandOutcome::Done);
+    let app = client.leave();
+    let mut client = server.connect(&device, app).await;
+    client.until(|app| !app.items.contains_key(&gone)).await;
+    client.until_idle(&chat).await;
+    // The app sends again what it has no result for, even after the agent read the rest.
+    for call in calls {
+        assert_eq!(
+            client.command_as(call.id, call.command).await,
+            CommandOutcome::Done
+        );
+    }
+    let said = client.app.said();
+    assert_eq!(
+        said.iter()
+            .filter(|text| text.trim_end().ends_with(" 7"))
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]

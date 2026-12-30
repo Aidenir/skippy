@@ -325,34 +325,58 @@ impl Tx<'_> {
         Ok(allowed.join(", "))
     }
 
-    /// What goes before the next message when that has changed since the agent was told.
+    /// What goes before this message when the agent does not know what counts now.
     pub(crate) fn news_about_allowed(
         &self,
         session: &str,
         chat: &ChatId,
+        item: &ItemId,
     ) -> Result<Option<String>> {
         let allowed = self.allowed_in_words(chat)?;
+        // An earlier message can be on its way to the agent with news.
         let told: String = self.sql.query_row(
-            "SELECT told_allowed FROM sessions WHERE id = ?1",
-            [session],
+            "SELECT coalesce(
+                 (SELECT tells_allowed FROM items
+                  WHERE chat_id = ?1 AND waiting AND session_id = ?2
+                      AND tells_allowed IS NOT NULL
+                  ORDER BY position DESC LIMIT 1),
+                 told_allowed)
+             FROM chats WHERE id = ?1",
+            [&chat.0, session],
             |row| row.get(0),
         )?;
-        if told == allowed {
-            return Ok(None);
-        }
+        let news = (told != allowed).then_some(&allowed);
         self.run(
-            "UPDATE sessions SET told_allowed = ?2 WHERE id = ?1",
-            [session, &allowed],
+            "UPDATE items SET tells_allowed = ?2 WHERE id = ?1",
+            params![item.0, news],
         )?;
-        Ok(Some(if allowed.is_empty() {
-            "(From Skipper: the user wants to be asked first about everything on your list again.)"
-                .to_owned()
-        } else {
-            format!(
-                "(From Skipper: the user currently allows this without a question: {allowed}. \
-                 The rest of your list still needs their yes.)"
-            )
+        Ok(news.map(|allowed| {
+            if allowed.is_empty() {
+                "(From Skipper: the user wants to be asked first about everything on your list \
+                 again.)"
+                    .to_owned()
+            } else {
+                format!(
+                    "(From Skipper: the user currently allows this without a question: \
+                     {allowed}. The rest of your list still needs their yes.)"
+                )
+            }
         }))
+    }
+
+    /// The agent has read this message, and with it what Skipper put before it.
+    pub(crate) fn news_arrived(&self, chat: &ChatId, item: &ItemId) -> Result<()> {
+        self.run(
+            "UPDATE chats SET told_allowed = coalesce(
+                 (SELECT tells_allowed FROM items WHERE id = ?2), told_allowed)
+             WHERE id = ?1",
+            [&chat.0, &item.0],
+        )?;
+        self.run(
+            "UPDATE items SET tells_allowed = NULL WHERE id = ?1",
+            [&item.0],
+        )?;
+        Ok(())
     }
 }
 

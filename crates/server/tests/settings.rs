@@ -135,6 +135,7 @@ async fn a_new_chat_begins_with_the_agents_defaults() {
                     model: Some("large".into()),
                     effort: None,
                     plan_first,
+                    fast: true,
                 },
             }),
         })
@@ -144,6 +145,7 @@ async fn a_new_chat_begins_with_the_agents_defaults() {
     let chat = client.create_chat(&server, "fake").await;
     let settings = &client.app.chats[&chat].settings;
     assert_eq!(settings.model.as_deref(), Some("large"));
+    assert!(settings.fast);
     // An agent that cannot do it, and one that does not exist.
     let failed = |outcome| matches!(outcome, CommandOutcome::Failed(_));
     assert!(failed(client.command(defaults("fake", true)).await));

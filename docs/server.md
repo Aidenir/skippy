@@ -62,7 +62,7 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 - **Hooks.** Claude Code runs the hooks of the repository it works in without asking, so only start chats in folders you trust. In projects, Skipper asks about each repository first.
 - **Messages during a turn** join it when Claude next uses a tool. Otherwise they wait for the next turn.
 - **Being cut off.** Skipper sends Claude a short message that tells it to continue. Claude Code saves a new conversation a moment after it begins. If it is killed before that, the chat stops as `failed` and the message has to be sent again.
-- **Model, effort and planning.** Claude is told about them just before the next message, while it keeps running. What it offers comes from Claude Code itself, asked without a message to the model. A plan is a request that the user approves or sends back.
+- **Model, effort and planning.** Claude is told about them just before the next message, while it keeps running. Fast mode works the same way, and Claude only uses it when the chat's settings say so. What it offers comes from Claude Code itself, asked without a message to the model. A plan is a request that the user approves or sends back.
 - **Files.** Claude sees pictures right away, and gets the path of every file. It may read the folder of sent files without asking.
 - **Waiting messages.** Claude Code holds messages that arrive during a turn. To change or remove one, the server asks for it back first, and the user hears if Claude was faster.
 - **Paid extra usage.** A notice appears in the chat when Claude goes past the plan's limit and starts to use it. Nothing is stopped yet.

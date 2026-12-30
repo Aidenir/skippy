@@ -559,6 +559,7 @@ fn change(chat: &ChatId, model: Option<&str>, effort: Option<&str>, plan_first: 
             model: model.map(str::to_owned),
             effort: effort.map(str::to_owned),
             plan_first,
+            fast: false,
         },
     })
 }
@@ -577,6 +578,8 @@ async fn claude_says_what_it_offers() {
     let defaults = options.models.iter().filter(|model| model.is_default);
     assert_eq!(defaults.count(), 1);
     assert!(options.models.iter().any(|m| !m.effort_levels.is_empty()));
+    let fast = |id: &str| options.models.iter().any(|m| m.id == id && m.supports_fast);
+    assert!(fast("fable") && !fast("haiku"));
     assert!(options.commands.iter().any(|c| c.name == "compact"));
     // Asking uses nothing of the plan.
     assert_eq!(*model.seen.lock().unwrap(), "");
@@ -624,6 +627,62 @@ async fn a_chat_uses_the_chosen_model_and_effort() {
     client.until_idle(&chat).await;
     assert_eq!(used(), usual);
     assert_eq!(client.app.notices(), 0);
+}
+
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn fast_mode_is_only_on_when_the_chat_says_so() {
+    let (model, mut server, mut client, chat) = begin(0).await;
+    let device = server.pair().await;
+    let choose = |model: &str, fast| {
+        Command::EditChatSettings(EditChatSettings {
+            chat_id: chat.clone(),
+            settings: ChatSettings {
+                model: Some(model.into()),
+                effort: Some("low".into()),
+                plan_first: false,
+                fast,
+            },
+        })
+    };
+    let used = || {
+        let seen: serde_json::Value = serde_json::from_str(&model.seen.lock().unwrap()).unwrap();
+        (
+            seen["speed"] == "fast",
+            seen["output_config"]["effort"] == "low",
+        )
+    };
+    // Not every model has it.
+    let steps = [
+        ("fable", false, false),
+        ("fable", true, true),
+        ("haiku", true, false),
+        ("fable", true, true),
+        ("fable", false, false),
+        ("fable", true, true),
+    ];
+    let mut answers = 0;
+    for (model, fast, expected) in steps {
+        assert_eq!(
+            client.command(choose(model, fast)).await,
+            CommandOutcome::Done
+        );
+        client.say(&chat, "hello").await;
+        answers += 1;
+        client.until(|app| app.said().len() == answers).await;
+        client.until_idle(&chat).await;
+        assert_eq!(used(), (expected, true), "{model} {fast}");
+    }
+    assert_eq!(client.app.notices(), 0);
+    // A new process gets it from the start.
+    server.kill_agent();
+    server.restart();
+    let app = client.leave();
+    let mut client = server.connect(&device, app).await;
+    client.say(&chat, "more").await;
+    client.until(|app| app.said().len() == answers + 1).await;
+    client.until_idle(&chat).await;
+    assert_eq!(used(), (true, true));
 }
 
 #[tokio::test]

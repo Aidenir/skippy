@@ -15,6 +15,15 @@ ALTER TABLE sessions ADD COLUMN settings TEXT NOT NULL DEFAULT '{"planFirst":fal
 -- What the user wants to do with a waiting message that the agent has to give back first:
 -- the new text and files, or 'null' to remove it.
 ALTER TABLE items ADD COLUMN wish TEXT;
+-- The commands that wait for that, so that each gets its outcome even if the app hangs up.
+CREATE TABLE wishes (
+    device_id  TEXT NOT NULL REFERENCES devices (id) ON DELETE CASCADE,
+    command_id TEXT NOT NULL,
+    item_id    TEXT NOT NULL REFERENCES items (id) ON DELETE CASCADE,
+    wish       TEXT NOT NULL,
+    PRIMARY KEY (device_id, command_id)
+) STRICT;
+CREATE INDEX wishes_item ON wishes (item_id);
 -- The id under which the agent gets a message that was changed. An agent can take one with
 -- an id that it has seen for a copy, and drop it.
 ALTER TABLE items ADD COLUMN given_as TEXT;

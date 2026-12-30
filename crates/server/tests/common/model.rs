@@ -68,6 +68,7 @@ async fn answer(
     let request: Value = serde_json::from_slice(&body).ok()?;
     let (asked, results) = latest(&request);
     *seen.lock().unwrap() = json!({
+        "speed": request["speed"],
         "model": request["model"],
         "output_config": request["output_config"],
         "messages": request["messages"],

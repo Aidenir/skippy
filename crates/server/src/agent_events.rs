@@ -121,6 +121,13 @@ impl Tx<'_> {
             [&chat.id.0],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
+        if resume_id.is_none() {
+            // A new conversation knows nothing of what was said before.
+            self.run(
+                "UPDATE chats SET told_allowed = '' WHERE id = ?1",
+                [&chat.id.0],
+            )?;
+        }
         let mut session = Session {
             // Short, because it is part of a socket's path.
             id: new_id().split_off(20),
@@ -202,7 +209,7 @@ impl Tx<'_> {
                 let news = if message.text.starts_with('/') {
                     None
                 } else {
-                    self.news_about_allowed(&session.id, &session.chat_id)?
+                    self.news_about_allowed(&session.id, &session.chat_id, &item.id)?
                 };
                 let text = match news {
                     Some(news) => format!("{news}\n\n{}", message.text),
@@ -507,11 +514,9 @@ impl Tx<'_> {
         }
         item.turn_id = self.running_turn(&item.chat_id)?.map(|turn| turn.id);
         self.put_item(&item)?;
-        self.run(
-            "UPDATE items SET waiting = 0, wish = NULL WHERE id = ?1",
-            [&id.0],
-        )?;
-        Ok(())
+        self.run("UPDATE items SET waiting = 0 WHERE id = ?1", [&id.0])?;
+        self.message_kept(id)?;
+        self.news_arrived(&item.chat_id, id)
     }
 
     fn id_by_key(&self, session: &Session, key: Option<&str>) -> Result<Option<ItemId>> {

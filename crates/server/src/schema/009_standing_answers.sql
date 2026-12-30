@@ -4,8 +4,10 @@ CREATE TABLE taken_back (
     at     INTEGER NOT NULL
 ) STRICT;
 
--- What the running agent was last told about them.
-ALTER TABLE sessions ADD COLUMN told_allowed TEXT NOT NULL DEFAULT '';
+-- What the agent knows about them in the conversation that it has with the chat.
+ALTER TABLE chats ADD COLUMN told_allowed TEXT NOT NULL DEFAULT '';
+-- What a message tells it, which counts once the agent has read that message.
+ALTER TABLE items ADD COLUMN tells_allowed TEXT;
 
 -- Messages from before this can be marked as the user's although Skipper wrote them with
 -- text from a ticket. None of them can allow anything.

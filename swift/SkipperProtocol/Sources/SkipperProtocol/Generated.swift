@@ -154,11 +154,14 @@ public struct ChatSettings: Codable, Sendable, Equatable {
 	public let effort: String?
 	/// The agent proposes a plan and waits until the user agrees.
 	public let planFirst: Bool
+	/// Answers come sooner and cost more. Off when missing. Only for models that support it.
+	public let fast: Bool?
 
-	public init(model: String?, effort: String?, planFirst: Bool) {
+	public init(model: String?, effort: String?, planFirst: Bool, fast: Bool?) {
 		self.model = model
 		self.effort = effort
 		self.planFirst = planFirst
+		self.fast = fast
 	}
 }
 
@@ -181,14 +184,17 @@ public struct Model: Codable, Sendable, Equatable {
 	public let defaultEffort: String?
 	/// The agent uses this one when no model is chosen.
 	public let isDefault: Bool
+	/// Whether `fast` in the chat's settings does something with this model.
+	public let supportsFast: Bool?
 
-	public init(id: String, name: String, description: String?, effortLevels: [String], defaultEffort: String?, isDefault: Bool) {
+	public init(id: String, name: String, description: String?, effortLevels: [String], defaultEffort: String?, isDefault: Bool, supportsFast: Bool?) {
 		self.id = id
 		self.name = name
 		self.description = description
 		self.effortLevels = effortLevels
 		self.defaultEffort = defaultEffort
 		self.isDefault = isDefault
+		self.supportsFast = supportsFast
 	}
 }
 

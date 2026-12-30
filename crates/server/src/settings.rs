@@ -24,7 +24,7 @@ pub(crate) fn check(
     };
     let names = [&settings.model, &settings.effort];
     let mut names = names.into_iter().flatten();
-    if names.clone().next().is_some() && driver.ask_options().is_none()
+    if (settings.fast || names.clone().next().is_some()) && driver.ask_options().is_none()
         || settings.plan_first && !driver.agent().abilities.plan_first
     {
         return Some(not_yet());

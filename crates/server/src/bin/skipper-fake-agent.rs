@@ -61,6 +61,7 @@ fn offer() {
         effort_levels: levels.iter().map(|level| (*level).to_owned()).collect(),
         default_effort: None,
         is_default: id == "small",
+        supports_fast: id == "large",
     };
     let options = AgentOptions {
         models: vec![
@@ -307,6 +308,11 @@ impl Agent {
     }
 
     fn work(&mut self, text: &str) -> Result<(), Stop> {
+        if let Some((news, _)) = text.split_once("\n\n")
+            && news.starts_with("(From Skipper:")
+        {
+            self.speak(&[news])?;
+        }
         let has = |word: &str| text.split_whitespace().any(|part| part == word);
         if has("crash") && self.memory.crashes < if has("twice") { 2 } else { 1 } {
             self.memory.crashes += 1;

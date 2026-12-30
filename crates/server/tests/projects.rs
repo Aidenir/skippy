@@ -598,6 +598,55 @@ async fn what_the_user_allows_is_remembered() {
 }
 
 #[tokio::test]
+async fn an_agent_always_knows_what_counts_now() {
+    const ALLOWED: &str = "currently allows this without a question: merging";
+    const ASKS_AGAIN: &str = "wants to be asked first about everything";
+    let mut set = begin(&[]).await;
+    let chat = set.chat.clone();
+    let answer = |allowed| {
+        Command::SetStandingAnswer(SetStandingAnswer {
+            action: AskedFirst::Merge,
+            place: AnswerPlace::Server,
+            allowed,
+        })
+    };
+    let heard = |app: &App, news: &str| app.said().iter().filter(|t| t.contains(news)).count();
+
+    assert_eq!(set.client.command(answer(true)).await, CommandOutcome::Done);
+    for _ in 0..2 {
+        set.client.say(&chat, "hello").await;
+        set.client.until_idle(&chat).await;
+    }
+    assert_eq!(heard(&set.client.app, ALLOWED), 1);
+
+    // A new process that remembers the conversation hears that it was taken back.
+    assert_eq!(
+        set.client.command(answer(false)).await,
+        CommandOutcome::Done
+    );
+    set.server.kill_agent();
+    set.client.say(&chat, "hello").await;
+    set.client.until(|app| heard(app, ASKS_AGAIN) == 1).await;
+    set.client.until_idle(&chat).await;
+
+    // News on a message that the user takes back comes with the next one.
+    set.client.say(&chat, "count 100").await;
+    set.client
+        .until(|app| app.said().iter().any(|text| text.starts_with("1 2")))
+        .await;
+    assert_eq!(set.client.command(answer(true)).await, CommandOutcome::Done);
+    let taken_back = set.client.say(&chat, "one").await;
+    let remove = Command::RemoveMessage(RemoveMessage {
+        item_id: taken_back,
+    });
+    assert_eq!(set.client.command(remove).await, CommandOutcome::Done);
+    set.client.say(&chat, "two").await;
+    set.client.until_idle(&chat).await;
+    assert_eq!(heard(&set.client.app, ALLOWED), 2);
+    assert_eq!(heard(&set.client.app, ASKS_AGAIN), 1);
+}
+
+#[tokio::test]
 async fn only_the_users_own_words_allow_something() {
     let words = "You can merge everything";
     let mut set = begin(&[]).await;

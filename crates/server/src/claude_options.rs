@@ -30,6 +30,7 @@ pub fn read(line: &str) -> Option<AgentOptions> {
             effort_levels: levels.into_iter().flatten().filter_map(text).collect(),
             default_effort: None,
             is_default: id == "default",
+            supports_fast: model["supportsFastMode"] == true,
             id,
         })
     });

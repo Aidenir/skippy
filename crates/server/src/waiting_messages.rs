@@ -8,8 +8,8 @@ use anyhow::Result;
 use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 use skipper_protocol::{
-    Attachment, Change, ChatId, Command, CommandCall, CommandOutcome, Delivery, DeviceId,
-    FailureReason, Item, ItemContent, ItemId, ItemRemoved, Sender, UserMessage,
+    Attachment, Change, ChatId, Command, CommandCall, CommandId, CommandOutcome, Delivery,
+    DeviceId, FailureReason, Item, ItemContent, ItemId, ItemRemoved, Sender, UserMessage,
 };
 
 use crate::agent_events::Session;
@@ -34,7 +34,7 @@ type Wish = Option<Edited>;
 enum Step {
     Answered(CommandOutcome),
     /// The agent was asked for the message.
-    Asked(ItemId, Wish, ChatId),
+    Asked(ChatId),
 }
 
 fn too_late() -> CommandOutcome {
@@ -74,30 +74,30 @@ impl Server {
             if let Some(outcome) = tx.earlier_outcome(device, &call.id)? {
                 return Ok(Some(Step::Answered(outcome)));
             }
-            let step = tx.change_waiting(&call.command, &self.drivers)?;
+            // Sent again after the app was gone for a moment.
+            if let Some(chat) = tx.waiting_wish(device, &call.id)? {
+                return Ok(Some(Step::Asked(chat)));
+            }
+            let step = tx.change_waiting(device, call, &self.drivers)?;
             if let Step::Answered(outcome) = &step {
                 tx.save_outcome(device, &call.id, outcome)?;
             }
             Ok(Some(step))
         })?;
-        let (item, wish, chat) = match first {
+        let chat = match first {
             None => return Ok(None),
             Some(Step::Answered(outcome)) => return Ok(Some(outcome)),
-            Some(Step::Asked(item, wish, chat)) => (item, wish, chat),
+            Some(Step::Asked(chat)) => chat,
         };
         self.wake(&chat);
         let since = Instant::now();
         loop {
             tokio::time::sleep(CHECK_EVERY).await;
-            let outcome = self.store.read(|tx| tx.what_became_of(&item, &wish))?;
-            if let Some(outcome) = outcome {
-                return self.store.write(|tx| {
-                    if !tx.is_paired(device)? {
-                        return Ok(None);
-                    }
-                    tx.save_outcome(device, &call.id, &outcome)?;
-                    Ok(Some(outcome))
-                });
+            let (is_paired, outcome) = self
+                .store
+                .read(|tx| Ok((tx.is_paired(device)?, tx.earlier_outcome(device, &call.id)?)))?;
+            if !is_paired || outcome.is_some() {
+                return Ok(outcome.filter(|_| is_paired));
             }
             if since.elapsed() > MAX_WAIT {
                 // It still happens if the agent gives the message back later.
@@ -112,7 +112,25 @@ impl Server {
 }
 
 impl Tx<'_> {
-    fn change_waiting(&self, command: &Command, drivers: &Drivers) -> Result<Step> {
+    fn waiting_wish(&self, device: &DeviceId, command: &CommandId) -> Result<Option<ChatId>> {
+        Ok(self
+            .sql
+            .query_row(
+                "SELECT items.chat_id FROM wishes JOIN items ON items.id = wishes.item_id
+                 WHERE wishes.device_id = ?1 AND wishes.command_id = ?2",
+                [&device.0, &command.0],
+                |row| Ok(ChatId(row.get(0)?)),
+            )
+            .optional()?)
+    }
+
+    fn change_waiting(
+        &self,
+        device: &DeviceId,
+        call: &CommandCall,
+        drivers: &Drivers,
+    ) -> Result<Step> {
+        let command = &call.command;
         let id = match command {
             Command::EditMessage(edit) => &edit.item_id,
             Command::RemoveMessage(remove) => &remove.item_id,
@@ -186,10 +204,14 @@ impl Tx<'_> {
             "UPDATE items SET wish = ?2 WHERE id = ?1",
             [&id.0, &to_json(&wish)?],
         )?;
+        self.run(
+            "INSERT INTO wishes (device_id, command_id, item_id, wish) VALUES (?1, ?2, ?3, ?4)",
+            [&device.0, &call.id.0, &id.0, &to_json(&wish)?],
+        )?;
         if !is_asked {
             self.add_input(&session.id, &input)?;
         }
-        Ok(Step::Asked(id.clone(), wish, item.chat_id))
+        Ok(Step::Asked(item.chat_id))
     }
 
     /// The id by which the agent knows a message.
@@ -213,29 +235,31 @@ impl Tx<'_> {
             .optional()?)
     }
 
-    /// Nothing while the agent has not answered.
-    fn what_became_of(&self, id: &ItemId, wish: &Wish) -> Result<Option<CommandOutcome>> {
-        let Some(item) = self.item(id)? else {
-            return Ok(Some(CommandOutcome::Done));
-        };
-        let is_open = self.exists(
-            "SELECT 1 FROM items WHERE id = ?1 AND wish IS NOT NULL",
-            [&id.0],
-        )?;
-        if is_open {
-            return Ok(None);
+    /// Gives every command that waits for this message its outcome, after what was done.
+    fn settle_wishes(&self, id: &ItemId, done: Option<&Wish>) -> Result<()> {
+        let mut statement = self
+            .sql
+            .prepare_cached("SELECT device_id, command_id, wish FROM wishes WHERE item_id = ?1")?;
+        let rows = statement.query_map([&id.0], |row| {
+            Ok((
+                DeviceId(row.get(0)?),
+                CommandId(row.get(1)?),
+                row.get::<_, String>(2)?,
+            ))
+        })?;
+        for row in rows.collect::<rusqlite::Result<Vec<_>>>()? {
+            let (device, command, wish) = row;
+            let wish: Wish = serde_json::from_str(&wish)?;
+            // A message that is gone needs no other change.
+            let outcome = match done {
+                Some(None) => CommandOutcome::Done,
+                Some(done) if *done == wish => CommandOutcome::Done,
+                _ => too_late(),
+            };
+            self.save_outcome(&device, &command, &outcome)?;
         }
-        let ItemContent::UserMessage(message) = item.content else {
-            return Ok(Some(too_late()));
-        };
-        let is_done = wish.as_ref().is_some_and(|wish| {
-            wish.text == message.text && wish.attachments == message.attachments
-        });
-        Ok(Some(if is_done {
-            CommandOutcome::Done
-        } else {
-            too_late()
-        }))
+        self.run("DELETE FROM wishes WHERE item_id = ?1", [&id.0])?;
+        Ok(())
     }
 
     /// The agent no longer has the message. Returns whether the user had asked for that.
@@ -254,7 +278,7 @@ impl Tx<'_> {
     /// The agent keeps the message, so the user's wish came too late.
     pub(crate) fn message_kept(&self, id: &ItemId) -> Result<()> {
         self.run("UPDATE items SET wish = NULL WHERE id = ?1", [&id.0])?;
-        Ok(())
+        self.settle_wishes(id, None)
     }
 
     /// An agent that is gone cannot hold on to a message.
@@ -275,6 +299,7 @@ impl Tx<'_> {
             "UPDATE attachments SET item_id = NULL, created_at = ?2 WHERE item_id = ?1",
             rusqlite::params![item.id.0, self.now as i64],
         )?;
+        self.settle_wishes(&item.id, Some(wish))?;
         let Some(edited) = wish else {
             return self.remove_item(&item);
         };
