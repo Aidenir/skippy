@@ -14,6 +14,7 @@ It is at an early stage and not ready to use.
 | `docs/protocol.md` | How the messages fit together |
 | `crates/server` | The server, and a fake agent to try it with |
 | `docs/server.md` | How the server works |
+| `release`, `docs/releases.md` | How releases are made, and how Skipper updates itself |
 | `docs/linear.md` | How tickets are kept in sync with Linear |
 
 ## Working on it
@@ -33,10 +34,11 @@ scripts/generate-swift.sh
 UPDATE_FIXTURES=1 cargo test -p skipper-protocol
 ```
 
-Some tests run the real Claude Code against a stand-in for the model. They need Claude Code, but no account:
+Some tests run the real Claude Code and Codex against a stand-in for the model. They need those programs, but no account:
 
 ```sh
 cargo test -p skipper-server --test claude -- --ignored
+cargo test -p skipper-server --test codex -- --ignored
 ```
 
 To try the server without a real agent:
@@ -49,7 +51,7 @@ target/debug/skipper-server --data-dir /tmp/skipper pair   # in another terminal
 
 The second command prints a link that pairs one device. What the fake agent does depends on the message, such as `count 20`, `permission`, `subagent`, `question`, `shell` or `crash`.
 
-If Claude Code is installed and signed in, the server offers it too. `docs/server.md` says what it may do.
+If Claude Code or Codex is installed and signed in, the server offers it too. `docs/server.md` says what they may do.
 
 ### Mac app
 
@@ -66,11 +68,11 @@ To use it, with the server on the same Mac:
 apps/mac/scripts/install.sh
 ```
 
-This builds both, puts `Skipper.app` in `/Applications`, starts the server at every login and opens the app to pair it. Run it again to update. To remove it, quit the app and run:
+This builds both, puts `Skipper.app` in `/Applications`, starts the server at every login and opens the app. Run it again for a new build. Once there are releases, the app updates itself. To remove it, quit the app and run:
 
 ```sh
-launchctl bootout gui/$(id -u)/io.github.aidenir.skipper.server
-rm -r /Applications/Skipper.app ~/Library/LaunchAgents/io.github.aidenir.skipper.server.plist
+~/.skipper/current/skipper-server uninstall
+rm -r /Applications/Skipper.app
 ```
 
 Your chats stay in `~/.skipper`.

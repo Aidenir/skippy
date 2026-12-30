@@ -1,15 +1,18 @@
 //! Turns what agents do into chats, and keeps track of their processes.
 
+use std::path::Path;
+
 use anyhow::{Context, Result};
 use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 use skipper_protocol::{
-    AgentId, AgentText, ChatId, ChatStatus, Delivery, Item, ItemContent, ItemId, Notice,
+    AgentId, AgentText, Chat, ChatId, ChatStatus, Delivery, Item, ItemContent, ItemId, Notice,
     NoticeLevel, Request, RequestId, RequestState, ToolStatus, Turn, TurnEnd, TurnEndReason,
     TurnId, TurnStart, WorkStatus,
 };
 
-use crate::driver::{AgentEvent, Driver};
+use crate::driver::{AgentEvent, Beginning, Driver, Phase, Start};
+use crate::paths::DataDir;
 use crate::store::{Tx, new_id};
 
 /// One run of an agent process.
@@ -105,34 +108,50 @@ impl Tx<'_> {
         Ok(chat.archived && chat.status == ChatStatus::Idle)
     }
 
-    /// Registers a new process. Returns it with the conversation it should continue.
+    /// Registers a new process. Returns it with what to start it for.
     pub fn create_session(
         &self,
-        chat: &ChatId,
+        chat: &Chat,
         driver: &dyn Driver,
-    ) -> Result<(Session, Option<String>)> {
+        program: &Path,
+        dir: &DataDir,
+    ) -> Result<(Session, Start)> {
         let (resume_id, recover): (Option<String>, bool) = self.sql.query_row(
             "SELECT resume_id, recover FROM chats WHERE id = ?1",
-            [&chat.0],
+            [&chat.id.0],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
-        let session = Session {
+        let mut session = Session {
             // Short, because it is part of a socket's path.
             id: new_id().split_off(20),
-            chat_id: chat.clone(),
+            chat_id: chat.id.clone(),
             agent_id: driver.agent().id,
             offset: 0,
             driver_state: Value::Null,
         };
         self.run(
             "INSERT INTO sessions (id, chat_id, agent_id, live) VALUES (?1, ?2, ?3, 1)",
-            params![session.id, chat.0, session.agent_id.0],
+            params![session.id, chat.id.0, session.agent_id.0],
         )?;
-        // The chat stays marked until a turn starts, so that a start that fails is noticed.
-        if recover && let Some(input) = driver.recover() {
+        let start = Start {
+            folder: chat.folder.clone(),
+            resume: resume_id,
+            project: self.project_start(chat, &session.id, program, dir)?,
+        };
+        let Beginning { state, input } = driver.begin(&start);
+        session.driver_state = state;
+        self.run(
+            "UPDATE sessions SET driver_state = ?2 WHERE id = ?1",
+            [&session.id, &session.driver_state.to_string()],
+        )?;
+        if let Some(input) = input {
             self.add_input(&session.id, &input)?;
         }
-        Ok((session, resume_id))
+        // The chat stays marked until a turn starts, so that a start that fails is noticed.
+        if recover && let Some(input) = driver.recover(&session.driver_state) {
+            self.add_input(&session.id, &input)?;
+        }
+        Ok((session, start))
     }
 
     // Input
@@ -147,6 +166,9 @@ impl Tx<'_> {
 
     /// Queues the messages that this process has not been given yet.
     pub fn hand_over_messages(&self, session: &Session, driver: &dyn Driver) -> Result<()> {
+        if driver.phase(&session.driver_state) != Phase::Ready {
+            return Ok(());
+        }
         let waiting: Vec<Item> = self.many(
             "SELECT value FROM items
              WHERE chat_id = ?1 AND waiting AND session_id IS NOT ?2 ORDER BY position",
@@ -154,7 +176,8 @@ impl Tx<'_> {
         )?;
         for item in waiting {
             if let ItemContent::UserMessage(message) = &item.content {
-                self.add_input(&session.id, &driver.message(&item.id, &message.text))?;
+                let input = driver.message(&session.driver_state, &item.id, &message.text);
+                self.add_input(&session.id, &input)?;
             }
             self.run(
                 "UPDATE items SET session_id = ?2 WHERE id = ?1",
@@ -232,6 +255,14 @@ impl Tx<'_> {
                 self.end_turn(&session.chat_id, reason, message)
             }
             AgentEvent::MessageTaken { id } => self.take_message(session, &id),
+            AgentEvent::MessageLost { id } => {
+                self.run(
+                    "UPDATE items SET session_id = NULL WHERE id = ?1 AND session_id = ?2 AND waiting",
+                    [&id.0, &session.id],
+                )?;
+                Ok(())
+            }
+            AgentEvent::Send { input } => self.add_input(&session.id, &input),
             AgentEvent::Text {
                 key,
                 parent,
@@ -322,10 +353,13 @@ impl Tx<'_> {
         let Some(mut turn) = self.running_turn(chat)? else {
             return Ok(());
         };
-        self.withdraw(
-            "open AND chat_id = ?1 AND value ->> 'turnId' = ?2",
-            &[&chat.0, &turn.id.0],
-        )?;
+        // A subagent can go on after a normal end, and still needs its answer.
+        let condition = if reason == TurnEndReason::Finished {
+            "open AND chat_id = ?1 AND value ->> 'turnId' = ?2 AND value ->> 'subagentId' IS NULL"
+        } else {
+            "open AND chat_id = ?1 AND value ->> 'turnId' = ?2"
+        };
+        self.withdraw(condition, &[&chat.0, &turn.id.0])?;
         let unfinished: Vec<Item> = self.many(
             "SELECT value FROM items WHERE chat_id = ?1 AND unfinished
                  AND value ->> 'turnId' = ?2 ORDER BY position",

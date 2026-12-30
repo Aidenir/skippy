@@ -11,6 +11,10 @@ use skipper_protocol::{
     TurnStart,
 };
 
+/// What an agent is told after it was cut off, if it has to be told to go on.
+pub const RECOVERY_TEXT: &str = "You were interrupted because your process ended. Commands that \
+    were running have stopped. Check what was finished, and continue where you left off.";
+
 /// Translates between one kind of agent and Skipper.
 ///
 /// A driver keeps nothing in memory. What it needs to remember goes in `state`,
@@ -21,26 +25,52 @@ pub trait Driver: Send + Sync {
 
     fn launch(&self, start: &Start) -> Launch;
 
+    /// What a new process is told first, for agents that need more than a command line.
+    fn begin(&self, _start: &Start) -> Beginning {
+        Beginning::default()
+    }
+
+    /// Messages wait until the agent is ready.
+    fn phase(&self, _state: &Value) -> Phase {
+        Phase::Ready
+    }
+
     /// Translates one line of output. A line it cannot read should become a notice
     /// or be skipped, and must not stop the chat.
     fn read(&self, state: &mut Value, line: &str) -> Vec<AgentEvent>;
 
-    /// The input that gives the agent a user message. It is sent right away, also
-    /// during a turn. The agent has it once `AgentEvent::MessageTaken` arrives.
-    fn message(&self, id: &ItemId, text: &str) -> String;
+    /// The input that gives the agent a user message. It is sent as soon as the agent is
+    /// ready, also during a turn. The agent has it once `AgentEvent::MessageTaken` arrives.
+    ///
+    /// Here and below, `state` is what the driver saved so far.
+    fn message(&self, state: &Value, id: &ItemId, text: &str) -> String;
 
-    /// The input that answers a request. `key` is the agent's own name for it, and
-    /// `state` is what the driver saved so far.
+    /// The input that answers a request. `key` is the agent's own name for it.
     fn answer(&self, state: &Value, key: &str, content: &RequestContent, answer: &Answer)
     -> String;
 
     /// The input that interrupts the running turn.
-    fn interrupt(&self) -> String;
+    fn interrupt(&self, state: &Value) -> String;
 
     /// The input that makes a resumed agent pick up the turn it was cut off in, for
     /// agents that do not do so by themselves. Either way a turn has to start, because
     /// the chat counts as working until then.
-    fn recover(&self) -> Option<String>;
+    fn recover(&self, state: &Value) -> Option<String>;
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Beginning {
+    pub state: Value,
+    pub input: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// The agent cannot take messages yet.
+    Starting,
+    Ready,
+    /// The agent runs but is of no use, so its process has to end.
+    Broken,
 }
 
 /// What an agent is started for.
@@ -117,6 +147,14 @@ pub enum AgentEvent {
     },
     MessageTaken {
         id: ItemId,
+    },
+    /// The agent dropped a message it was given, so it has to be given again.
+    MessageLost {
+        id: ItemId,
+    },
+    /// Input that the driver itself wants to give.
+    Send {
+        input: String,
     },
     /// More text for a message or thought, which is created if it is new.
     Text {

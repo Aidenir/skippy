@@ -83,7 +83,7 @@ impl Driver for FakeDriver {
         }
     }
 
-    fn message(&self, id: &ItemId, text: &str) -> String {
+    fn message(&self, _state: &Value, id: &ItemId, text: &str) -> String {
         line(&FakeInput::Message {
             id: id.clone(),
             text: text.to_owned(),
@@ -103,11 +103,11 @@ impl Driver for FakeDriver {
         })
     }
 
-    fn interrupt(&self) -> String {
+    fn interrupt(&self, _state: &Value) -> String {
         line(&FakeInput::Interrupt)
     }
 
-    fn recover(&self) -> Option<String> {
+    fn recover(&self, _state: &Value) -> Option<String> {
         self.steers.then(|| line(&FakeInput::Continue))
     }
 }
