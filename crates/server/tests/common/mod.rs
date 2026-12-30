@@ -1,0 +1,571 @@
+//! Runs the real server with the real fake agent, and talks to it like an app does.
+#![allow(dead_code)] // Each test file uses a part of this.
+
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::net::SocketAddr;
+use std::os::unix::net::UnixStream;
+use std::process::{Child, Command as Program, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use futures_util::{SinkExt, StreamExt};
+use p256::ecdsa::signature::Signer;
+use p256::ecdsa::{Signature, SigningKey};
+use skipper_protocol::*;
+use skipper_server::identity::fingerprint;
+use tempfile::TempDir;
+use tokio::net::TcpStream;
+use tokio_rustls::TlsConnector;
+use tokio_rustls::client::TlsStream;
+use tokio_rustls::rustls::client::danger::{
+    HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
+};
+use tokio_rustls::rustls::crypto::{CryptoProvider, aws_lc_rs, verify_tls13_signature};
+use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+use tokio_rustls::rustls::{
+    self, ClientConfig, DigitallySignedStruct, DistinguishedName, SignatureScheme,
+};
+use tokio_tungstenite::WebSocketStream;
+use tokio_tungstenite::tungstenite::Message;
+
+pub const PATIENCE: Duration = Duration::from_secs(30);
+
+pub struct TestServer {
+    folder: TempDir,
+    process: Option<Child>,
+    delay_ms: u32,
+}
+
+impl TestServer {
+    pub fn start(delay_ms: u32) -> Self {
+        // Not the usual place on a Mac, whose long path leaves no room for a socket.
+        let folder = tempfile::Builder::new()
+            .prefix("skipper-")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let mut server = Self {
+            folder,
+            process: None,
+            delay_ms,
+        };
+        server.restart();
+        server
+    }
+
+    pub fn data_dir(&self) -> std::path::PathBuf {
+        self.folder.path().join("data")
+    }
+
+    /// Kills the server without a chance to clean up.
+    pub fn kill(&mut self) {
+        if let Some(mut process) = self.process.take() {
+            process.kill().unwrap();
+            process.wait().unwrap();
+        }
+    }
+
+    pub fn restart(&mut self) {
+        self.kill();
+        let process = Program::new(env!("CARGO_BIN_EXE_skipper-server"))
+            .arg("--data-dir")
+            .arg(self.data_dir())
+            .args(["run", "--listen", "127.0.0.1:0", "--name", "Test server"])
+            .args(["--fake-agent", env!("CARGO_BIN_EXE_skipper-fake-agent")])
+            .env("SKIPPER_FAKE_DELAY_MS", self.delay_ms.to_string())
+            .env("TMPDIR", self.folder.path())
+            .env("RUST_LOG", "warn")
+            .stderr(Stdio::inherit())
+            .spawn()
+            .unwrap();
+        self.process = Some(process);
+    }
+
+    pub fn command_line(&self, arguments: &[&str]) -> Option<String> {
+        let output = Program::new(env!("CARGO_BIN_EXE_skipper-server"))
+            .arg("--data-dir")
+            .arg(self.data_dir())
+            .args(arguments)
+            .output()
+            .unwrap();
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8(output.stdout).unwrap())
+    }
+
+    /// A new pairing link, once the server is up.
+    pub async fn link(&self) -> PairingLink {
+        for _ in 0..500 {
+            if let Some(text) = self.command_line(&["pair"]) {
+                let link: PairingLink = text.parse().unwrap();
+                // The address can still be the one from before a restart.
+                if TcpStream::connect(&link.address).await.is_ok() {
+                    return link;
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the server did not start");
+    }
+
+    pub async fn pair(&self) -> TestDevice {
+        let link = self.link().await;
+        let key = SigningKey::from_slice(&rand_bytes()).unwrap();
+        let mut wire = Wire::open(&link).await;
+        let hello = wire.hello().await;
+        wire.send(&pair_message(&link.code, &key)).await;
+        let ServerMessage::Paired(paired) = wire.receive().await.unwrap() else {
+            panic!("pairing failed");
+        };
+        let device = TestDevice {
+            id: paired.device_id,
+            key,
+        };
+        // A device can sign in on the same connection.
+        wire.send(&device.sign_in(&hello.challenge, &link.fingerprint))
+            .await;
+        assert!(matches!(
+            wire.receive().await,
+            Some(ServerMessage::Welcome(_))
+        ));
+        device
+    }
+
+    /// Signs in and subscribes from where the app left off.
+    pub async fn connect(&self, device: &TestDevice, app: App) -> Client {
+        let link = self.link().await;
+        let mut wire = Wire::open(&link).await;
+        let hello = wire.hello().await;
+        wire.send(&device.sign_in(&hello.challenge, &link.fingerprint))
+            .await;
+        let Some(ServerMessage::Welcome(welcome)) = wire.receive().await else {
+            panic!("could not sign in");
+        };
+        assert_eq!(welcome.server_name, "Test server");
+        wire.send(&ClientMessage::Subscribe(Subscribe {
+            after: app.cursor.clone(),
+        }))
+        .await;
+        let mut client = Client {
+            wire,
+            app,
+            commands: 0,
+        };
+        client.until(|app| app.caught_up).await;
+        client
+    }
+
+    pub fn folder(&self) -> String {
+        self.folder.path().to_str().unwrap().to_owned()
+    }
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        self.kill();
+        let agents = std::fs::read_dir(self.data_dir().join("agents"));
+        for agent in agents.into_iter().flatten().flatten() {
+            if let Ok(mut socket) = UnixStream::connect(agent.path().join("socket")) {
+                let _ = socket.write_all(b"{\"type\":\"stop\"}\n");
+                // Until the holder has read it and hung up.
+                let _ = socket.set_read_timeout(Some(Duration::from_secs(3)));
+                let _ = std::io::copy(&mut socket, &mut std::io::sink());
+            }
+        }
+    }
+}
+
+pub fn rand_bytes() -> [u8; 32] {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).unwrap();
+    bytes
+}
+
+pub fn pair_message(code: &str, key: &SigningKey) -> ClientMessage {
+    ClientMessage::Pair(Pair {
+        code: code.to_owned(),
+        device_name: "Test device".into(),
+        public_key: STANDARD.encode(key.verifying_key().to_sec1_point(false).as_bytes()),
+    })
+}
+
+pub struct TestDevice {
+    pub id: DeviceId,
+    pub key: SigningKey,
+}
+
+impl TestDevice {
+    pub fn sign_in(&self, challenge: &str, fingerprint: &str) -> ClientMessage {
+        let text = sign_in_text(challenge, fingerprint, &self.id, PROTOCOL_VERSION);
+        let signature: Signature = self.key.sign(text.as_bytes());
+        ClientMessage::SignIn(SignIn {
+            device_id: self.id.clone(),
+            protocol: PROTOCOL_VERSION,
+            signature: STANDARD.encode(signature.to_der()),
+        })
+    }
+}
+
+/// Accepts any certificate and remembers it, so that the caller can compare it.
+#[derive(Debug)]
+struct Recorder {
+    seen: Mutex<Option<String>>,
+    provider: Arc<CryptoProvider>,
+}
+
+impl ServerCertVerifier for Recorder {
+    fn verify_server_cert(
+        &self,
+        certificate: &CertificateDer<'_>,
+        _: &[CertificateDer<'_>],
+        _: &ServerName<'_>,
+        _: &[u8],
+        _: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        *self.seen.lock().unwrap() = Some(fingerprint(certificate));
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _: &[u8],
+        _: &CertificateDer<'_>,
+        _: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        Err(rustls::Error::General("only TLS 1.3 is used".into()))
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        certificate: &CertificateDer<'_>,
+        signature: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        let algorithms = &self.provider.signature_verification_algorithms;
+        verify_tls13_signature(message, certificate, signature, algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.provider
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+
+    fn root_hint_subjects(&self) -> Option<&[DistinguishedName]> {
+        None
+    }
+}
+
+pub async fn open_tls(address: &str) -> (TlsStream<TcpStream>, String) {
+    let provider = Arc::new(aws_lc_rs::default_provider());
+    let recorder = Arc::new(Recorder {
+        seen: Mutex::new(None),
+        provider: provider.clone(),
+    });
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .dangerous()
+        .with_custom_certificate_verifier(recorder.clone())
+        .with_no_client_auth();
+    let address: SocketAddr = address.parse().unwrap();
+    let stream = TcpStream::connect(address).await.unwrap();
+    let stream = TlsConnector::from(Arc::new(config))
+        .connect(ServerName::from(address.ip()), stream)
+        .await
+        .unwrap();
+    let seen = recorder.seen.lock().unwrap().clone().unwrap();
+    (stream, seen)
+}
+
+/// A bare connection.
+pub struct Wire(pub WebSocketStream<TlsStream<TcpStream>>);
+
+impl Wire {
+    pub async fn open(link: &PairingLink) -> Self {
+        let (stream, fingerprint) = open_tls(&link.address).await;
+        assert_eq!(fingerprint, link.fingerprint);
+        let url = format!("wss://{}/", link.address);
+        let (socket, _) = tokio_tungstenite::client_async(url, stream).await.unwrap();
+        Self(socket)
+    }
+
+    pub async fn send(&mut self, message: &ClientMessage) {
+        self.send_raw(Message::text(serde_json::to_string(message).unwrap()))
+            .await;
+    }
+
+    pub async fn send_raw(&mut self, message: Message) {
+        // The server may already have hung up, which `receive` then shows.
+        let _ = self.0.send(message).await;
+    }
+
+    pub async fn receive_text(&mut self) -> Option<String> {
+        loop {
+            let message = tokio::time::timeout(PATIENCE, self.0.next())
+                .await
+                .expect("the server went quiet");
+            match message {
+                Some(Ok(Message::Text(text))) => return Some(text.to_string()),
+                Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+                Some(Ok(Message::Close(_)) | Err(_)) | None => return None,
+                Some(Ok(other)) => panic!("unexpected {other:?}"),
+            }
+        }
+    }
+
+    /// Nothing when the connection has ended.
+    pub async fn receive(&mut self) -> Option<ServerMessage> {
+        let text = self.receive_text().await?;
+        Some(serde_json::from_str(&text).unwrap())
+    }
+
+    pub async fn hello(&mut self) -> Hello {
+        match self.receive().await {
+            Some(ServerMessage::Hello(hello)) => hello,
+            other => panic!("expected hello, got {other:?}"),
+        }
+    }
+}
+
+/// What an app knows, built only from what the server sent.
+#[derive(Default)]
+pub struct App {
+    pub cursor: Option<Cursor>,
+    pub caught_up: bool,
+    pub snapshots: u32,
+    pub chats: BTreeMap<ChatId, Chat>,
+    pub turns: BTreeMap<TurnId, Turn>,
+    pub items: BTreeMap<ItemId, Item>,
+    pub requests: BTreeMap<RequestId, Request>,
+    pub results: BTreeMap<CommandId, CommandOutcome>,
+    pub answers: Vec<QueryOutcome>,
+}
+
+impl App {
+    fn apply(&mut self, message: ServerMessage) {
+        match message {
+            ServerMessage::Snapshot(snapshot) => {
+                self.snapshots += 1;
+                self.cursor = Some(snapshot.cursor);
+                self.items.clear();
+                self.chats = by_id(snapshot.chats, |chat| chat.id.clone());
+                self.turns = by_id(snapshot.running_turns, |turn| turn.id.clone());
+                self.requests = by_id(snapshot.open_requests, |request| request.id.clone());
+            }
+            ServerMessage::Event(event) => {
+                let cursor = self.cursor.as_mut().unwrap();
+                assert!(event.seq > cursor.seq, "events came out of order");
+                cursor.seq = event.seq;
+                self.change(event.change);
+            }
+            ServerMessage::CaughtUp => self.caught_up = true,
+            ServerMessage::CommandResult(result) => {
+                self.results.insert(result.id, result.outcome);
+            }
+            ServerMessage::QueryResult(result) => self.answers.push(result.outcome),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    fn change(&mut self, change: Change) {
+        match change {
+            Change::Chat(chat) => {
+                self.chats.insert(chat.id.clone(), chat);
+            }
+            Change::Turn(turn) => {
+                self.turns.insert(turn.id.clone(), turn);
+            }
+            Change::Item(item) => {
+                self.items.insert(item.id.clone(), item);
+            }
+            Change::Request(request) => {
+                self.requests.insert(request.id.clone(), request);
+            }
+            Change::TextAppended(appended) => {
+                match self
+                    .items
+                    .get_mut(&appended.item_id)
+                    .map(|item| &mut item.content)
+                {
+                    Some(ItemContent::AgentMessage(text) | ItemContent::Thought(text)) => {
+                        text.text.push_str(&appended.text);
+                    }
+                    Some(ItemContent::Shell(shell)) => shell.output.push_str(&appended.text),
+                    Some(other) => panic!("cannot append to {other:?}"),
+                    None => {}
+                }
+            }
+        }
+    }
+
+    pub fn in_order(&self) -> Vec<&Item> {
+        let mut items: Vec<&Item> = self.items.values().collect();
+        items.sort_by_key(|item| item.position);
+        items
+    }
+
+    /// Everything the agent said, one entry per message.
+    pub fn said(&self) -> Vec<String> {
+        self.in_order()
+            .into_iter()
+            .filter_map(|item| match &item.content {
+                ItemContent::AgentMessage(text) => Some(text.text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn notices(&self) -> usize {
+        self.items
+            .values()
+            .filter(|item| matches!(item.content, ItemContent::Notice(_)))
+            .count()
+    }
+
+    pub fn delivery(&self, id: &ItemId) -> Option<Delivery> {
+        match &self.items.get(id)?.content {
+            ItemContent::UserMessage(message) => Some(message.delivery),
+            _ => None,
+        }
+    }
+
+    pub fn open_request(&self) -> Option<&Request> {
+        self.requests
+            .values()
+            .find(|request| request.state == RequestState::Open)
+    }
+
+    pub fn status(&self, chat: &ChatId) -> ChatStatus {
+        self.chats[chat].status
+    }
+
+    pub fn turns_started_by(&self) -> Vec<TurnStart> {
+        self.turns.values().map(|turn| turn.started_by).collect()
+    }
+}
+
+fn by_id<K: Ord, V>(values: Vec<V>, id: impl Fn(&V) -> K) -> BTreeMap<K, V> {
+    values
+        .into_iter()
+        .map(|value| (id(&value), value))
+        .collect()
+}
+
+/// A signed-in app.
+pub struct Client {
+    pub wire: Wire,
+    pub app: App,
+    commands: u32,
+}
+
+impl Client {
+    pub async fn until(&mut self, done: impl Fn(&App) -> bool) {
+        while !done(&self.app) {
+            let message = self.wire.receive().await.expect("the server hung up");
+            self.app.apply(message);
+        }
+    }
+
+    pub async fn command_as(&mut self, id: CommandId, command: Command) -> CommandOutcome {
+        self.app.results.remove(&id);
+        self.wire
+            .send(&ClientMessage::Command(CommandCall {
+                id: id.clone(),
+                command,
+            }))
+            .await;
+        self.until(|app| app.results.contains_key(&id)).await;
+        self.app.results[&id].clone()
+    }
+
+    pub async fn command(&mut self, command: Command) -> CommandOutcome {
+        self.commands += 1;
+        let id = CommandId(format!(
+            "{:?}-{}",
+            std::time::SystemTime::now(),
+            self.commands
+        ));
+        self.command_as(id, command).await
+    }
+
+    pub async fn create_chat(&mut self, server: &TestServer, agent: &str) -> ChatId {
+        let create = Command::CreateChat(CreateChat {
+            agent_id: AgentId(agent.into()),
+            folder: server.folder(),
+            title: None,
+        });
+        match self.command(create).await {
+            CommandOutcome::ChatCreated(created) => created.chat_id,
+            other => panic!("could not create a chat: {other:?}"),
+        }
+    }
+
+    pub async fn say(&mut self, chat: &ChatId, text: &str) -> ItemId {
+        let send = Command::SendMessage(SendMessage {
+            chat_id: chat.clone(),
+            text: text.into(),
+        });
+        match self.command(send).await {
+            CommandOutcome::MessageSaved(saved) => saved.item_id,
+            other => panic!("could not send: {other:?}"),
+        }
+    }
+
+    pub async fn answer(&mut self, answer: Answer) -> CommandOutcome {
+        self.until(|app| app.open_request().is_some()).await;
+        let request_id = self.app.open_request().unwrap().id.clone();
+        self.command(Command::AnswerRequest(AnswerRequest { request_id, answer }))
+            .await
+    }
+
+    pub async fn until_idle(&mut self, chat: &ChatId) {
+        self.until(|app| app.status(chat) == ChatStatus::Idle).await;
+    }
+
+    pub async fn query(&mut self, query: Query) -> QueryOutcome {
+        self.app.answers.clear();
+        self.wire
+            .send(&ClientMessage::Query(QueryCall {
+                id: QueryId("query".into()),
+                query,
+            }))
+            .await;
+        self.until(|app| !app.answers.is_empty()).await;
+        self.app.answers.remove(0)
+    }
+
+    pub async fn stored_items(&mut self, chat: &ChatId) -> Vec<Item> {
+        self.stored(chat).await.items
+    }
+
+    pub async fn stored(&mut self, chat: &ChatId) -> ChatItems {
+        let query = Query::ChatItems(ChatItemsQuery {
+            chat_id: chat.clone(),
+            before: None,
+            limit: 200,
+        });
+        match self.query(query).await {
+            QueryOutcome::ChatItems(result) => result,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// Drops the connection and keeps what the app knows.
+    pub fn leave(self) -> App {
+        App {
+            caught_up: false,
+            ..self.app
+        }
+    }
+}
+
+pub fn allow() -> Answer {
+    Answer::Permission(PermissionAnswer {
+        option_id: "yes".into(),
+        note: None,
+    })
+}
