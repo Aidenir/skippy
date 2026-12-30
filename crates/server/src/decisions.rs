@@ -3,8 +3,8 @@
 use anyhow::Result;
 use rusqlite::params;
 use skipper_protocol::{
-    AnswerDecision, Change, CommandOutcome, Decision, DecisionId, DecisionKind, DecisionState,
-    FailureReason,
+    AnswerDecision, Change, CommandOutcome, Decision, DecisionAnswer, DecisionId, DecisionKind,
+    DecisionState, FailureReason,
 };
 
 use crate::chats::{Affected, failed, not_yet};
@@ -59,6 +59,15 @@ impl Tx<'_> {
         }
         match decision.kind {
             DecisionKind::PlanLimit => self.answer_plan_limit(&decision, option, drivers, dir),
+            _ if self.answer_about_claim(&decision.id, option)? => {
+                self.put_decision(&Decision {
+                    state: DecisionState::Answered(DecisionAnswer {
+                        option_id: option.clone(),
+                    }),
+                    ..decision
+                })?;
+                Ok((CommandOutcome::Done, Vec::new()))
+            }
             _ => Ok((not_yet(), Vec::new())),
         }
     }

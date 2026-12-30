@@ -17,7 +17,8 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::claude_output::{State, read};
 use crate::driver::{
-    AgentEvent, AskOptions, Beginning, Driver, Launch, Message, ProjectStart, RECOVERY_TEXT, Start,
+    AgentEvent, AskOptions, Beginning, Driver, Judge, Launch, Message, ProjectStart, RECOVERY_TEXT,
+    Start,
 };
 use crate::plan_limits::{LimitsAnswer, LimitsQuestion, is_used_up};
 use crate::programs::{find_program, version_output};
@@ -255,6 +256,31 @@ impl Driver for ClaudeDriver {
         Some(AskOptions {
             launch,
             input: control(OPTIONS, &json!({ "subtype": "initialize" })),
+        })
+    }
+
+    fn judge(&self, instructions: &str, message: &str) -> Option<Judge> {
+        let mut launch = self.launch(&Start::default());
+        // Without the user's hooks, memory and tool servers, which have no part in this.
+        launch.arguments = [
+            "--print",
+            "--output-format=text",
+            "--safe-mode",
+            "--no-session-persistence",
+            "--strict-mcp-config",
+            "--tools=",
+            "--model=haiku",
+        ]
+        .map(str::to_owned)
+        .into();
+        launch
+            .arguments
+            .push(format!("--system-prompt={instructions}"));
+        // A command would run if the message were on its own.
+        let input = json!({ "message": message });
+        Some(Judge {
+            launch,
+            input: line(&input),
         })
     }
 

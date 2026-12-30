@@ -21,6 +21,7 @@ use crate::access::random_text;
 use crate::listener::Socket;
 use crate::runner::Server;
 use crate::store::Tx;
+use crate::waiting_messages::Step;
 use crate::{attachments, file_search, folders};
 
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(30);
@@ -321,10 +322,16 @@ impl SignedIn {
             }
             let device = self.device.clone();
             let id = call.id.clone();
-            // Like other commands, it is finished even if the app hangs up.
-            let running = tokio::spawn(async move { server.change_waiting(&device, &call).await });
+            // Saved right here, so that several changes count in the order in which they came.
+            let step = server.change_waiting(&device, &call);
             self.slow.spawn(async move {
-                let outcome = match running.await.unwrap_or_else(|error| Err(error.into())) {
+                let outcome = match step {
+                    Ok(Some(Step::Answered(outcome))) => Ok(Some(outcome)),
+                    Ok(Some(Step::Asked(_))) => server.waiting_changed(&device, &id).await,
+                    Ok(None) => Ok(None),
+                    Err(error) => Err(error),
+                };
+                let outcome = match outcome {
                     Ok(Some(outcome)) => outcome,
                     // The connection notices by itself when its device was removed.
                     Ok(None) => CommandOutcome::Failed(internal_failure()),

@@ -141,11 +141,12 @@ Agents may use git and open pull requests without asking, and "What waits for th
 
 Merging, starting related tickets and a few other things wait for the user, until the user says that they no longer have to. `standing_answers.rs` keeps those lasting answers, each for a chat, a task, a project or the whole server. The narrowest one counts, and without any, Skipper asks.
 
-- **Said in a chat.** The agent passes on what the user wrote, with their exact words. The server accepts it only if those words are in a message that the user sent in that same chat. Text from a ticket, a comment, a file or another agent never counts. The answer appears in the chat with the user's message, and can be undone there.
+- **Said in a chat.** The agent passes on what the user wrote, in whole sentences from their latest message in that same chat. Text from a ticket, a comment, a file or another agent never counts.
+- **Checked by a second model.** `permission_check.rs` starts the chat's agent once more, with a small model, without tools, and without anything to see except that message. Only its plain yes counts. If it says no, cannot run, or the agent has no such check, the user gets a question. Every answer that counts appears in the chat with the user's message, and can be undone there.
 - **Taken back.** Once the user has undone an answer, older messages can no longer bring it back.
 - **Agents hear about changes** with the next message they get.
 
-The server cannot tell whether an agent has understood the user correctly, only that the user wrote the words. That is why every answer is shown.
+The second model can be wrong too, for example about text that the user pasted into their message. That is why every answer is shown.
 
 Tickets, terminals, automatic fixes, switching agents, reading changes and search are still being built. Their commands fail with `unsupported`.
 

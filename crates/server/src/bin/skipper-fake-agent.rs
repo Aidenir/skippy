@@ -36,6 +36,9 @@ struct Arguments {
     steers: bool,
     #[arg(long)]
     resume: Option<String>,
+    /// Say whether the message on the input allows something: only with "from now on".
+    #[arg(long)]
+    judge: Option<String>,
 }
 
 /// What survives the process, like a real agent's saved conversation.
@@ -90,6 +93,12 @@ struct Agent {
 
 fn main() {
     let arguments = Arguments::parse();
+    if arguments.judge.is_some() {
+        let message = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
+        let is_clear = message.to_lowercase().contains("from now on");
+        println!("{}", if is_clear { "YES" } else { "NO" });
+        return;
+    }
     let delay = std::env::var("SKIPPER_FAKE_DELAY_MS")
         .ok()
         .and_then(|delay| delay.parse().ok())

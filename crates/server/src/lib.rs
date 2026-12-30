@@ -34,6 +34,7 @@ pub mod link;
 pub mod listener;
 pub mod options;
 pub mod paths;
+pub mod permission_check;
 pub mod plan_limits;
 pub mod ports;
 mod programs;
