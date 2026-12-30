@@ -115,6 +115,12 @@ pub struct AttachmentId(pub String);
 #[serde(transparent)]
 pub struct WebPageId(pub String);
 
+/// Identifies a lasting answer of the user.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct StandingAnswerId(pub String);
+
 /// A key or password on its way to the server. It is never logged, and the server never
 /// sends one.
 #[typeshare]

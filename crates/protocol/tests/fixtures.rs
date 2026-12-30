@@ -84,6 +84,21 @@ fn web_page(chat_id: Option<ChatId>, open: bool) -> WebPage {
     }
 }
 
+fn standing_answer(place: AnswerPlace, words: Option<&str>) -> StandingAnswer {
+    StandingAnswer {
+        id: StandingAnswerId("standing-answer-1".into()),
+        action: AskedFirst::Merge,
+        place,
+        allowed: true,
+        words: words.map(|text| UsersWords {
+            chat_id: chat_id(),
+            item_id: ItemId("item-1".into()),
+            text: text.into(),
+        }),
+        given_at: 1_800_000_000_000,
+    }
+}
+
 fn plan() -> RequestContent {
     RequestContent::Plan(ProposedPlan {
         text: "1. Add the form".into(),
@@ -183,7 +198,6 @@ fn project() -> Project {
         pinned: true,
         archived: false,
         automatic_fixes: true,
-        automatic_replies: false,
         created_at: 1_800_000_000_000,
         updated_at: 1_800_000_001_000,
     }
@@ -449,6 +463,13 @@ fn project_changes() -> Vec<Change> {
             })),
             ..worktree(WorktreeState::Ready)
         }),
+        Change::StandingAnswer(standing_answer(
+            AnswerPlace::Project(project_id()),
+            Some("You can merge everything in this project"),
+        )),
+        Change::StandingAnswerRemoved(StandingAnswerRemoved {
+            standing_answer_id: StandingAnswerId("standing-answer-1".into()),
+        }),
         Change::WebPage(web_page(None, true)),
         Change::WebPage(web_page(Some(chat_id()), false)),
         Change::Terminal(terminal(TerminalState::Exited(TerminalExit {
@@ -613,6 +634,13 @@ fn items() -> Vec<Item> {
         child,
         item(
             10,
+            ItemContent::StandingAnswer(StandingAnswerNote {
+                answer: standing_answer(AnswerPlace::Task(task_id()), Some("Go ahead")),
+                removed: false,
+            }),
+        ),
+        item(
+            10,
             ItemContent::AgentSwitch(AgentSwitch {
                 from: AgentId("fake".into()),
                 to: AgentId("other".into()),
@@ -659,11 +687,22 @@ fn permission() -> RequestContent {
                 id: "yes".into(),
                 label: "Allow".into(),
                 kind: PermissionKind::AllowOnce,
+                lasting: None,
             },
             PermissionOption {
                 id: "no".into(),
                 label: "Reject".into(),
                 kind: PermissionKind::RejectOnce,
+                lasting: None,
+            },
+            PermissionOption {
+                id: "always".into(),
+                label: "Allow, and don't ask again in this project".into(),
+                kind: PermissionKind::AllowAlways,
+                lasting: Some(LastingChoice {
+                    action: AskedFirst::Merge,
+                    place: AnswerPlace::Project(project_id()),
+                }),
             },
         ],
     })
@@ -749,6 +788,14 @@ fn client_messages() {
         Command::DismissOutsideMerge(DismissOutsideMerge {
             pull_request_id: PullRequestId("pull-request-1".into()),
         }),
+        Command::SetStandingAnswer(SetStandingAnswer {
+            action: AskedFirst::PushToMainBranch,
+            place: AnswerPlace::Chat(chat_id()),
+            allowed: false,
+        }),
+        Command::RemoveStandingAnswer(RemoveStandingAnswer {
+            standing_answer_id: StandingAnswerId("standing-answer-1".into()),
+        }),
         Command::SaveFile(SaveFile {
             place: FilesPlace::Worktree(WorktreeId("worktree-1".into())),
             path: "src/form.html".into(),
@@ -813,7 +860,6 @@ fn client_messages() {
             pinned: Some(true),
             archived: None,
             automatic_fixes: Some(false),
-            automatic_replies: None,
         }),
         Command::AddRepository(AddRepository {
             project_id: project_id(),
@@ -1055,6 +1101,7 @@ fn server_messages() {
             plan_limits: vec![plan_limits(AutomaticWork::Allowed)],
             web_pages: vec![web_page(Some(chat_id()), true)],
             services: vec![service(ServiceId::Linear, ServiceState::Connected)],
+            standing_answers: vec![standing_answer(AnswerPlace::Server, None)],
             settings: ServerSettings::default(),
         }),
         ServerMessage::CaughtUp,

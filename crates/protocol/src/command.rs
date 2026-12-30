@@ -5,9 +5,9 @@ use crate::{
     AgentDefaults, AgentId, AgentOptions, Answer, AttachmentId, AttachmentPart, AttachmentQuery,
     ChangedFiles, ChangesPlace, ChatId, ChatSettings, DecisionId, DeviceId, FileChange,
     FileChanged, FileContent, FileSaved, FolderContents, Item, ItemId, ListFolderQuery,
-    MergeMethod, ProjectId, PullRequestId, ReadFileQuery, RepositoryId, Request, RequestId,
-    SaveFile, SearchResults, Secret, TaskClosure, TaskId, TerminalId, TerminalPlace, Ticket,
-    TicketId, Timestamp, Turn, UploadAttachment, WorktreeId,
+    MergeMethod, ProjectId, PullRequestId, ReadFileQuery, RemoveStandingAnswer, RepositoryId,
+    Request, RequestId, SaveFile, SearchResults, Secret, SetStandingAnswer, TaskClosure, TaskId,
+    TerminalId, TerminalPlace, Ticket, TicketId, Timestamp, Turn, UploadAttachment, WorktreeId,
 };
 
 /// Something the client wants done.
@@ -27,6 +27,8 @@ pub enum Command {
     AnswerRequest(AnswerRequest),
     SwitchAgent(SwitchAgent),
     AnswerDecision(AnswerDecision),
+    SetStandingAnswer(SetStandingAnswer),
+    RemoveStandingAnswer(RemoveStandingAnswer),
     ContinueAutomaticWork(ContinueAutomaticWork),
     RemoveDevice(RemoveDevice),
     EditSettings(EditSettings),
@@ -221,7 +223,6 @@ pub struct EditProject {
     pub pinned: Option<bool>,
     pub archived: Option<bool>,
     pub automatic_fixes: Option<bool>,
-    pub automatic_replies: Option<bool>,
 }
 
 #[typeshare]

@@ -581,6 +581,7 @@ fn rules_for_chat(suggestions: &Value) -> Vec<Value> {
 
 fn options(rules: &[Value]) -> Vec<PermissionOption> {
     let option = |id: &str, label: String, kind| PermissionOption {
+        lasting: None,
         id: id.into(),
         label,
         kind,

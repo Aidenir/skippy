@@ -21,8 +21,6 @@ pub struct Project {
     pub archived: bool,
     /// Agents fix failing checks and review comments without being asked.
     pub automatic_fixes: bool,
-    /// Skipper may answer reviewers on GitHub, in the user's name.
-    pub automatic_replies: bool,
     pub created_at: Timestamp,
     /// When something last happened in the project.
     pub updated_at: Timestamp,

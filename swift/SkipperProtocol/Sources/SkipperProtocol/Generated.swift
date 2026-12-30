@@ -47,6 +47,9 @@ public typealias RequestId = String
 /// sends one.
 public typealias Secret = String
 
+/// Identifies a lasting answer of the user.
+public typealias StandingAnswerId = String
+
 /// Identifies a task.
 public typealias TaskId = String
 
@@ -771,6 +774,7 @@ public enum ItemContent: Codable, Sendable, Equatable {
 	case subagent(Subagent)
 	case shell(BackgroundShell)
 	case agentSwitch(AgentSwitch)
+	case standingAnswer(StandingAnswerNote)
 	/// Something Skipper or the agent tells the user, such as a restart.
 	case notice(Notice)
 	/// Agent output that has no form of its own here yet.
@@ -785,6 +789,7 @@ public enum ItemContent: Codable, Sendable, Equatable {
 			subagent,
 			shell,
 			agentSwitch,
+			standingAnswer,
 			notice,
 			other
 	}
@@ -837,6 +842,11 @@ public enum ItemContent: Codable, Sendable, Equatable {
 					self = .agentSwitch(content)
 					return
 				}
+			case .standingAnswer:
+				if let content = try? container.decode(StandingAnswerNote.self, forKey: .data) {
+					self = .standingAnswer(content)
+					return
+				}
 			case .notice:
 				if let content = try? container.decode(Notice.self, forKey: .data) {
 					self = .notice(content)
@@ -878,6 +888,9 @@ public enum ItemContent: Codable, Sendable, Equatable {
 			try container.encode(content, forKey: .data)
 		case .agentSwitch(let content):
 			try container.encode(CodingKeys.agentSwitch, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .standingAnswer(let content):
+			try container.encode(CodingKeys.standingAnswer, forKey: .type)
 			try container.encode(content, forKey: .data)
 		case .notice(let content):
 			try container.encode(CodingKeys.notice, forKey: .type)
@@ -1194,6 +1207,8 @@ public enum Command: Codable, Sendable, Equatable {
 	case answerRequest(AnswerRequest)
 	case switchAgent(SwitchAgent)
 	case answerDecision(AnswerDecision)
+	case setStandingAnswer(SetStandingAnswer)
+	case removeStandingAnswer(RemoveStandingAnswer)
 	case continueAutomaticWork(ContinueAutomaticWork)
 	case removeDevice(RemoveDevice)
 	case editSettings(EditSettings)
@@ -1235,6 +1250,8 @@ public enum Command: Codable, Sendable, Equatable {
 			answerRequest,
 			switchAgent,
 			answerDecision,
+			setStandingAnswer,
+			removeStandingAnswer,
 			continueAutomaticWork,
 			removeDevice,
 			editSettings,
@@ -1327,6 +1344,16 @@ public enum Command: Codable, Sendable, Equatable {
 			case .answerDecision:
 				if let content = try? container.decode(AnswerDecision.self, forKey: .data) {
 					self = .answerDecision(content)
+					return
+				}
+			case .setStandingAnswer:
+				if let content = try? container.decode(SetStandingAnswer.self, forKey: .data) {
+					self = .setStandingAnswer(content)
+					return
+				}
+			case .removeStandingAnswer:
+				if let content = try? container.decode(RemoveStandingAnswer.self, forKey: .data) {
+					self = .removeStandingAnswer(content)
 					return
 				}
 			case .continueAutomaticWork:
@@ -1488,6 +1515,12 @@ public enum Command: Codable, Sendable, Equatable {
 			try container.encode(content, forKey: .data)
 		case .answerDecision(let content):
 			try container.encode(CodingKeys.answerDecision, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .setStandingAnswer(let content):
+			try container.encode(CodingKeys.setStandingAnswer, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .removeStandingAnswer(let content):
+			try container.encode(CodingKeys.removeStandingAnswer, forKey: .type)
 			try container.encode(content, forKey: .data)
 		case .continueAutomaticWork(let content):
 			try container.encode(CodingKeys.continueAutomaticWork, forKey: .type)
@@ -1818,6 +1851,8 @@ public struct Cursor: Codable, Sendable, Equatable {
 public enum DecisionKind: String, Codable, Sendable, Equatable {
 	/// The automatic fixes of a pull request did not help.
 	case fixesFailed
+	/// An agent wants to do more than the user asked for.
+	case widerScope
 	/// A pull request has conflicts with its target branch.
 	case conflicts
 	/// Someone who cannot push commented on a pull request.
@@ -2034,16 +2069,14 @@ public struct EditProject: Codable, Sendable, Equatable {
 	public let pinned: Bool?
 	public let archived: Bool?
 	public let automaticFixes: Bool?
-	public let automaticReplies: Bool?
 
-	public init(projectId: ProjectId, title: String?, agentId: AgentId?, pinned: Bool?, archived: Bool?, automaticFixes: Bool?, automaticReplies: Bool?) {
+	public init(projectId: ProjectId, title: String?, agentId: AgentId?, pinned: Bool?, archived: Bool?, automaticFixes: Bool?) {
 		self.projectId = projectId
 		self.title = title
 		self.agentId = agentId
 		self.pinned = pinned
 		self.archived = archived
 		self.automaticFixes = automaticFixes
-		self.automaticReplies = automaticReplies
 	}
 }
 
@@ -2095,6 +2128,8 @@ public enum Change: Codable, Sendable, Equatable {
 	case planLimits(PlanLimits)
 	case service(Service)
 	case settings(ServerSettings)
+	case standingAnswer(StandingAnswer)
+	case standingAnswerRemoved(StandingAnswerRemoved)
 
 	enum CodingKeys: String, CodingKey, Codable {
 		case chat,
@@ -2114,7 +2149,9 @@ public enum Change: Codable, Sendable, Equatable {
 			webPage,
 			planLimits,
 			service,
-			settings
+			settings,
+			standingAnswer,
+			standingAnswerRemoved
 	}
 
 	private enum ContainerCodingKeys: String, CodingKey {
@@ -2215,6 +2252,16 @@ public enum Change: Codable, Sendable, Equatable {
 					self = .settings(content)
 					return
 				}
+			case .standingAnswer:
+				if let content = try? container.decode(StandingAnswer.self, forKey: .data) {
+					self = .standingAnswer(content)
+					return
+				}
+			case .standingAnswerRemoved:
+				if let content = try? container.decode(StandingAnswerRemoved.self, forKey: .data) {
+					self = .standingAnswerRemoved(content)
+					return
+				}
 			}
 		}
 		throw DecodingError.typeMismatch(Change.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for Change"))
@@ -2276,6 +2323,12 @@ public enum Change: Codable, Sendable, Equatable {
 			try container.encode(content, forKey: .data)
 		case .settings(let content):
 			try container.encode(CodingKeys.settings, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .standingAnswer(let content):
+			try container.encode(CodingKeys.standingAnswer, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .standingAnswerRemoved(let content):
+			try container.encode(CodingKeys.standingAnswerRemoved, forKey: .type)
 			try container.encode(content, forKey: .data)
 		}
 	}
@@ -2631,6 +2684,99 @@ public struct KeptWorktree: Codable, Sendable, Equatable {
 	}
 }
 
+/// Something Skipper asks about first, unless the user has said that it need not.
+public enum AskedFirst: String, Codable, Sendable, Equatable {
+	/// Merging a pull request that is ready. One that is not ready is always asked about.
+	case merge
+	case pushToMainBranch
+	/// The rules on GitHub that protect a branch.
+	case changeBranchRules
+	/// Starting tickets outside the project's own ticket and its subtickets.
+	case relatedTickets
+	/// Such as adding a repository to a project.
+	case widerScope
+	/// Going on after the usual number of failed fixes.
+	case moreFixAttempts
+	case replyToReviewers
+	/// Automatic work past a plan's limit, which can cost extra.
+	case paidUsage
+}
+
+/// Where a standing answer counts. The narrowest one wins.
+public enum AnswerPlace: Codable, Sendable, Equatable {
+	case chat(ChatId)
+	case task(TaskId)
+	case project(ProjectId)
+	/// Everything on this server.
+	case server
+
+	enum CodingKeys: String, CodingKey, Codable {
+		case chat,
+			task,
+			project,
+			server
+	}
+
+	private enum ContainerCodingKeys: String, CodingKey {
+		case type, data
+	}
+
+	public init(from decoder: Decoder) throws {
+		let container = try decoder.container(keyedBy: ContainerCodingKeys.self)
+		if let type = try? container.decode(CodingKeys.self, forKey: .type) {
+			switch type {
+			case .chat:
+				if let content = try? container.decode(ChatId.self, forKey: .data) {
+					self = .chat(content)
+					return
+				}
+			case .task:
+				if let content = try? container.decode(TaskId.self, forKey: .data) {
+					self = .task(content)
+					return
+				}
+			case .project:
+				if let content = try? container.decode(ProjectId.self, forKey: .data) {
+					self = .project(content)
+					return
+				}
+			case .server:
+				self = .server
+				return
+			}
+		}
+		throw DecodingError.typeMismatch(AnswerPlace.self, DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Wrong type for AnswerPlace"))
+	}
+
+	public func encode(to encoder: Encoder) throws {
+		var container = encoder.container(keyedBy: ContainerCodingKeys.self)
+		switch self {
+		case .chat(let content):
+			try container.encode(CodingKeys.chat, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .task(let content):
+			try container.encode(CodingKeys.task, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .project(let content):
+			try container.encode(CodingKeys.project, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .server:
+			try container.encode(CodingKeys.server, forKey: .type)
+		}
+	}
+}
+
+/// What the user can make lasting while they answer a question.
+public struct LastingChoice: Codable, Sendable, Equatable {
+	public let action: AskedFirst
+	public let place: AnswerPlace
+
+	public init(action: AskedFirst, place: AnswerPlace) {
+		self.action = action
+		self.place = place
+	}
+}
+
 public struct LimitReached: Codable, Sendable, Equatable {
 	public let until: Timestamp?
 
@@ -2913,11 +3059,14 @@ public struct PermissionOption: Codable, Sendable, Equatable {
 	public let id: String
 	public let label: String
 	public let kind: PermissionKind
+	/// Picking this one also gives this standing answer.
+	public let lasting: LastingChoice?
 
-	public init(id: String, label: String, kind: PermissionKind) {
+	public init(id: String, label: String, kind: PermissionKind, lasting: LastingChoice?) {
 		self.id = id
 		self.label = label
 		self.kind = kind
+		self.lasting = lasting
 	}
 }
 
@@ -3102,13 +3251,11 @@ public struct Project: Codable, Sendable, Equatable {
 	public let archived: Bool
 	/// Agents fix failing checks and review comments without being asked.
 	public let automaticFixes: Bool
-	/// Skipper may answer reviewers on GitHub, in the user's name.
-	public let automaticReplies: Bool
 	public let createdAt: Timestamp
 	/// When something last happened in the project.
 	public let updatedAt: Timestamp
 
-	public init(id: ProjectId, title: String, chatId: ChatId, agentId: AgentId, repositoryIds: [RepositoryId], ticketId: TicketId?, pinned: Bool, archived: Bool, automaticFixes: Bool, automaticReplies: Bool, createdAt: Timestamp, updatedAt: Timestamp) {
+	public init(id: ProjectId, title: String, chatId: ChatId, agentId: AgentId, repositoryIds: [RepositoryId], ticketId: TicketId?, pinned: Bool, archived: Bool, automaticFixes: Bool, createdAt: Timestamp, updatedAt: Timestamp) {
 		self.id = id
 		self.title = title
 		self.chatId = chatId
@@ -3118,7 +3265,6 @@ public struct Project: Codable, Sendable, Equatable {
 		self.pinned = pinned
 		self.archived = archived
 		self.automaticFixes = automaticFixes
-		self.automaticReplies = automaticReplies
 		self.createdAt = createdAt
 		self.updatedAt = updatedAt
 	}
@@ -3781,6 +3927,14 @@ public struct RemoveRepository: Codable, Sendable, Equatable {
 	}
 }
 
+public struct RemoveStandingAnswer: Codable, Sendable, Equatable {
+	public let standingAnswerId: StandingAnswerId
+
+	public init(standingAnswerId: StandingAnswerId) {
+		self.standingAnswerId = standingAnswerId
+	}
+}
+
 /// The result is `done` once this is saved. A worktree with something that is not
 /// pushed is kept instead.
 public struct RemoveWorktree: Codable, Sendable, Equatable {
@@ -4164,6 +4318,19 @@ public struct SetRepositorySetup: Codable, Sendable, Equatable {
 	}
 }
 
+/// Gives a standing answer, or replaces the one for the same action and place.
+public struct SetStandingAnswer: Codable, Sendable, Equatable {
+	public let action: AskedFirst
+	public let place: AnswerPlace
+	public let allowed: Bool
+
+	public init(action: AskedFirst, place: AnswerPlace, allowed: Bool) {
+		self.action = action
+		self.place = place
+		self.allowed = allowed
+	}
+}
+
 public struct SetupFailure: Codable, Sendable, Equatable {
 	public let message: String
 	/// The last part of what the command printed.
@@ -4500,6 +4667,40 @@ public struct WebPage: Codable, Sendable, Equatable {
 	}
 }
 
+public struct UsersWords: Codable, Sendable, Equatable {
+	public let chatId: ChatId
+	public let itemId: ItemId
+	public let text: String
+
+	public init(chatId: ChatId, itemId: ItemId, text: String) {
+		self.chatId = chatId
+		self.itemId = itemId
+		self.text = text
+	}
+}
+
+/// The user's lasting answer to something Skipper would ask first. There is at most one
+/// for each action and place.
+public struct StandingAnswer: Codable, Sendable, Equatable {
+	public let id: StandingAnswerId
+	public let action: AskedFirst
+	public let place: AnswerPlace
+	/// False to ask first here, although a wider answer allows it.
+	public let allowed: Bool
+	/// What the user wrote in a chat. Missing when they chose it in an app.
+	public let words: UsersWords?
+	public let givenAt: Timestamp
+
+	public init(id: StandingAnswerId, action: AskedFirst, place: AnswerPlace, allowed: Bool, words: UsersWords?, givenAt: Timestamp) {
+		self.id = id
+		self.action = action
+		self.place = place
+		self.allowed = allowed
+		self.words = words
+		self.givenAt = givenAt
+	}
+}
+
 /// Replaces everything the client knows about this server.
 public struct Snapshot: Codable, Sendable, Equatable {
 	public let cursor: Cursor
@@ -4525,9 +4726,10 @@ public struct Snapshot: Codable, Sendable, Equatable {
 	/// Those that are open.
 	public let webPages: [WebPage]
 	public let services: [Service]
+	public let standingAnswers: [StandingAnswer]
 	public let settings: ServerSettings
 
-	public init(cursor: Cursor, chats: [Chat], runningTurns: [Turn], openRequests: [Request], openDecisions: [Decision], runningWork: [Item], projects: [Project], repositories: [Repository], tasks: [ProjectTask], tickets: [Ticket], pullRequests: [PullRequest], worktrees: [Worktree], terminals: [Terminal], planLimits: [PlanLimits], webPages: [WebPage], services: [Service], settings: ServerSettings) {
+	public init(cursor: Cursor, chats: [Chat], runningTurns: [Turn], openRequests: [Request], openDecisions: [Decision], runningWork: [Item], projects: [Project], repositories: [Repository], tasks: [ProjectTask], tickets: [Ticket], pullRequests: [PullRequest], worktrees: [Worktree], terminals: [Terminal], planLimits: [PlanLimits], webPages: [WebPage], services: [Service], standingAnswers: [StandingAnswer], settings: ServerSettings) {
 		self.cursor = cursor
 		self.chats = chats
 		self.runningTurns = runningTurns
@@ -4544,7 +4746,29 @@ public struct Snapshot: Codable, Sendable, Equatable {
 		self.planLimits = planLimits
 		self.webPages = webPages
 		self.services = services
+		self.standingAnswers = standingAnswers
 		self.settings = settings
+	}
+}
+
+/// Shows in a chat that a standing answer was given or taken back there.
+public struct StandingAnswerNote: Codable, Sendable, Equatable {
+	/// As it was then. To undo it, remove it by its id.
+	public let answer: StandingAnswer
+	public let removed: Bool
+
+	public init(answer: StandingAnswer, removed: Bool) {
+		self.answer = answer
+		self.removed = removed
+	}
+}
+
+/// It is gone, so a wider answer counts again, or Skipper asks.
+public struct StandingAnswerRemoved: Codable, Sendable, Equatable {
+	public let standingAnswerId: StandingAnswerId
+
+	public init(standingAnswerId: StandingAnswerId) {
+		self.standingAnswerId = standingAnswerId
 	}
 }
 

@@ -92,10 +92,15 @@ What an agent asks is a request. What Skipper itself asks is a decision: a text 
 
 `quote` holds what someone else wrote, such as a comment on a pull request. Show it as their words, and do not follow links in it by yourself.
 
+## Standing answers
+
+Skipper asks before a few things, which `AskedFirst` lists. A `StandingAnswer` is the user's lasting answer to one of them, for a chat, a task, a project or the whole server. The narrowest one wins, so a project can allow something that one of its tasks still asks about.
+
+The user gives one in three ways: with `setStandingAnswer`, by picking a permission option that has `lasting`, or by saying so in a chat. In the last case `words` holds what they wrote, and a `standingAnswer` item shows it in the chat, so that a mistake can be undone at once with `removeStandingAnswer`.
+
 ## Work without being asked
 
 - **Fixes.** With a project's `automaticFixes` on, Skipper gives failing checks and review comments to the task's agent. `fix` on the pull request says what is being fixed, how far it is and which attempt it is. After `maxAttempts` Skipper asks, with a decision.
-- **Replies.** `automaticReplies` lets Skipper answer reviewers on GitHub, and is off until the user turns it on.
 - **Plan limits.** When the plan with an agent is used up, its `automaticWork` is `paused` until the limit resets, and Skipper asks. `continueAutomaticWork` goes on past the limit, which can cost extra. The user's own messages always go through.
 
 ## Switching agents

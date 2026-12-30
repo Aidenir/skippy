@@ -127,6 +127,8 @@ impl Tx<'_> {
             | Command::SetRepositorySetup(_)
             | Command::SaveFile(_)
             | Command::DismissOutsideMerge(_)
+            | Command::SetStandingAnswer(_)
+            | Command::RemoveStandingAnswer(_)
             | Command::SwitchAgent(_)
             | Command::ContinueAutomaticWork(_) => Ok((not_yet(), Vec::new())),
             Command::RemoveDevice(remove) => {

@@ -314,6 +314,7 @@ impl Tx<'_> {
             plan_limits: self.plan_limits()?,
             // Nothing looks for them yet.
             web_pages: Vec::new(),
+            standing_answers: self.many("SELECT value FROM standing_answers ORDER BY id", [])?,
             services: self.services()?,
             settings: self.settings()?,
         })

@@ -4,8 +4,9 @@ use typeshare::typeshare;
 use crate::{
     AttachTerminal, Chat, ChatId, Command, CommandId, CommandOutcome, Decision, DetachTerminal,
     Hello, Item, ItemId, LogId, Pair, Paired, PlanLimits, Project, ProjectTask, PullRequest, Query,
-    QueryId, QueryOutcome, Refused, Repository, Request, ServerSettings, Service, SignIn, Terminal,
-    TerminalDetached, Ticket, Timestamp, Turn, WebPage, Welcome, Worktree,
+    QueryId, QueryOutcome, Refused, Repository, Request, ServerSettings, Service, SignIn,
+    StandingAnswer, StandingAnswerRemoved, Terminal, TerminalDetached, Ticket, Timestamp, Turn,
+    WebPage, Welcome, Worktree,
 };
 
 /// Everything a client can send.
@@ -88,6 +89,7 @@ pub struct Snapshot {
     /// Those that are open.
     pub web_pages: Vec<WebPage>,
     pub services: Vec<Service>,
+    pub standing_answers: Vec<StandingAnswer>,
     pub settings: ServerSettings,
 }
 
@@ -127,6 +129,8 @@ pub enum Change {
     PlanLimits(PlanLimits),
     Service(Service),
     Settings(ServerSettings),
+    StandingAnswer(StandingAnswer),
+    StandingAnswerRemoved(StandingAnswerRemoved),
 }
 
 /// The user took back a message.

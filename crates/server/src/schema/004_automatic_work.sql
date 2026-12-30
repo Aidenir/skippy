@@ -12,9 +12,22 @@ CREATE INDEX decisions_task ON decisions (task_id) WHERE task_id IS NOT NULL;
 CREATE INDEX decisions_pull_request ON decisions (pull_request_id)
     WHERE pull_request_id IS NOT NULL;
 
+-- The user's lasting answers to what Skipper would ask first.
+CREATE TABLE standing_answers (
+    id         TEXT PRIMARY KEY,
+    action     TEXT NOT NULL,
+    -- The place as JSON. The columns after it only remove an answer with its place.
+    place      TEXT NOT NULL,
+    chat_id    TEXT REFERENCES chats (id) ON DELETE CASCADE,
+    task_id    TEXT REFERENCES tasks (id) ON DELETE CASCADE,
+    project_id TEXT REFERENCES projects (id) ON DELETE CASCADE,
+    value      TEXT NOT NULL,
+    UNIQUE (action, place)
+) STRICT;
+
 -- What was saved before these existed gets them.
 UPDATE projects SET value = json_set(value,
-    '$.automaticFixes', json('true'), '$.automaticReplies', json('false'));
+    '$.automaticFixes', json('true'));
 UPDATE chats SET value = json_set(value,
     '$.settings', json('{"planFirst":false}'));
 UPDATE items SET value = json_set(value,

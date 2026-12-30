@@ -318,6 +318,7 @@ impl Agent {
         };
         say(&tool(ToolStatus::Pending));
         let option = |id: &str, label: &str, kind| PermissionOption {
+            lasting: None,
             id: id.into(),
             label: label.into(),
             kind,

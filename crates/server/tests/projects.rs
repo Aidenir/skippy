@@ -346,7 +346,6 @@ async fn a_key_only_opens_its_own_project() {
         pinned: None,
         archived: Some(true),
         automatic_fixes: Some(false),
-        automatic_replies: None,
     };
     set.client.command(Command::EditProject(edit)).await;
     for _ in 0..200 {

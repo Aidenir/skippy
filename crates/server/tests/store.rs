@@ -280,7 +280,6 @@ fn a_database_from_before_automatic_work_keeps_its_content() {
     };
     assert_eq!((project.title.as_str(), project.pinned), ("Old", true));
     assert!(project.automatic_fixes);
-    assert!(!project.automatic_replies);
     assert_eq!(snapshot.chats.len(), 1);
     assert_eq!(snapshot.pull_requests[0].number, 12);
     let allowed = AutomaticWork::Allowed;
@@ -320,7 +319,6 @@ fn a_project_and_all_that_belongs_to_it_is_saved_and_announced() {
         pinned: false,
         archived: false,
         automatic_fixes: true,
-        automatic_replies: false,
         created_at: 1,
         updated_at: 1,
     };

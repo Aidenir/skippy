@@ -32,6 +32,8 @@ pub struct Decision {
 pub enum DecisionKind {
     /// The automatic fixes of a pull request did not help.
     FixesFailed,
+    /// An agent wants to do more than the user asked for.
+    WiderScope,
     /// A pull request has conflicts with its target branch.
     Conflicts,
     /// Someone who cannot push commented on a pull request.

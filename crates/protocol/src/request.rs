@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
-use crate::{ChatId, ItemId, RequestId, Timestamp, TurnId};
+use crate::{ChatId, ItemId, LastingChoice, RequestId, Timestamp, TurnId};
 
 /// Something an agent asked the user. It stays open until it is answered or
 /// withdrawn, also when the server restarts.
@@ -56,6 +56,8 @@ pub struct PermissionOption {
     pub id: String,
     pub label: String,
     pub kind: PermissionKind,
+    /// Picking this one also gives this standing answer.
+    pub lasting: Option<LastingChoice>,
 }
 
 #[typeshare]

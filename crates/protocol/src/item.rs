@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
-use crate::{AgentId, Attachment, ChatId, ItemId, Timestamp, TurnId};
+use crate::{AgentId, Attachment, ChatId, ItemId, StandingAnswerNote, Timestamp, TurnId};
 
 /// One entry in a chat.
 #[typeshare]
@@ -33,6 +33,7 @@ pub enum ItemContent {
     Subagent(Subagent),
     Shell(BackgroundShell),
     AgentSwitch(AgentSwitch),
+    StandingAnswer(StandingAnswerNote),
     /// Something Skipper or the agent tells the user, such as a restart.
     Notice(Notice),
     /// Agent output that has no form of its own here yet.

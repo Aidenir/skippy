@@ -188,6 +188,13 @@ extension Timeline {
             case .agentSwitch(let change):
                 let text = "\(change.to) took over from \(change.from)."
                 row = .notice(item, Notice(level: .info, text: text))
+            case .standingAnswer(let note):
+                let text =
+                    note.removed
+                    ? "A lasting answer was taken back."
+                    : note.answer.allowed
+                        ? "Skipper no longer asks about this first." : "Skipper asks about this first again."
+                row = .notice(item, Notice(level: .info, text: text))
             case .subagent(let subagent):
                 row = .subagent(
                     item, subagent, Self.rows(under: item.id, in: children, followedBy: [:], depth: depth + 1))

@@ -168,6 +168,7 @@ public actor FakeServer {
                         openDecisions: [], runningWork: [],
                         projects: [], repositories: [], tasks: [], tickets: [], pullRequests: [],
                         worktrees: [], terminals: [], planLimits: [], webPages: [], services: [],
+                        standingAnswers: [],
                         settings: ServerSettings(startFolder: nil, defaultAgentId: nil, agentDefaults: []))))
         }
         send(.caughtUp)
