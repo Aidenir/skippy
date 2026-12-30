@@ -91,6 +91,14 @@ impl Tx<'_> {
         Ok(())
     }
 
+    pub(crate) fn forget_outcome(&self, device: &DeviceId, command: &CommandId) -> Result<()> {
+        self.run(
+            "DELETE FROM commands WHERE device_id = ?1 AND id = ?2",
+            params![device.0, command.0],
+        )?;
+        Ok(())
+    }
+
     pub fn forget_old_commands(&self) -> Result<()> {
         self.run(
             "DELETE FROM commands WHERE at < ?1",

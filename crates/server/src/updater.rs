@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use skipper_protocol::{CommandId, CommandOutcome, DeviceId, FailureReason};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 use tracing::{error, info};
 
 use crate::chats::failed;
@@ -18,8 +18,9 @@ pub struct Updater {
     store: Arc<Store>,
     dir: DataDir,
     releases: Releases,
-    /// Two apps can ask at the same time.
-    updating: Mutex<()>,
+    /// Two apps can ask at the same time. Held until the installer has ended, because it
+    /// still reads the download.
+    updating: Arc<Mutex<()>>,
 }
 
 impl Updater {
@@ -28,7 +29,7 @@ impl Updater {
             store,
             dir,
             releases,
-            updating: Mutex::new(()),
+            updating: Arc::default(),
         }
     }
 
@@ -38,7 +39,7 @@ impl Updater {
         device: &DeviceId,
         command: &CommandId,
     ) -> Result<CommandOutcome> {
-        let _updating = self.updating.lock().await;
+        let updating = self.updating.clone().lock_owned().await;
         let (is_paired, earlier) = self
             .store
             .read(|tx| Ok((tx.is_paired(device)?, tx.earlier_outcome(device, command)?)))?;
@@ -78,12 +79,26 @@ impl Updater {
                 return Ok(failed(FailureReason::Internal, &format!("{error:#}")));
             }
         };
+        self.hand_over(device, command, &program, updating)?;
+        Ok(CommandOutcome::Done)
+    }
+
+    fn hand_over(
+        &self,
+        device: &DeviceId,
+        command: &CommandId,
+        program: &Path,
+        updating: OwnedMutexGuard<()>,
+    ) -> Result<()> {
         // Saved first, because the app can lose the connection before it hears of it. It
         // then sends the command again, to the new version.
         self.store
             .write(|tx| tx.remember_outcome(device, command, &CommandOutcome::Done))?;
-        self.install(&program)?;
-        Ok(CommandOutcome::Done)
+        let started = self.install(program, updating);
+        if started.is_err() {
+            self.store.write(|tx| tx.forget_outcome(device, command))?;
+        }
+        started
     }
 
     /// Whether the program in `current` is this one.
@@ -95,7 +110,7 @@ impl Updater {
 
     /// The new version stops this server and takes its place, so nobody waits for the end.
     /// If it cannot start, it puts this version back.
-    fn install(&self, program: &Path) -> Result<()> {
+    fn install(&self, program: &Path, updating: OwnedMutexGuard<()>) -> Result<()> {
         info!("installing an update");
         let mut installer = tokio::process::Command::new(program)
             .arg("--data-dir")
@@ -105,6 +120,7 @@ impl Updater {
             .stdout(Stdio::null())
             .spawn()?;
         tokio::spawn(async move {
+            let _updating = updating;
             match installer.wait().await {
                 Ok(status) if status.success() => {}
                 Ok(status) => error!("the update was not installed: {status}"),
@@ -112,5 +128,77 @@ impl Updater {
             }
         });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    fn updater(folder: &Path) -> (Updater, DeviceId, CommandId) {
+        let dir = DataDir::open(folder.join("data")).unwrap();
+        let store = Arc::new(Store::open(&dir.database()).unwrap());
+        store
+            .write(|tx| {
+                tx.run(
+                    "INSERT INTO devices (id, name, public_key, paired_at) VALUES ('d', '', x'00', 0)",
+                    [],
+                )
+            })
+            .unwrap();
+        let releases = Releases {
+            address: String::new(),
+            public_key: Vec::new(),
+        };
+        let updater = Updater::new(store, dir, releases);
+        (updater, DeviceId("d".into()), CommandId("c".into()))
+    }
+
+    #[tokio::test]
+    async fn an_installer_that_does_not_start_is_not_remembered_as_done() {
+        let folder = tempfile::tempdir().unwrap();
+        let (updater, device, command) = updater(folder.path());
+        let updating = updater.updating.clone().lock_owned().await;
+        let missing = folder.path().join("missing");
+        assert!(
+            updater
+                .hand_over(&device, &command, &missing, updating)
+                .is_err()
+        );
+        let earlier = updater
+            .store
+            .read(|tx| tx.earlier_outcome(&device, &command));
+        assert_eq!(earlier.unwrap(), None);
+        assert!(updater.updating.try_lock().is_ok());
+    }
+
+    #[tokio::test]
+    async fn the_next_update_waits_for_the_installer() {
+        let folder = tempfile::tempdir().unwrap();
+        let (updater, device, command) = updater(folder.path());
+        let program = folder.path().join("installer");
+        let go_on = folder.path().join("go-on");
+        let script = format!(
+            "#!/bin/sh\nwhile [ ! -e '{}' ]; do sleep 0.05; done\n",
+            go_on.display()
+        );
+        std::fs::write(&program, script).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let updating = updater.updating.clone().lock_owned().await;
+        updater
+            .hand_over(&device, &command, &program, updating)
+            .unwrap();
+        let earlier = updater
+            .store
+            .read(|tx| tx.earlier_outcome(&device, &command));
+        assert_eq!(earlier.unwrap(), Some(CommandOutcome::Done));
+        assert!(updater.updating.try_lock().is_err());
+        std::fs::write(&go_on, "").unwrap();
+        let next = updater.updating.lock();
+        let _updating = tokio::time::timeout(std::time::Duration::from_secs(10), next)
+            .await
+            .unwrap();
     }
 }
