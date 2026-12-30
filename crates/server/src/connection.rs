@@ -6,12 +6,13 @@ use std::time::{Duration, Instant};
 use anyhow::{Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use skipper_protocol::{
-    ClientMessage, CommandCall, CommandOutcome, CommandResult, Cursor, DetachReason, DeviceId,
-    Failure, FailureReason, Hello, OLDEST_PROTOCOL_VERSION, PROTOCOL_VERSION, Paired, QueryCall,
-    QueryOutcome, QueryResult, Refused, RefusedReason, ServerMessage, SignIn, TerminalDetached,
-    TerminalFrame, Welcome,
+    ClientMessage, Command, CommandCall, CommandOutcome, CommandResult, Cursor, DetachReason,
+    DeviceId, Failure, FailureReason, Hello, OLDEST_PROTOCOL_VERSION, PROTOCOL_VERSION, Paired,
+    Query, QueryCall, QueryOutcome, QueryResult, Refused, RefusedReason, ServerMessage, SignIn,
+    TerminalDetached, TerminalFrame, Welcome,
 };
-use tokio::sync::OwnedSemaphorePermit;
+use tokio::sync::{OwnedSemaphorePermit, oneshot};
+use tokio::task::JoinSet;
 use tokio_tungstenite::tungstenite::{Bytes, Message};
 use tracing::{error, info};
 
@@ -25,6 +26,8 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(30);
 const CHECK_EVERY: Duration = Duration::from_secs(1);
 const PING_AFTER: Duration = Duration::from_secs(20);
 const GONE_AFTER: Duration = Duration::from_secs(60);
+/// How many slow results one client can wait for. Its next message waits too.
+const MAX_SLOW: usize = 8;
 const EVENT_BATCH: u32 = 500;
 /// With more than this to catch up on, starting over is quicker.
 const MAX_MISSED: u64 = 10_000;
@@ -56,6 +59,8 @@ impl Connection {
             device: device.clone(),
             seen: None,
             subscribed: false,
+            slow: JoinSet::new(),
+            linear_done: None,
         }
         .run()
         .await;
@@ -153,6 +158,10 @@ struct SignedIn {
     /// The last event sent. Missing until the client has subscribed.
     seen: Option<u64>,
     subscribed: bool,
+    /// Results that take a while, because they wait for Linear.
+    slow: JoinSet<ServerMessage>,
+    /// Closes when the last command about Linear is done. The next one waits for it.
+    linear_done: Option<oneshot::Receiver<()>>,
 }
 
 impl SignedIn {
@@ -166,7 +175,7 @@ impl SignedIn {
 
         let refusal = loop {
             tokio::select! {
-                message = self.connection.socket.next() => {
+                message = self.connection.socket.next(), if self.slow.len() < MAX_SLOW => {
                     heard = Instant::now();
                     let message = match message {
                         Some(Ok(Message::Text(text))) => serde_json::from_str(&text).ok(),
@@ -185,6 +194,13 @@ impl SignedIn {
                     if let Err(reason) = self.handle(message).await? {
                         break Some(reason);
                     }
+                }
+                Some(result) = self.slow.join_next() => {
+                    // The client sees what changed before it sees the result.
+                    if !self.send_new_events().await? {
+                        break Some(RefusedReason::DeviceRemoved);
+                    }
+                    self.connection.send(&result?).await?;
                 }
                 changed = changes.changed(), if self.seen.is_some() => {
                     changed?;
@@ -293,6 +309,32 @@ impl SignedIn {
 
     async fn command(&mut self, call: CommandCall) -> Result<Result<(), RefusedReason>> {
         let server = self.connection.server.clone();
+        if matches!(
+            call.command,
+            Command::ConnectLinear(_) | Command::DisconnectLinear
+        ) {
+            let device = self.device.clone();
+            let (done, linear_done) = oneshot::channel::<()>();
+            let earlier = self.linear_done.replace(linear_done);
+            let id = call.id.clone();
+            // Like other commands, it is finished even if the app hangs up.
+            let running = tokio::spawn(async move {
+                let _done = done;
+                if let Some(earlier) = earlier {
+                    let _ = earlier.await;
+                }
+                server.linear.run_command(&device, &call).await
+            });
+            self.slow.spawn(async move {
+                let outcome = running.await.map_err(Into::into).flatten();
+                let outcome = outcome.unwrap_or_else(|error| {
+                    error!("a command failed: {error:#}");
+                    CommandOutcome::Failed(internal_failure())
+                });
+                ServerMessage::CommandResult(CommandResult { id, outcome })
+            });
+            return Ok(Ok(()));
+        }
         let result = server.store.write(|tx| {
             if !tx.is_paired(&self.device)? {
                 return Ok(None);
@@ -329,6 +371,20 @@ impl SignedIn {
 
     /// Events sent before the result are in it, and events sent after it are not.
     async fn query(&mut self, call: QueryCall) -> Result<Result<(), RefusedReason>> {
+        if let Query::FindTickets(query) = call.query {
+            let server = self.connection.server.clone();
+            self.slow.spawn(async move {
+                let outcome = server.linear.find(&query).await;
+                ServerMessage::QueryResult(QueryResult {
+                    id: call.id,
+                    outcome: outcome.unwrap_or_else(|error| {
+                        error!("a query failed: {error:#}");
+                        QueryOutcome::Failed(internal_failure())
+                    }),
+                })
+            });
+            return Ok(Ok(()));
+        }
         let device = self.device.clone();
         let sent = self
             .send_events_and(|tx| {

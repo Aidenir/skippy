@@ -136,6 +136,8 @@ impl Tx<'_> {
         chat.id = chat_id.clone();
         chat.project_id = Some(id.clone());
         self.put_chat(&chat)?;
+        // If the ticket has not been read yet, its tasks come when it has.
+        self.add_ticket_tasks(&project)?;
         Ok(CommandOutcome::ProjectCreated(ProjectCreated {
             project_id: id,
             chat_id,
@@ -178,6 +180,8 @@ impl Tx<'_> {
             }
         }
         self.put_project(&project)?;
+        // Its ticket may have been read or changed while it was archived.
+        self.add_ticket_tasks(&project)?;
         Ok((CommandOutcome::Done, affected))
     }
 

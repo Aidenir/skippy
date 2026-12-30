@@ -320,9 +320,7 @@ async fn what_is_not_built_yet_says_so() {
             columns: 80,
             rows: 24,
         }),
-        Command::ConnectLinear(ConnectLinear {
-            api_key: Secret("example".into()),
-        }),
+        Command::UpdateServer,
     ] {
         let CommandOutcome::Failed(failure) = client.command(command).await else {
             panic!("it worked");
