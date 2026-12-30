@@ -49,7 +49,10 @@ struct FolderField: View {
         let repositoriesOnly: Bool
     }
 
-    private var isOpen: Bool { isFocused && !found.isEmpty && text != chosen }
+    private var isOpen: Bool {
+        // A list with only what is already in the field helps nobody.
+        isFocused && !found.isEmpty && text != chosen && found.map(\.path) != [text]
+    }
 
     private var list: some View {
         ScrollViewReader { proxy in
