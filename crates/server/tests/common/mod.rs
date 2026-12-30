@@ -36,6 +36,13 @@ use tokio_tungstenite::tungstenite::Message;
 
 pub const PATIENCE: Duration = Duration::from_secs(30);
 
+struct GitHub {
+    /// Where `gh` finds its login.
+    config: std::path::PathBuf,
+    /// What the server is told.
+    options: &'static [&'static str],
+}
+
 pub struct TestServer {
     folder: TempDir,
     process: Option<Child>,
@@ -43,6 +50,8 @@ pub struct TestServer {
     /// Replaces the environment of the server and its agents.
     environment: Option<Vec<(String, String)>>,
     linear_url: Option<String>,
+    /// Without it `gh` has no login.
+    github: Option<GitHub>,
 }
 
 impl TestServer {
@@ -117,6 +126,7 @@ impl TestServer {
             delay_ms,
             environment,
             linear_url: None,
+            github: None,
         }
     }
 
@@ -131,13 +141,39 @@ impl TestServer {
             delay_ms: 0,
             environment: None,
             linear_url: None,
+            github: None,
         }
+    }
+
+    /// With the stand-in for GitHub that has its configuration here.
+    pub fn start_with_github(config: &std::path::Path) -> Self {
+        Self::start_with(GitHub {
+            config: config.to_owned(),
+            options: &["--github-host", "github.localhost", "--github-seconds", "1"],
+        })
+    }
+
+    /// With the logins of the user who runs the tests.
+    pub fn start_with_real_github() -> Self {
+        let config = std::env::var_os("GH_CONFIG_DIR").map(std::path::PathBuf::from);
+        let usual = || std::env::home_dir().unwrap().join(".config/gh");
+        Self::start_with(GitHub {
+            config: config.unwrap_or_else(usual),
+            options: &[],
+        })
     }
 
     /// With this address instead of Linear's.
     pub fn start_with_linear(url: &str) -> Self {
         let mut server = Self::prepare(5, None);
         server.linear_url = Some(url.to_owned());
+        server.restart();
+        server
+    }
+
+    fn start_with(github: GitHub) -> Self {
+        let mut server = Self::prepare(5, None);
+        server.github = Some(github);
         server.restart();
         server
     }
@@ -170,8 +206,12 @@ impl TestServer {
                 program.arg(format!("--{agent}")).arg(path);
             }
         }
+        self.keep_logins_apart(&mut program);
         if let Some(url) = &self.linear_url {
             program.args(["--linear-url", url]);
+        }
+        if let Some(github) = &self.github {
+            program.args(github.options);
         }
         let process = program
             .arg("--data-dir")
@@ -225,16 +265,26 @@ impl TestServer {
     }
 
     pub fn command_line(&self, arguments: &[&str]) -> Option<String> {
-        let output = Program::new(env!("CARGO_BIN_EXE_skipper-server"))
+        let mut program = Program::new(env!("CARGO_BIN_EXE_skipper-server"));
+        self.keep_logins_apart(&mut program);
+        let output = program
             .arg("--data-dir")
             .arg(self.data_dir())
             .args(arguments)
             .output()
             .unwrap();
-        output
-            .status
-            .success()
-            .then(|| String::from_utf8(output.stdout).unwrap())
+        let text = String::from_utf8(output.stdout).unwrap();
+        output.status.success().then(|| text.trim().to_owned())
+    }
+
+    /// The user's own login must not reach the tests.
+    fn keep_logins_apart(&self, program: &mut Program) {
+        let no_login = self.folder.path().join("gh");
+        let config = self.github.as_ref().map(|github| &github.config);
+        program.env("GH_CONFIG_DIR", config.unwrap_or(&no_login));
+        for name in ["GH_TOKEN", "GITHUB_TOKEN"] {
+            program.env_remove(name);
+        }
     }
 
     /// A new pairing link, once the server is up.
@@ -496,6 +546,10 @@ pub struct App {
 }
 
 impl App {
+    pub fn service(&self, id: ServiceId) -> Option<&Service> {
+        self.services.iter().find(|service| service.id == id)
+    }
+
     fn apply(&mut self, message: ServerMessage) {
         match message {
             ServerMessage::Snapshot(snapshot) => {

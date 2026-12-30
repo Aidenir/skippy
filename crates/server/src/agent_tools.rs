@@ -286,6 +286,16 @@ impl Tx<'_> {
                     let example = "https://github.com/owner/repository/pull/12";
                     return done(Err(format!("Give an address such as {example}.")));
                 };
+                // An agent may have been tricked into naming someone else's.
+                let own = self.project_repositories(&caller.project)?;
+                let mut own = own.iter().filter_map(|own| own.github.as_ref());
+                if !own.any(|own| {
+                    own.host == repository.host && own.name.eq_ignore_ascii_case(&repository.name)
+                }) {
+                    let message = "That is not in one of the project's repositories. Only the \
+                                   user can add it.";
+                    return done(Err(message.into()));
+                }
                 let known = self.known_pull_request(&repository, number)?;
                 if known.is_some_and(|pull| pull.project_id != caller.project.id) {
                     let message = "That pull request belongs to another project. Only the user \

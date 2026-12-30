@@ -75,17 +75,13 @@ impl Setting {
     }
 
     fn linear(&self) -> Service {
-        let mut services = self.client.app.services.iter();
-        services
-            .find(|service| service.id == ServiceId::Linear)
-            .unwrap()
-            .clone()
+        self.client.app.service(ServiceId::Linear).unwrap().clone()
     }
 
     async fn linear_becomes(&mut self, state: ServiceState) {
         let is_so = |app: &App| {
-            let mut services = app.services.iter();
-            services.any(|service| service.id == ServiceId::Linear && service.state == state)
+            let linear = app.service(ServiceId::Linear);
+            linear.is_some_and(|linear| linear.state == state)
         };
         self.client.until(is_so).await;
     }
