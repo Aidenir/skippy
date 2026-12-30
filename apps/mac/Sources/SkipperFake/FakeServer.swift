@@ -162,7 +162,9 @@ public actor FakeServer {
                     Snapshot(
                         cursor: Cursor(logId: logId, seq: seq), chats: Array(chats.values),
                         runningTurns: turns.values.filter { $0.end == nil },
-                        openRequests: requests.values.filter { $0.state == .open })))
+                        openRequests: requests.values.filter { $0.state == .open },
+                        projects: [], repositories: [], tasks: [], tickets: [], pullRequests: [],
+                        worktrees: [], terminals: [], planLimits: [], services: [])))
         }
         send(.caughtUp)
     }
@@ -193,12 +195,15 @@ public actor FakeServer {
                             pairedAt: paired.device.pairedAt, lastUsedAt: nil,
                             isThisDevice: paired.device.id == deviceId)
                     }))
+        case .findTickets: return .failed(Self.notYet)
         }
     }
 
     // MARK: Commands
 
     private static let noChat = Failure(reason: .notFound, message: "That chat does not exist.")
+    private static let notYet = Failure(
+        reason: .unsupported, message: "The example server cannot do that yet.")
 
     private func run(_ command: Command) -> CommandOutcome {
         switch command {
@@ -257,6 +262,7 @@ public actor FakeServer {
                 refuse(id, .deviceRemoved)
             }
             return .done
+        default: return .failed(Self.notYet)
         }
     }
 
@@ -405,8 +411,9 @@ public actor FakeServer {
         items[id] = []
         set(
             Chat(
-                id: id, title: title, agentId: agentId, folder: folder, status: .idle,
-                archived: false, context: context, createdAt: updatedAt ?? now,
+                id: id, projectId: nil, taskId: nil, title: title, agentId: agentId,
+                folder: folder, status: .idle, archived: false, context: context,
+                createdAt: updatedAt ?? now,
                 updatedAt: updatedAt ?? now))
         return id
     }
@@ -450,9 +457,9 @@ extension Chat {
         title: String? = nil, status: ChatStatus? = nil, archived: Bool? = nil
     ) -> Chat {
         Chat(
-            id: id, title: title ?? self.title, agentId: agentId, folder: folder,
-            status: status ?? self.status, archived: archived ?? self.archived,
-            context: context, createdAt: createdAt, updatedAt: updatedAt)
+            id: id, projectId: projectId, taskId: taskId, title: title ?? self.title,
+            agentId: agentId, folder: folder, status: status ?? self.status,
+            archived: archived ?? self.archived, context: context, createdAt: createdAt, updatedAt: updatedAt)
     }
 }
 
