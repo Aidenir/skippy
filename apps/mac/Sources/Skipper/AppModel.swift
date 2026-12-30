@@ -96,7 +96,8 @@ final class AppModel {
         } catch {
             alert = "The list of servers could not be read. \(error.localizedDescription)"
         }
-        if sessions.isEmpty { pairing = PairingDraft() }
+        // Opening a pairing link can also be what started the app.
+        if sessions.isEmpty, pairing == nil { pairing = PairingDraft() }
     }
 
     private static let connect: TransportFactory = {
