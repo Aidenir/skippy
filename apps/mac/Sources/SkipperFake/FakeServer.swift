@@ -48,6 +48,7 @@ public actor FakeServer {
     var tickets: [TicketId: Ticket] = [:]
     var pullRequests: [PullRequestId: PullRequest] = [:]
     var planLimits: [PlanLimits] = []
+    var decisions: [DecisionId: Decision] = [:]
     var services: [ServiceId: Service] = [:]
     var settings = ServerSettings(startFolder: nil, defaultAgentId: nil, agentDefaults: [])
     var standingAnswers: [StandingAnswerId: StandingAnswer] = [:]
@@ -179,7 +180,7 @@ public actor FakeServer {
                         cursor: Cursor(logId: logId, seq: seq), chats: Array(chats.values),
                         runningTurns: turns.values.filter { $0.end == nil },
                         openRequests: requests.values.filter { $0.state == .open },
-                        openDecisions: [], runningWork: [], projects: Array(projects.values),
+                        openDecisions: decisions.values.filter { $0.state == .open }, runningWork: [], projects: Array(projects.values),
                         repositories: Array(repositories.values), tasks: Array(tasks.values),
                         tickets: Array(tickets.values),
                         pullRequests: Array(pullRequests.values), worktrees: [], terminals: [],
@@ -253,6 +254,8 @@ public actor FakeServer {
         case .removeMessage(let remove): return self.remove(remove)
         case .setStandingAnswer(let choice): return set(choice)
         case .removeStandingAnswer(let remove): return self.remove(remove)
+        case .answerDecision(let answer): return self.answer(answer)
+        case .continueAutomaticWork(let choice): return goOn(choice)
         case .createProject(let create): return createProject(create)
         case .editProject(let edit): return editProject(edit)
         case .addRepository(let add): return addRepository(add)

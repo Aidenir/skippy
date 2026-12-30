@@ -47,7 +47,7 @@ struct RequestCard: View {
     }
 }
 
-private struct RequestTitle: View {
+struct RequestTitle: View {
     let text: String
 
     var body: some View {

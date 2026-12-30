@@ -6,6 +6,7 @@ public struct Overview: Sendable, Equatable {
     public private(set) var chats: [ChatId: Chat] = [:]
     public private(set) var runningTurns: [TurnId: Turn] = [:]
     public private(set) var openRequests: [RequestId: Request] = [:]
+    public private(set) var openDecisions: [DecisionId: Decision] = [:]
     public private(set) var projects: [ProjectId: Project] = [:]
     public private(set) var repositories: [RepositoryId: Repository] = [:]
     public private(set) var tasks: [TaskId: ProjectTask] = [:]
@@ -29,6 +30,7 @@ public struct Overview: Sendable, Equatable {
         chats = byId(snapshot.chats, \.id)
         runningTurns = byId(snapshot.runningTurns, \.id)
         openRequests = byId(snapshot.openRequests, \.id)
+        openDecisions = byId(snapshot.openDecisions, \.id)
         projects = byId(snapshot.projects, \.id)
         repositories = byId(snapshot.repositories, \.id)
         tasks = byId(snapshot.tasks, \.id)
@@ -48,6 +50,8 @@ public struct Overview: Sendable, Equatable {
         case .turn(let turn): runningTurns[turn.id] = turn.end == nil ? turn : nil
         case .request(let request):
             openRequests[request.id] = request.state == .open ? request : nil
+        case .decision(let decision):
+            openDecisions[decision.id] = decision.state == .open ? decision : nil
         case .project(let project): projects[project.id] = project
         case .repository(let repository): repositories[repository.id] = repository
         case .task(let task): tasks[task.id] = task
@@ -61,7 +65,7 @@ public struct Overview: Sendable, Equatable {
         case .standingAnswer(let answer): standingAnswers[answer.id] = answer
         case .standingAnswerRemoved(let gone): standingAnswers[gone.standingAnswerId] = nil
         // The app does not show these yet, or a `Timeline` does.
-        case .item, .itemRemoved, .textAppended, .terminal, .decision, .webPage: break
+        case .item, .itemRemoved, .textAppended, .terminal, .webPage: break
         }
     }
 
@@ -158,7 +162,7 @@ public struct Overview: Sendable, Equatable {
 
     // MARK: What needs the user
 
-    /// Repositories to decide on, then questions, then what can be merged.
+    /// Repositories to decide on, then questions, then decisions, then what can be merged.
     public var needsYou: [Attention] {
         let projects = projectsByActivity
         let undecided = projects.flatMap(repositories(of:)).filter { $0.trust == .undecided }
@@ -172,6 +176,8 @@ public struct Overview: Sendable, Equatable {
             all.append(.trust(repository))
         }
         all += requestsByAge.map { .request($0) }
+        all += openDecisions.values.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+            .map { .decision($0) }
         all += ready.map { .merge($0) }
         return all
     }
@@ -189,12 +195,15 @@ public enum Attention: Sendable, Equatable, Identifiable {
     /// Whether agents may start in a repository.
     case trust(Repository)
     case request(Request)
+    /// Something that Skipper leaves to the user.
+    case decision(Decision)
     case merge(PullRequest)
 
     public var id: String {
         switch self {
         case .trust(let repository): "trust-\(repository.id)"
         case .request(let request): "request-\(request.id)"
+        case .decision(let decision): "decision-\(decision.id)"
         case .merge(let pullRequest): "merge-\(pullRequest.id)"
         }
     }

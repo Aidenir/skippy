@@ -107,3 +107,31 @@ private func wait(for what: String, until condition: () -> Bool) async throws {
     }
     #expect(failure.reason == .invalid)
 }
+
+@Test @MainActor func aUsedUpPlanAsksWhetherToGoOn() async throws {
+    let example = try await ExampleServer.make(pace: .milliseconds(1))
+    let session = ServerSession(server: example.saved, connect: example.connect)
+    session.start()
+    defer { session.stop() }
+    try await wait(for: "the connection") { session.status == .online }
+    func pause() -> PausedWork? { session.usage.first { $0.agentId == "codex" }?.pause }
+    func decisions() -> [Decision] {
+        session.overview.needsYou.compactMap {
+            if case .decision(let decision) = $0, decision.kind == .planLimit { decision } else { nil }
+        }
+    }
+    #expect(pause() == nil)
+
+    await example.server.pause("codex", until: 1)
+    try await wait(for: "the pause") { pause()?.until == 1 && decisions().count == 1 }
+    let decision = try #require(decisions().first)
+    let answer = AnswerDecision(decisionId: decision.id, optionId: "wait")
+    #expect(await session.perform(.answerDecision(answer)) == .done)
+    try await wait(for: "the answer") { decisions().isEmpty }
+    // Waiting leaves the pause in place, and the user can still change their mind.
+    #expect(pause() != nil)
+
+    let goOn = ContinueAutomaticWork(agentId: "codex")
+    #expect(await session.perform(.continueAutomaticWork(goOn)) == .done)
+    try await wait(for: "the end of the pause") { pause() == nil }
+}
