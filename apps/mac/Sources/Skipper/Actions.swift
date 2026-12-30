@@ -1,3 +1,4 @@
+import SkipperCore
 import SkipperProtocol
 import SwiftUI
 
@@ -207,7 +208,7 @@ extension AppModel {
     }
 
     fileprivate func confirmRemoveServer() {
-        confirmation = session.map(removal(of:))
+        if let session { confirmation = removal(of: session) }
     }
 
     func removal(of session: ServerSession) -> Confirmation {
