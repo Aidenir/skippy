@@ -398,7 +398,7 @@ impl Tx<'_> {
                 parent,
                 tool_call,
                 content,
-                // The user cannot allow these for good yet, so all of them wait.
+                // `let_through` has looked at these.
                 acts: _,
             } => {
                 let turn = self.running_turn(&session.chat_id)?;

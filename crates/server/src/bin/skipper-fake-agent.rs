@@ -4,6 +4,7 @@
 //!
 //! - `count N` counts to N, one number at a time.
 //! - `permission` asks before it runs a tool. `subagent` does so from a subagent.
+//! - `push` asks before it pushes to the main branch of `example/website`.
 //! - `question` asks a question.
 //! - `shell` leaves a shell running, and starts a turn by itself when that ends.
 //! - `website` starts a small web page, and keeps it until the agent ends.
@@ -26,6 +27,7 @@ use skipper_protocol::{
     Permission, PermissionKind, PermissionOption, Question, QuestionOption, Questions,
     RequestContent, Subagent, ToolCall, ToolKind, ToolStatus, TurnEndReason, TurnStart, WorkStatus,
 };
+use skipper_server::asks_first::{Act, ActKind};
 use skipper_server::driver::AgentEvent;
 use skipper_server::fake_driver::FakeInput;
 
@@ -89,6 +91,8 @@ struct Agent {
     queue: VecDeque<(ItemId, String)>,
     shell: Option<String>,
     keys: u32,
+    /// What the next question is about, if the user can allow that for good.
+    acts: Vec<Act>,
 }
 
 fn main() {
@@ -132,6 +136,7 @@ fn main() {
         queue: VecDeque::new(),
         shell: None,
         keys: 0,
+        acts: Vec::new(),
     };
     say(&AgentEvent::Conversation { resume_id: id });
     if resumed && !agent.steers {
@@ -305,7 +310,7 @@ impl Agent {
             parent,
             tool_call,
             content,
-            acts: Vec::new(),
+            acts: std::mem::take(&mut self.acts),
         });
         loop {
             let input = self.input.recv().map_err(|_| Stop::Closed)?;
@@ -347,6 +352,15 @@ impl Agent {
             self.speak(&numbers)?;
         }
         if has("permission") {
+            self.use_tool(None)?;
+        }
+        if has("push") {
+            self.acts = vec![Act {
+                kind: ActKind::PushToDefaultBranch,
+                repository: Some("example/website".into()),
+                pull_request: None,
+                always_asks: false,
+            }];
             self.use_tool(None)?;
         }
         if has("subagent") {
@@ -403,7 +417,7 @@ impl Agent {
         });
         let answer = self.ask(parent.clone(), Some(key.clone()), permission)?;
         let allowed =
-            matches!(answer, Answer::Permission(permission) if permission.option_id == "yes");
+            matches!(answer, Answer::Permission(permission) if permission.option_id != "no");
         if allowed {
             say(&tool(ToolStatus::Running));
             self.pause(2)?;

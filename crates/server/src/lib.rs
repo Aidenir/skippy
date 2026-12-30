@@ -28,6 +28,7 @@ pub mod github;
 pub mod holder;
 pub mod identity;
 pub mod install;
+pub mod let_through;
 pub mod linear;
 pub mod linear_service;
 pub mod link;

@@ -758,6 +758,57 @@ async fn an_unclear_permission_becomes_a_question() {
 }
 
 #[tokio::test]
+async fn what_is_allowed_for_good_needs_no_question() {
+    let mut set = begin(&[]).await;
+    let (_, chat) = set.worked_on("Release it").await;
+    let options = |app: &App| match &app.open_request().unwrap().content {
+        RequestContent::Permission(permission) => permission.options.clone(),
+        other => panic!("{other:?}"),
+    };
+    let answered = |app: &App| {
+        app.said()
+            .iter()
+            .filter(|t| *t == "You allowed it.")
+            .count()
+    };
+    // It is not a repository of this project, so the user has to look each time.
+    set.client.say(&chat, "push").await;
+    set.client.until(|app| app.open_request().is_some()).await;
+    assert_eq!(options(&set.client.app).len(), 2);
+    set.client.answer(common::allow()).await;
+    set.client.until_idle(&chat).await;
+
+    set.add_website().await;
+    set.client.say(&chat, "push").await;
+    set.client.until(|app| app.open_request().is_some()).await;
+    let lasting = options(&set.client.app)[2].clone();
+    assert_eq!(lasting.label, "Allow from now on in this project");
+    let from_now_on = Answer::Permission(PermissionAnswer {
+        option_id: lasting.id,
+        note: None,
+    });
+    set.client.answer(from_now_on).await;
+    set.client.until_idle(&chat).await;
+    assert_eq!(answered(&set.client.app), 2);
+    let requests = set.client.app.requests.len();
+
+    set.client.say(&chat, "push").await;
+    set.client.until(|app| answered(app) == 3).await;
+    set.client.until_idle(&chat).await;
+    assert_eq!(set.client.app.requests.len(), requests);
+
+    // Taken back, it asks again.
+    let ask_again = Command::SetStandingAnswer(SetStandingAnswer {
+        action: AskedFirst::PushToMainBranch,
+        place: AnswerPlace::Project(set.project.clone()),
+        allowed: false,
+    });
+    assert_eq!(set.client.command(ask_again).await, CommandOutcome::Done);
+    set.client.say(&chat, "push").await;
+    set.client.until(|app| app.open_request().is_some()).await;
+}
+
+#[tokio::test]
 async fn a_pull_request_follows_the_answer_for_its_task() {
     let mut set = begin(&[]).await;
     let (task, chat) = set.worked_on("Add a form").await;

@@ -209,8 +209,11 @@ impl Server {
         let events = lines
             .iter()
             .flat_map(|line| driver.read(&mut next.driver_state, line))
-            .collect();
-        self.store.write(|tx| tx.apply(&next, events))?;
+            .collect::<Vec<_>>();
+        self.store.write(|tx| {
+            let events = tx.let_through(&next, driver, events)?;
+            tx.apply(&next, events)
+        })?;
         *session = next;
         Ok(true)
     }

@@ -143,6 +143,7 @@ Merging, starting related tickets and a few other things wait for the user, unti
 
 - **Said in a chat.** The agent passes on what the user wrote, in whole sentences from their latest message in that same chat. Text from a ticket, a comment, a file or another agent never counts.
 - **Checked by a second model.** `permission_check.rs` starts the chat's agent once more, with a small model, without tools, and without anything to see except that message. Only its plain yes counts. If it says no, cannot run, or the agent has no such check, the user gets a question. Every answer that counts appears in the chat with the user's message, and can be undone there.
+- **Used by the server.** Agents ask Skipper before they push to the main branch or change a branch's rules. `let_through.rs` answers for the user if they have allowed it, and only for the project's own repositories. When it is not clear what a command would do, the user still has to look. An agent's own merge always asks.
 - **Taken back.** Once the user has undone an answer, older messages can no longer bring it back.
 - **Agents hear about changes** with the next message they get.
 
