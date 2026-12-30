@@ -100,7 +100,8 @@ private func wait(until condition: () -> Bool) async throws {
                     agentId: "claude", folder: "/work", title: nil, projectId: nil, taskId: nil,
                     settings: nil)))
         guard case .chatCreated(let chat) = created else { throw WaitedTooLong() }
-        for number in 0..<60 {
+        // How many answers come depends on the timing, so these alone fill more than a page.
+        for number in 0..<(Int(ServerSession.pageSize) + 50) {
             session.sendMessage(number == 0 ? "The quagga" : "\(number)", to: chat.chatId)
         }
         let palette = palette(session)
