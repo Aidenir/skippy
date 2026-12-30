@@ -102,7 +102,7 @@ public final class ServerSession {
                 }
                 status = .offline(describe(error))
             }
-            let wait = Task { _ = try? await Task.sleep(for: .seconds(delay)) }
+            let wait = Task { [delay] in _ = try? await Task.sleep(for: .seconds(delay)) }
             pause = wait
             await withTaskCancellationHandler { await wait.value } onCancel: { wait.cancel() }
             if wait.isCancelled { delay = Self.shortestDelay }
