@@ -181,10 +181,16 @@ async fn an_answer_continues_when_the_server_is_killed() {
 #[tokio::test]
 #[ignore = "needs Codex"]
 async fn codex_works_freely_in_the_folder_and_asks_outside_it() {
-    let (_model, mut server, mut client, chat) = begin(0).await;
+    let outside = outside();
+    // Also when the user lets their own Codex do more.
+    let settings = format!(
+        "sandbox_workspace_write.network_access = true\n\
+         sandbox_workspace_write.writable_roots = [{:?}]",
+        outside.path()
+    );
+    let (_model, mut server, mut client, chat) = begin_with(0, &settings).await;
     let device = server.pair().await;
     let inside = PathBuf::from(server.folder()).join("inside.txt");
-    let outside = outside();
     let outside = outside.path().join("outside.txt");
     let patch = |change: &str| {
         run(&format!(

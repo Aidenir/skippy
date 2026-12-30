@@ -48,7 +48,7 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 
 `codex` runs the Codex that is installed on the machine, as `codex app-server`. Codex uses its own login and settings. Skipper never sees the login: run `codex` once in a terminal to sign in. API keys in the server's environment are not passed on.
 
-- **Permissions.** Codex runs commands and edits files in the chat's folder and the temporary folder without asking. Its own sandbox stops everything else, including the network and changes to `.git`. When Codex wants to do such a thing, it asks. "Always allow exactly this in this chat" lasts until Codex's process ends, and does not change the user's settings.
+- **Permissions.** Codex runs commands and edits files in the chat's folder and the temporary folder without asking. Its own sandbox stops everything else, including the network and changes to `.git`. When Codex wants to do such a thing, it asks, also if the user's own settings give its sandbox more room. "Always allow exactly this in this chat" lasts until Codex's process ends, and does not change the user's settings.
 - **Messages during a turn** join it right away. Codex drops a message that it has not taken in when the turn is interrupted, so Skipper gives it again.
 - **Commands and subagents** can go on after their turn. A command then becomes a background shell. An interrupt stops the subagents that are working, but Codex lets running commands finish.
 - **Being cut off.** Skipper sends Codex a short message that tells it to continue, as with Claude.

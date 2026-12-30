@@ -126,6 +126,11 @@ fn it_stays_in_the_folder_and_the_user_decides_about_the_rest() {
         assert_eq!(params["approvalPolicy"], "on-request");
         assert_eq!(params["approvalsReviewer"], "user");
         assert_eq!(params["threadId"], json!(resume));
+        let settings = json!({
+            "sandbox_workspace_write.network_access": false,
+            "sandbox_workspace_write.writable_roots": [],
+        });
+        assert_eq!(params["config"], settings);
     }
 }
 

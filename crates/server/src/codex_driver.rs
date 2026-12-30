@@ -124,6 +124,11 @@ impl Driver for CodexDriver {
             "sandbox": "workspace-write",
             "approvalPolicy": "on-request",
             "approvalsReviewer": "user",
+            // The user's own settings can open the sandbox further.
+            "config": {
+                "sandbox_workspace_write.network_access": false,
+                "sandbox_workspace_write.writable_roots": [],
+            },
         });
         let method = match resume {
             Some(thread) => {
