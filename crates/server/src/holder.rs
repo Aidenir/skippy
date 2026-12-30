@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use nix::sys::signal::{Signal, killpg};
@@ -127,7 +127,7 @@ async fn hold(files: &HolderFiles, launch: &Launch) -> Result<ExitStatus> {
     let status = wait(&mut child, group, stop.subscribe()).await;
     // Background commands of an agent that is gone have nobody left to report to.
     if let Some(group) = group {
-        let _ = killpg(group, Signal::SIGTERM);
+        end_group(group).await;
     }
     // Something that left the group can keep the pipe open, so this wait is limited.
     if tokio::time::timeout(Duration::from_secs(2), &mut copying)
@@ -138,6 +138,22 @@ async fn hold(files: &HolderFiles, launch: &Launch) -> Result<ExitStatus> {
     }
     serving.abort();
     status
+}
+
+/// Asks everything the agent started to end, and ends what is left after a while.
+async fn end_group(group: Pid) {
+    // An error means that nobody is left in the group.
+    if killpg(group, Signal::SIGTERM).is_err() {
+        return;
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        if killpg(group, None).is_err() {
+            return;
+        }
+    }
+    let _ = killpg(group, Signal::SIGKILL);
 }
 
 async fn wait(
@@ -194,12 +210,24 @@ async fn serve(
     }
 }
 
+async fn write_input(input: Arc<Mutex<AgentInput>>, seq: u64, data: String) -> Result<()> {
+    let mut input = input.lock().await;
+    if seq > input.last_seq {
+        input.pipe.write_all(data.as_bytes()).await?;
+        input.pipe.flush().await?;
+        input.last_seq = seq;
+    }
+    Ok(())
+}
+
 async fn serve_one(
     stream: UnixStream,
     input: Arc<Mutex<AgentInput>>,
     mut grew: watch::Receiver<u64>,
     stop: watch::Sender<bool>,
 ) -> Result<()> {
+    // The server may have looked at the output before this connection was accepted.
+    grew.mark_changed();
     let (reader, mut writer) = stream.into_split();
     let mut lines = BufReader::new(reader).lines();
     // Writing to a busy agent can block, which must not hold up news about output.
@@ -208,13 +236,9 @@ async fn serve_one(
         while let Some(line) = lines.next_line().await? {
             match serde_json::from_str(&line)? {
                 ToHolder::Input { seq, data } => {
-                    let mut input = input.lock().await;
-                    if seq > input.last_seq {
-                        // Counted first: half of it may be written if this fails.
-                        input.last_seq = seq;
-                        input.pipe.write_all(data.as_bytes()).await?;
-                        input.pipe.flush().await?;
-                    }
+                    // A task of its own, because it has to finish what it started even
+                    // if this connection ends halfway.
+                    tokio::spawn(write_input(input.clone(), seq, data)).await??;
                     written.send(seq)?;
                 }
                 ToHolder::Stop => {

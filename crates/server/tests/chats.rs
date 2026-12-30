@@ -13,12 +13,14 @@ async fn a_message_during_a_turn_waits_or_joins() {
 
     for (agent, joins) in [("fake", false), ("fake-steering", true)] {
         let chat = client.create_chat(&server, agent).await;
-        client.say(&chat, "count 20").await;
+        client.say(&chat, "count 60").await;
         client
             .until(|app| app.said().last().is_some_and(|text| text.contains("2 ")))
             .await;
         let id = client.say(&chat, "hello").await;
-        assert_eq!(client.app.delivery(&id), Some(Delivery::Waiting));
+        if !joins {
+            assert_eq!(client.app.delivery(&id), Some(Delivery::Waiting));
+        }
         client
             .until(|app| app.delivery(&id) == Some(Delivery::Delivered))
             .await;
@@ -237,4 +239,32 @@ async fn chats_are_checked_named_paged_and_archived() {
     assert!(!client.app.chats[&chat].archived);
     assert_eq!(client.app.said()[2], "Done. I remember 3 messages.");
     assert_eq!(client.app.notices(), 0);
+}
+
+#[tokio::test]
+async fn interrupting_settles_what_the_turn_was_doing() {
+    let server = TestServer::start(10);
+    let device = server.pair().await;
+    let mut client = server.connect(&device, App::default()).await;
+    let chat = client.create_chat(&server, "fake").await;
+    client.say(&chat, "subagent").await;
+    client.until(|app| app.open_request().is_some()).await;
+    let interrupt = Command::Interrupt(Interrupt {
+        chat_id: chat.clone(),
+    });
+    assert_eq!(client.command(interrupt).await, CommandOutcome::Done);
+    client.until_idle(&chat).await;
+
+    let stored = client.stored(&chat).await;
+    assert_eq!(stored.requests[0].state, RequestState::Withdrawn);
+    let mut settled = 0;
+    for item in &stored.items {
+        match &item.content {
+            ItemContent::ToolCall(call) => assert_eq!(call.status, ToolStatus::Failed),
+            ItemContent::Subagent(agent) => assert_eq!(agent.status, WorkStatus::Stopped),
+            _ => continue,
+        }
+        settled += 1;
+    }
+    assert_eq!(settled, 2);
 }

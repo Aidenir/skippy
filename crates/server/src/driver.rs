@@ -37,7 +37,8 @@ pub trait Driver: Send + Sync {
     fn interrupt(&self) -> String;
 
     /// The input that makes a resumed agent pick up the turn it was cut off in, for
-    /// agents that do not do so by themselves.
+    /// agents that do not do so by themselves. Either way a turn has to start, because
+    /// the chat counts as working until then.
     fn recover(&self) -> Option<String>;
 }
 

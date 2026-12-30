@@ -114,11 +114,9 @@ impl Tx<'_> {
             "INSERT INTO sessions (id, chat_id, agent_id, live) VALUES (?1, ?2, ?3, 1)",
             params![session.id, chat.0, session.agent_id.0],
         )?;
-        if recover {
-            if let Some(input) = driver.recover() {
-                self.add_input(&session.id, &input)?;
-            }
-            self.run("UPDATE chats SET recover = 0 WHERE id = ?1", [&chat.0])?;
+        // The chat stays marked until a turn starts, so that a start that fails is noticed.
+        if recover && let Some(input) = driver.recover() {
+            self.add_input(&session.id, &input)?;
         }
         Ok((session, resume_id))
     }
@@ -277,6 +275,10 @@ impl Tx<'_> {
     fn start_turn(&self, session: &Session, by: TurnStart) -> Result<()> {
         // Only one turn can run, so an end that never came is implied here.
         self.end_turn(&session.chat_id, TurnEndReason::Finished, None)?;
+        self.run(
+            "UPDATE chats SET recover = 0 WHERE id = ?1",
+            [&session.chat_id.0],
+        )?;
         self.put_turn(&Turn {
             id: TurnId(new_id()),
             chat_id: session.chat_id.clone(),
@@ -300,16 +302,28 @@ impl Tx<'_> {
             "open AND chat_id = ?1 AND value ->> 'turnId' = ?2",
             &[&chat.0, &turn.id.0],
         )?;
-        // An interrupted agent may not say that its text is complete.
-        let texts: Vec<Item> = self.many(
+        let unfinished: Vec<Item> = self.many(
             "SELECT value FROM items WHERE chat_id = ?1 AND unfinished
-                 AND value ->> 'turnId' = ?2 AND value ->> 'parentId' IS NULL
-                 AND value ->> '$.content.type' IN ('agentMessage', 'thought')",
+                 AND value ->> 'turnId' = ?2 ORDER BY position",
             [&chat.0, &turn.id.0],
         )?;
-        for mut item in texts {
-            stop(&mut item.content);
-            self.put_agent_item(&item)?;
+        for mut item in unfinished {
+            let ends_with_turn = match &item.content {
+                // Shells are meant to go on without the turn.
+                ItemContent::Shell(_) => false,
+                // After a normal end, tools and subagents can go on in the background.
+                // The agent then says itself when they end.
+                ItemContent::AgentMessage(_) | ItemContent::Thought(_)
+                    if item.parent_id.is_none() =>
+                {
+                    true
+                }
+                _ => reason != TurnEndReason::Finished,
+            };
+            if ends_with_turn {
+                stop(&mut item.content);
+                self.put_agent_item(&item)?;
+            }
         }
         turn.end = Some(TurnEnd {
             reason,
@@ -498,7 +512,11 @@ impl Tx<'_> {
     /// Settles everything after an agent's process ended. If it was cut off, it gets
     /// one new start. After a second time in a row, the user has to step in.
     pub fn session_ended(&self, session: &Session, detail: &str) -> Result<()> {
-        let was_running = self.running_turn(&session.chat_id)?.is_some();
+        let was_recovering = self.exists(
+            "SELECT 1 FROM chats WHERE id = ?1 AND recover",
+            [&session.chat_id.0],
+        )?;
+        let was_running = was_recovering || self.running_turn(&session.chat_id)?.is_some();
         let was_cut_off = was_running || self.needs_agent(&session.chat_id)?;
 
         self.withdraw("open AND session_id = ?1", &[&session.id])?;
