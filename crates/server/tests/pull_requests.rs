@@ -5,6 +5,7 @@ mod common;
 mod stand_in;
 
 use std::path::Path;
+use std::time::Duration;
 
 use common::repository::{git, repository};
 use common::{App, Client, TestServer};
@@ -86,6 +87,30 @@ impl Setting {
         };
         self.client.command(Command::MergePullRequest(merge)).await
     }
+
+    async fn allow_merging(&mut self, allowed: bool) {
+        let answer = SetStandingAnswer {
+            action: AskedFirst::Merge,
+            place: AnswerPlace::Project(self.project.clone()),
+            allowed,
+        };
+        let answered = self
+            .client
+            .command(Command::SetStandingAnswer(answer))
+            .await;
+        assert_eq!(answered, CommandOutcome::Done);
+    }
+
+    /// Long enough for Skipper to look at everything again.
+    async fn has_merged_nothing(&mut self) {
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        assert!(self.github.state().merges.is_empty());
+    }
+}
+
+fn is_merged(pull: &PullRequest) -> bool {
+    let details = pull.details.as_ref();
+    details.is_some_and(|details| details.state == PullRequestState::Merged)
 }
 
 fn blockers(pull: &PullRequest) -> Option<&[MergeBlocker]> {
@@ -292,6 +317,123 @@ async fn a_merge_that_never_reached_github_hides_nothing() {
     });
     set.github.state().failures.clear();
     set.until(&id, |pull| pull.outside_merge.is_some()).await;
+}
+
+#[tokio::test]
+async fn merges_by_itself_once_the_user_has_allowed_it() {
+    let mut set = begin().await;
+    set.github.change(1, |_| {});
+    let id = set.add(1).await;
+    set.until_status(TaskStatus::ReadyToMerge).await;
+    set.has_merged_nothing().await;
+
+    // Allowed, but something is still in the way.
+    set.github
+        .change(1, |it| it.checks = vec![CheckRun::running("test")]);
+    set.until(&id, |pull| {
+        blockers(pull) == Some(&[MergeBlocker::ChecksRunning])
+    })
+    .await;
+    set.allow_merging(true).await;
+    set.has_merged_nothing().await;
+    assert_eq!(set.client.app.pull_requests[&id].merge, None);
+
+    // Taken back before it was ready.
+    set.allow_merging(false).await;
+    set.github.change(1, |it| *it = Pull::default());
+    set.until_status(TaskStatus::ReadyToMerge).await;
+    set.has_merged_nothing().await;
+
+    set.allow_merging(true).await;
+    set.until(&id, is_merged).await;
+    set.until_status(TaskStatus::Done).await;
+    let pull = &set.client.app.pull_requests[&id];
+    assert_eq!((&pull.merge, &pull.outside_merge), (&None, &None));
+    assert_eq!(set.github.state().merges.len(), 1);
+}
+
+#[tokio::test]
+async fn does_not_merge_by_itself_while_the_agent_is_not_done() {
+    let mut set = begin().await;
+    let start = Command::StartTask(StartTask {
+        task_id: set.task.clone(),
+        agent_id: None,
+    });
+    let CommandOutcome::ChatCreated(created) = set.client.command(start).await else {
+        panic!("the task did not start");
+    };
+    let chat = created.chat_id;
+    // It waits until the user trusts the repository.
+    let asks = |app: &App| app.chats[&chat].status == ChatStatus::NeedsYou;
+    set.client.until(asks).await;
+    set.allow_merging(true).await;
+    set.github.change(1, |_| {});
+    let id = set.add(1).await;
+    set.until(&id, |pull| blockers(pull) == Some(&[])).await;
+    set.has_merged_nothing().await;
+
+    let repository = set.client.app.repositories.keys().next().unwrap().clone();
+    let trust = Command::TrustRepository(TrustRepository {
+        repository_id: repository,
+        trusted: true,
+    });
+    assert_eq!(set.client.command(trust).await, CommandOutcome::Done);
+    set.until(&id, is_merged).await;
+}
+
+#[tokio::test]
+async fn leaves_pull_requests_from_outside_to_the_user() {
+    let mut set = begin().await;
+    set.allow_merging(true).await;
+    set.github
+        .change(1, |it| it.copy = Some((false, Some("READ"))));
+    let id = set.add(1).await;
+    set.until(&id, |pull| {
+        blockers(pull) == Some(&[MergeBlocker::FromOutside])
+    })
+    .await;
+    set.has_merged_nothing().await;
+}
+
+#[tokio::test]
+async fn a_merge_that_github_refuses_is_tried_by_itself_once() {
+    let mut set = begin().await;
+    set.github.change(1, |_| {});
+    let refused = Failure {
+        status: 405,
+        headers: "",
+        message: "Merging is not allowed",
+    };
+    set.github.state().failures = vec![("/repos/acme/app/pulls/1/merge", refused)];
+    set.allow_merging(true).await;
+    let id = set.add(1).await;
+    set.until(&id, |pull| failure(pull).is_some()).await;
+    set.github.state().failures.clear();
+    set.has_merged_nothing().await;
+    assert!(failure(&set.client.app.pull_requests[&id]).is_some());
+
+    // New commits are worth another try.
+    set.github.change(1, |it| it.commit = "commit-2".into());
+    set.until(&id, is_merged).await;
+}
+
+#[tokio::test]
+async fn waits_when_github_cannot_be_reached() {
+    let mut set = begin().await;
+    set.github.change(1, |_| {});
+    let id = set.add(1).await;
+    set.until(&id, |pull| blockers(pull) == Some(&[])).await;
+    let broken = Failure {
+        status: 502,
+        headers: "",
+        message: "Bad gateway",
+    };
+    set.github.state().failures = vec![("/", broken)];
+    set.allow_merging(true).await;
+    set.has_merged_nothing().await;
+    assert_eq!(failure(&set.client.app.pull_requests[&id]), None);
+    set.github.state().failures.clear();
+    set.until(&id, is_merged).await;
 }
 
 #[tokio::test]

@@ -25,7 +25,8 @@ pub enum Merge {
     NotReady(Vec<MergeBlocker>),
 }
 
-/// Call this only when the user said so. `commit` is the latest one they saw, and
+/// Call this only when the user said so, or allowed it for good. `commit` is the latest one
+/// that was seen, and
 /// `known` is what the follower says stands in its way.
 pub async fn merge(
     gh: &Gh,

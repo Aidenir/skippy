@@ -823,6 +823,39 @@ async fn what_is_allowed_for_good_needs_no_question() {
 }
 
 #[tokio::test]
+async fn an_allowed_merge_is_left_to_skipper() {
+    let mut set = begin(&[]).await;
+    let (_, chat) = set.worked_on("Release it").await;
+    set.add_website().await;
+    set.client.say(&chat, "land").await;
+    set.client.until(|app| app.open_request().is_some()).await;
+    let lasting = match &set.client.app.open_request().unwrap().content {
+        RequestContent::Permission(permission) => permission.options[2].clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(lasting.lasting.unwrap().action, AskedFirst::Merge);
+    let from_now_on = Answer::Permission(PermissionAnswer {
+        option_id: lasting.id,
+        note: None,
+    });
+    set.client.answer(from_now_on).await;
+    set.client.until_idle(&chat).await;
+    let requests = set.client.app.requests.len();
+
+    // From then on, the agent need not do it, and the user is not asked.
+    set.client.say(&chat, "land").await;
+    let refused = |app: &App| app.said().iter().any(|text| *text == "You rejected it.");
+    set.client.until(refused).await;
+    set.client.until_idle(&chat).await;
+    assert_eq!(set.client.app.requests.len(), requests);
+
+    // Skipper does not merge by itself for the project's own chat, so that still asks.
+    let own = set.chat.clone();
+    set.client.say(&own, "land").await;
+    set.client.until(|app| app.open_request().is_some()).await;
+}
+
+#[tokio::test]
 async fn a_pull_request_follows_the_answer_for_its_task() {
     let mut set = begin(&[]).await;
     let (task, chat) = set.worked_on("Add a form").await;

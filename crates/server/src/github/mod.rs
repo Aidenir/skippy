@@ -1,8 +1,10 @@
-//! Follows the pull requests of tasks on GitHub, and merges one when the user says so.
+//! Follows the pull requests of tasks on GitHub, and merges one when the user says so
+//! or has allowed it for good.
 //!
 //! `connect` takes what to follow from the database and saves what is found. The other
 //! parts know nothing about projects or tasks.
 
+mod automatic;
 mod connect;
 mod files;
 mod follow;
