@@ -1,16 +1,21 @@
 use std::io::IsTerminal;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
+use semver::Version;
 use skipper_protocol::{DeviceId, PairingLink};
-use skipper_server::claude_driver::{ClaudeDriver, TESTED_VERSION};
+use skipper_server::background::{self, Service};
+use skipper_server::claude_driver::{self, ClaudeDriver};
+use skipper_server::codex_driver::{self, CodexDriver};
+use skipper_server::download::{self, RELEASES, Releases};
 use skipper_server::driver::Drivers;
 use skipper_server::fake_driver::FakeDriver;
 use skipper_server::identity::Identity;
+use skipper_server::install::{Installer, Outcome, Trial, read_json, write_json};
 use skipper_server::linear::{ENDPOINT, Key, Keys, Linear};
 use skipper_server::link::Holders;
 use skipper_server::listener::{check_address, listen};
@@ -21,6 +26,9 @@ use tokio::net::TcpListener;
 use tokio::signal::unix::{SignalKind, signal};
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
+
+/// A large database can take a while to bring up to date.
+const START_PATIENCE: Duration = Duration::from_secs(120);
 
 /// Runs coding agents on this machine and serves Skipper's apps.
 #[derive(Parser)]
@@ -46,6 +54,9 @@ enum Action {
         /// Where Claude Code is, if it is not in one of the usual places.
         #[arg(long)]
         claude: Option<PathBuf>,
+        /// Where Codex is, if it is not in one of the usual places.
+        #[arg(long)]
+        codex: Option<PathBuf>,
         /// Offer fake agents, for development. Give the path of skipper-fake-agent.
         #[arg(long)]
         fake_agent: Option<PathBuf>,
@@ -60,6 +71,24 @@ enum Action {
     Devices,
     /// Remove a device and cut its connections.
     RemoveDevice { id: String },
+    /// Run this version in the background from now on, also after a restart of the
+    /// machine. It takes over from an older version, and leaves a newer one in place.
+    Install {
+        /// Do nothing if this version already failed to start here.
+        #[arg(long)]
+        skip_failed: bool,
+        /// Options for `run`, after `--`. Without any, the ones from before stay.
+        #[arg(last = true)]
+        options: Vec<String>,
+    },
+    /// Download the newest version and run it in the background.
+    Update {
+        /// Where releases are, for tests.
+        #[arg(long, hide = true, default_value = RELEASES)]
+        from: String,
+    },
+    /// Stop the server in the background for good. Its data stays.
+    Uninstall,
     /// Connect this server to Linear, or see whether it is.
     Linear {
         #[command(subcommand)]
@@ -102,8 +131,16 @@ fn main() -> Result<()> {
             listen,
             name,
             claude,
+            codex,
             fake_agent,
-        } => tokio::runtime::Runtime::new()?.block_on(run(dir, listen, name, claude, fake_agent)),
+        } => tokio::runtime::Runtime::new()?.block_on(run(
+            dir,
+            listen,
+            name,
+            ClaudeDriver { program: claude },
+            CodexDriver { program: codex },
+            fake_agent,
+        )),
         Action::Pair { address } => pair(&dir, address),
         Action::Devices => {
             for device in Store::open(&dir.database())?.read(|tx| tx.devices(None))? {
@@ -118,8 +155,72 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Action::Install {
+            skip_failed,
+            options,
+        } => install(&dir, &std::env::current_exe()?, skip_failed, options),
+        Action::Update { from } => update(&dir, &from),
+        Action::Uninstall => {
+            let service = background_service(&dir, Vec::new())?;
+            service.stop()?;
+            service.remove()
+        }
         Action::Linear { action } => linear(&dir, action),
         Action::Hold { .. } => Ok(()),
+    }
+}
+
+/// The server in the background, started with these options for `run`.
+fn background_service(dir: &DataDir, options: Vec<String>) -> Result<Box<dyn Service>> {
+    background::for_this_machine(background::Options {
+        data_dir: dir.path().to_owned(),
+        arguments: options,
+    })
+}
+
+fn install(dir: &DataDir, program: &Path, skip_failed: bool, options: Vec<String>) -> Result<()> {
+    // Goes on when the app or terminal that started it is closed.
+    let _ = nix::unistd::setsid();
+    let old_options: Vec<String> = read_json(&dir.service())?.unwrap_or_default();
+    let new_options = !options.is_empty() && options != old_options;
+    let options = if new_options { options } else { old_options };
+    let service = background_service(dir, options.clone())?;
+    let installer = Installer {
+        dir,
+        service: service.as_ref(),
+        patience: START_PATIENCE,
+        new_options,
+    };
+    match installer.install(program, skip_failed)? {
+        Outcome::AlreadyRunning => println!("This version is already running."),
+        Outcome::KeptNewer(version) => println!("The newer version {version} stays."),
+        Outcome::SkippedFailed => println!("This version did not start before. Skipped."),
+        Outcome::Installed(version) => {
+            // Only now, because options that do not work must not reach the next update.
+            write_json(&dir.service(), &options)?;
+            println!("Skipper's server {version} is running.");
+        }
+        Outcome::WentBack { version, reason } => {
+            bail!("version {version} did not start, so everything is as it was before: {reason}")
+        }
+    }
+    Ok(())
+}
+
+fn update(dir: &DataDir, from: &str) -> Result<()> {
+    let own: Version = env!("CARGO_PKG_VERSION").parse()?;
+    let folder = tempfile::tempdir_in(dir.path())?;
+    let releases = Releases {
+        address: from.to_owned(),
+        public_key: download::public_key()?,
+    };
+    let download = releases.download_newer(&own, folder.path());
+    match tokio::runtime::Runtime::new()?.block_on(download)? {
+        Some(program) => install(dir, &program, false, Vec::new()),
+        None => {
+            println!("There is nothing newer than {own}.");
+            Ok(())
+        }
     }
 }
 
@@ -127,7 +228,8 @@ async fn run(
     dir: DataDir,
     addresses: Vec<SocketAddr>,
     name: Option<String>,
-    claude: Option<PathBuf>,
+    claude: ClaudeDriver,
+    codex: CodexDriver,
     fake_agent: Option<PathBuf>,
 ) -> Result<()> {
     tracing_subscriber::fmt()
@@ -135,6 +237,36 @@ async fn run(
         .with_writer(std::io::stderr)
         .init();
     let _lock = dir.lock()?;
+    let trial = Trial::begin(&dir)?;
+    let prepared = prepare(dir, addresses, name, claude, codex, fake_agent).await;
+    if let (Some(trial), Err(error)) = (&trial, &prepared) {
+        trial.fail(error);
+    }
+    let (server, identity, listeners) = prepared?;
+    // Everything up to here can be undone. From here on, apps and agents see it.
+    if let Some(trial) = trial {
+        trial.pass().await?;
+    }
+    server.resume_all()?;
+    tokio::spawn(back_up_daily(server.clone()));
+
+    let mut terminate = signal(SignalKind::terminate())?;
+    tokio::select! {
+        result = listen_until_failure(server, identity, listeners) => result,
+        _ = tokio::signal::ctrl_c() => Ok(()),
+        _ = terminate.recv() => Ok(()),
+    }
+}
+
+/// Gets everything ready that can go wrong, without talking to an app or an agent.
+async fn prepare(
+    dir: DataDir,
+    addresses: Vec<SocketAddr>,
+    name: Option<String>,
+    claude: ClaudeDriver,
+    codex: CodexDriver,
+    fake_agent: Option<PathBuf>,
+) -> Result<(Arc<Server>, Arc<Identity>, Vec<TcpListener>)> {
     let store = Store::open(&dir.database())?;
     let identity = Arc::new(Identity::load_or_create(&dir)?);
 
@@ -154,16 +286,20 @@ async fn run(
         if let Some(name) = &name {
             tx.set_meta("server_name", name)?;
         } else if tx.meta("server_name")?.is_none() {
-            tx.set_meta("server_name", "Skipper")?;
+            tx.set_meta("server_name", &machine_name())?;
         }
         tx.set_meta("address", &first)
     })?;
 
     let mut drivers = Drivers::default();
-    drivers.add(ClaudeDriver {
-        program: claude.clone(),
+    drivers.add(claude.clone());
+    drivers.add(codex.clone());
+    tokio::spawn(async move {
+        let version = claude.version().await;
+        check_version("Claude Code", version, claude_driver::TESTED_VERSION);
+        let version = codex.version().await;
+        check_version("Codex", version, codex_driver::TESTED_VERSION);
     });
-    tokio::spawn(check_claude(ClaudeDriver { program: claude }));
     if let Some(program) = fake_agent {
         let program = program
             .canonicalize()
@@ -185,26 +321,27 @@ async fn run(
         },
         runners: Runners::default(),
     });
-    server.resume_all()?;
-    tokio::spawn(back_up_daily(server.clone()));
+    Ok((server, identity, listeners))
+}
 
-    let mut terminate = signal(SignalKind::terminate())?;
-    tokio::select! {
-        result = listen_until_failure(server, identity, listeners) => result,
-        _ = tokio::signal::ctrl_c() => Ok(()),
-        _ = terminate.recv() => Ok(()),
+fn machine_name() -> String {
+    let name = nix::unistd::gethostname().unwrap_or_default();
+    let name = name.to_string_lossy();
+    match name.split('.').next() {
+        Some(name) if !name.is_empty() => name.to_owned(),
+        _ => "Skipper".to_owned(),
     }
 }
 
-/// Claude Code updates itself, and its scripted mode can change with it.
-async fn check_claude(driver: ClaudeDriver) {
-    match driver.version().await {
-        Ok(version) if version == TESTED_VERSION => info!("found Claude Code {version}"),
+/// Agents update themselves, and the way they are driven can change with it.
+fn check_version(name: &str, version: Result<String>, tested: &str) {
+    match version {
+        Ok(version) if version == tested => info!("found {name} {version}"),
         Ok(version) => warn!(
-            "found Claude Code {version}, but Skipper was tested with {TESTED_VERSION}. \
+            "found {name} {version}, but Skipper was tested with {tested}. \
              Most versions work, but look here first if something is odd."
         ),
-        Err(error) => warn!("Claude Code could not be started: {error:#}"),
+        Err(error) => warn!("{name} could not be started: {error:#}"),
     }
 }
 
