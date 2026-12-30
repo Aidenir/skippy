@@ -14,6 +14,7 @@ It is at an early stage and not ready to use.
 | `docs/protocol.md` | How the messages fit together |
 | `crates/server` | The server, and a fake agent to try it with |
 | `docs/server.md` | How the server works |
+| `docs/linear.md` | How tickets are kept in sync with Linear |
 
 ## Working on it
 

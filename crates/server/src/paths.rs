@@ -42,6 +42,16 @@ impl DataDir {
         self.0.join("backups")
     }
 
+    /// Who is connected to Linear. It holds no secret.
+    pub fn linear_account(&self) -> PathBuf {
+        self.0.join("linear-account.json")
+    }
+
+    /// The Linear key, or on a Mac only the name it has in the Keychain.
+    pub fn linear_key(&self) -> PathBuf {
+        self.0.join("linear-key")
+    }
+
     pub fn agent(&self, session_id: &str) -> PathBuf {
         self.0.join("agents").join(session_id)
     }
