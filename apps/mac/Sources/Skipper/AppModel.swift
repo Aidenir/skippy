@@ -139,14 +139,24 @@ final class AppModel {
         if sessions.isEmpty, pairing == nil { pairing = PairingDraft() }
     }
 
-    /// Runs the actions named in `--run=name`, for taking pictures. The name is not a word of
-    /// its own, because macOS would take that for a file to open, and show no window.
+    /// Runs the actions named in `--run=name`, for taking pictures, and writes a message for
+    /// `--draft=text`. The name is not a word of its own, because macOS would take that for a
+    /// file to open, and show no window.
     private func runActions(in arguments: [String]) async {
-        for argument in arguments where argument.hasPrefix("--run=") {
-            let name = String(argument.dropFirst("--run=".count))
-            for _ in 0..<50 where session?.status != .online {
-                try? await Task.sleep(for: .milliseconds(100))
+        for _ in 0..<50 where session?.status != .online {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        for argument in arguments {
+            if argument.hasPrefix("--draft="), let chat {
+                var file = DraftAttachment(
+                    name: "Card design.pdf", mimeType: "application/pdf", data: Data())
+                file.state = .ready
+                drafts[chat.id] = Draft()
+                drafts[chat.id]?.text = String(argument.dropFirst("--draft=".count))
+                drafts[chat.id]?.attachments = [file]
             }
+            guard argument.hasPrefix("--run=") else { continue }
+            let name = String(argument.dropFirst("--run=".count))
             AppAction(rawValue: name)?.run(in: self)
             if let page = SettingsPage(rawValue: name) { openSettings(page) }
         }

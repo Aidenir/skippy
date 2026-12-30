@@ -1,5 +1,7 @@
 target/
 .build/
+# The Mac app names the exact commit of what it uses.
+Package.resolved
 .DS_Store
 *.xcuserstate
 xcuserdata/

@@ -57,6 +57,7 @@ struct MessageField: NSViewRepresentable {
         context.coordinator.field = self
         guard let view = scroll.documentView as? NSTextView, view.string != text else { return }
         view.string = text
+        view.setSelectedRange(NSRange(location: view.string.utf16.count, length: 0))
         context.coordinator.measure(view)
         context.coordinator.look(at: view)
     }
