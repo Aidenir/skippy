@@ -398,10 +398,25 @@ impl Script<'_> {
             return ask_about(names_act(&all).map(Act::unclear));
         };
         let name = program(first);
+        let wrappers = &all[..all.len() - words.len()];
         // Programs start what some variables say, such as an editor.
-        if let Some(kind) = names_act(&simple.variables) {
+        let set = wrappers.iter().filter(|word| word.text.contains('='));
+        let set: Vec<Word> = set.chain(&simple.variables).cloned().collect();
+        let exported = if EXPORTS.contains(&name) {
+            arguments
+        } else {
+            &[]
+        };
+        if let Some(kind) = names_act(&set).or_else(|| names_act(exported)) {
             return ask_about([Act::unclear(kind)]);
         }
+        let mut elsewhere = place.clone();
+        let place = if wrappers.iter().any(sets_folder) {
+            elsewhere.folder = None;
+            &mut elsewhere
+        } else {
+            place
+        };
         // A file that this very command wrote, or what another program prints.
         let is_written = |word: &Word| written.contains(&file_name(word));
         let could_run_text = || {
@@ -697,6 +712,16 @@ fn without_wrappers(mut words: &[Word]) -> &[Word] {
     words
 }
 
+/// What sets variables for the commands after it.
+const EXPORTS: &[&str] = &["export", "declare", "typeset", "local", "readonly"];
+
+/// Whether this option makes `env` or `sudo` start the command in another folder.
+fn sets_folder(option: &Word) -> bool {
+    let text = option.text.as_str();
+    text.starts_with("--chdir")
+        || text.starts_with('-') && !text.starts_with("--") && text.contains(['C', 'D'])
+}
+
 /// What to look for behind a program that starts another one.
 const STARTED: &[&str] = &[
     "git",
@@ -819,11 +844,10 @@ fn git_act(arguments: &[Word], place: &Place) -> Option<Act> {
         _ if action.unsure => return vague_act(rest).map(Act::unclear),
         "push" => {
             return push_asks(arguments, &here).then(|| {
-                let own = here.push_remote();
-                let remote = names
-                    .first()
-                    .map_or(own.as_str(), |word| word.text.as_str());
-                let repository = here.repository(remote).filter(|_| !here.is_changed());
+                let named = names.first().map(|word| word.text.clone());
+                let remote = named.or_else(|| here.push_remote());
+                let repository = remote.and_then(|remote| here.repository(&remote));
+                let repository = repository.filter(|_| !here.is_changed());
                 Act::new(ActKind::PushToDefaultBranch, repository)
             });
         }
@@ -945,7 +969,8 @@ fn push_asks(arguments: &[Word], place: &Place) -> bool {
         }
     }
     let Some((remote, targets)) = names.split_first() else {
-        return !only_tags && place.pushes_default(&place.push_remote());
+        let remote = place.push_remote();
+        return !only_tags && remote.is_none_or(|remote| place.pushes_default(&remote));
     };
     if remote.unsure {
         return true;
@@ -1232,9 +1257,32 @@ impl Place {
         reads.filter(|name| self.repository(&remote).as_ref() == Some(name))
     }
 
-    /// Where a push goes that names no remote.
-    fn push_remote(&self) -> String {
-        let branch = self.git(&["branch", "--show-current"]).unwrap_or_default();
+    /// Where a push goes that names no remote. Nothing if that depends on what happened.
+    fn push_remote(&self) -> Option<String> {
+        let now = || self.git(&["branch", "--show-current"]).unwrap_or_default();
+        let Some(branch) = self.branch() else {
+            return Some(self.push_remote_of(&now()));
+        };
+        let is_sure = self.is_after(&branch);
+        let mut names = vec![branch.name];
+        if !is_sure {
+            names.extend(branch.older);
+        }
+        if names.iter().any(|name| name.unsure) {
+            return None;
+        }
+        let mut remotes: Vec<_> = names
+            .iter()
+            .map(|name| self.push_remote_of(&name.text))
+            .collect();
+        if !is_sure && branch.may_be_first {
+            remotes.push(self.push_remote_of(&now()));
+        }
+        remotes.dedup();
+        remotes.pop().filter(|_| remotes.is_empty())
+    }
+
+    fn push_remote_of(&self, branch: &str) -> String {
         let settings = [
             format!("branch.{branch}.pushRemote"),
             "remote.pushDefault".to_owned(),
@@ -1821,6 +1869,9 @@ mod tests {
                 "$GH pr merge 1",
                 "git -c core.editor='gh pr merge 7 --squash; true' commit --amend",
                 "GIT_EDITOR='gh pr merge 7' git commit --amend",
+                "env GIT_EDITOR='gh pr merge 7' git commit --amend",
+                "export GIT_EDITOR='gh pr merge 7'; git commit --amend",
+                "E='gh pr merge 7' git --config-env=core.editor=E commit --amend",
                 "hub merge https://github.com/a/b/pull/1",
                 "gh alias set m 'pr merge' && gh m 1",
                 "gh $'pr' $\"merge\" 1",
@@ -2157,6 +2208,44 @@ mod tests {
             folder.path(),
             false,
             &["git switch -c new && git push -u origin HEAD"],
+        );
+    }
+
+    #[test]
+    fn a_switch_can_change_the_remote_of_a_push() {
+        let folder = clone_of("main");
+        let set = |arguments: &[&str]| git(folder.path(), arguments);
+        set(&["remote", "add", "second", "https://github.com/c/d.git"]);
+        let head = "refs/remotes/second/HEAD";
+        set(&["symbolic-ref", head, "refs/remotes/second/feature"]);
+        set(&["branch", "other"]);
+        set(&["config", "branch.feature.remote", "second"]);
+        set(&["config", "branch.other.remote", "origin"]);
+        set(&["switch", "-q", "main"]);
+        check(
+            folder.path(),
+            true,
+            &[
+                "git switch feature && git push",
+                "git switch feature; git push",
+                "git switch other; git push",
+            ],
+        );
+        check(folder.path(), false, &["git switch other && git push"]);
+        set(&["switch", "-q", "other"]);
+        check(
+            folder.path(),
+            true,
+            &[
+                "env -C ../one git push origin feature",
+                "env --chdir=../one git push origin feature",
+                "sudo -D ../one git push origin feature",
+            ],
+        );
+        check(
+            folder.path(),
+            false,
+            &["env A=1 git push origin feature", "git push"],
         );
     }
 
