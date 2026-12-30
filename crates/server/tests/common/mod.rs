@@ -577,6 +577,7 @@ pub struct App {
     pub answers: Vec<QueryOutcome>,
     pub detached: Vec<TerminalDetached>,
     pub plan_limits: BTreeMap<AgentId, PlanLimits>,
+    pub decisions: BTreeMap<DecisionId, Decision>,
     pub projects: BTreeMap<ProjectId, Project>,
     pub repositories: BTreeMap<RepositoryId, Repository>,
     pub tasks: BTreeMap<TaskId, ProjectTask>,
@@ -604,6 +605,7 @@ impl App {
                 self.turns = by_id(snapshot.running_turns, |turn| turn.id.clone());
                 self.requests = by_id(snapshot.open_requests, |request| request.id.clone());
                 self.plan_limits = by_id(snapshot.plan_limits, |limits| limits.agent_id.clone());
+                self.decisions = by_id(snapshot.open_decisions, |one| one.id.clone());
                 self.projects = by_id(snapshot.projects, |project| project.id.clone());
                 self.repositories = by_id(snapshot.repositories, |one| one.id.clone());
                 self.tasks = by_id(snapshot.tasks, |task| task.id.clone());
@@ -644,6 +646,9 @@ impl App {
             }
             Change::Request(request) => {
                 self.requests.insert(request.id.clone(), request);
+            }
+            Change::Decision(decision) => {
+                self.decisions.insert(decision.id.clone(), decision);
             }
             Change::PlanLimits(limits) => {
                 self.plan_limits.insert(limits.agent_id.clone(), limits);

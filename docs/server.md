@@ -65,7 +65,7 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 - **Model, effort and planning.** Claude is told about them just before the next message, while it keeps running. Fast mode works the same way, and Claude only uses it when the chat's settings say so. What it offers comes from Claude Code itself, asked without a message to the model. A plan is a request that the user approves or sends back.
 - **Files.** Claude sees pictures right away, and gets the path of every file. It may read the folder of sent files without asking.
 - **Waiting messages.** Claude Code holds messages that arrive during a turn. To change or remove one, the server asks for it back first, and the user hears if Claude was faster.
-- **Paid extra usage.** A notice appears in the chat when Claude goes past the plan's limit and starts to use it. Nothing is stopped yet.
+- **Paid extra usage.** A notice appears in the chat when Claude goes past the plan's limit and starts to use it. The chat goes on, but automatic work pauses. See "Plan limits".
 - **Versions.** The server warns in its log when Claude Code is not the version Skipper was tested with. That version is in `claude_driver.rs` and in the checks on GitHub, which run it against a stand-in for the model.
 
 `claude` is looked for in `PATH`, `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. `run --claude <path>` picks another one.
@@ -80,7 +80,7 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 - **Messages during a turn** join it right away. Codex drops a message that it has not taken in when the turn is interrupted, so Skipper gives it again.
 - **Commands and subagents** can go on after their turn. A command then becomes a background shell. An interrupt stops the subagents that are working, but Codex lets running commands finish.
 - **Being cut off.** Skipper sends Codex a short message that tells it to continue, as with Claude.
-- **Paid credits.** A notice appears in the chat when the plan's limit is reached and the account has credits, because Codex may then use them. Nothing is stopped yet.
+- **Paid credits.** A notice appears in the chat when the plan's limit is reached and the account has credits, because Codex may then use them. The chat goes on, but automatic work pauses. See "Plan limits".
 - **Not supported yet.** Skipper refuses questions that ask for a secret, and forms and links from tool servers. A notice in the chat says so.
 - **Versions.** The same as for Claude. The version is in `codex_driver.rs`.
 
@@ -89,6 +89,8 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 ### Plan limits
 
 The server asks Claude and Codex how much of the user's plan is used up, and shows every limit they report. For that it starts each of them for a moment, outside any chat and without a turn, so asking uses none of the plan. It asks every two minutes while agents work, and otherwise every ten. An agent that is not installed, not signed in or not on a plan has no limits to show.
+
+When a limit that covers everything is reached, Skipper starts nothing with that agent that the user did not just ask for, and asks whether to wait or to go on. Tasks that agents want to start meanwhile wait, and start by themselves when the limit resets or the user goes on. Work that is already running goes on, and so do the user's own messages and the tasks they start. Going on counts until the limit resets, so the next limit pauses again.
 
 Claude Code marks this question as experimental. If it stops working after an update, the last known limits stay, with the time they were read.
 
@@ -145,7 +147,7 @@ Merging, starting related tickets and a few other things wait for the user, unti
 
 The server cannot tell whether an agent has understood the user correctly, only that the user wrote the words. That is why every answer is shown.
 
-Tickets, terminals, plan limits, automatic fixes, switching agents, reading changes and search are still being built. Their commands fail with `unsupported`.
+Tickets, terminals, automatic fixes, switching agents, reading changes and search are still being built. Their commands fail with `unsupported`.
 
 ## Pull requests
 
