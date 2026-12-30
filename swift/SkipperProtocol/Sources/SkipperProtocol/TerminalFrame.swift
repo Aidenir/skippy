@@ -10,20 +10,20 @@ public enum TerminalFrame: Sendable, Equatable {
     /// nobody can tell whether it arrived.
     case input(channel: UInt32, bytes: Data)
 
-    private static let output: UInt8 = 1
-    private static let outputAfterReset: UInt8 = 2
-    private static let input: UInt8 = 3
+    private static let outputKind: UInt8 = 1
+    private static let resetKind: UInt8 = 2
+    private static let inputKind: UInt8 = 3
 
     public func encoded() -> Data {
         var frame = Data()
         switch self {
         case .output(let output):
-            frame.append(output.reset ? Self.outputAfterReset : Self.output)
+            frame.append(output.reset ? Self.resetKind : Self.outputKind)
             Self.append(output.channel, to: &frame)
             Self.append(output.position, to: &frame)
             frame.append(output.bytes)
         case .input(let channel, let bytes):
-            frame.append(Self.input)
+            frame.append(Self.inputKind)
             Self.append(channel, to: &frame)
             frame.append(bytes)
         }
@@ -35,13 +35,13 @@ public enum TerminalFrame: Sendable, Equatable {
         guard let kind = frame.first, let channel = Self.number(UInt32.self, in: frame, at: 1)
         else { return nil }
         switch kind {
-        case Self.output, Self.outputAfterReset:
+        case Self.outputKind, Self.resetKind:
             guard let position = Self.number(UInt64.self, in: frame, at: 5) else { return nil }
             self = .output(
                 TerminalOutput(
-                    channel: channel, position: position, reset: kind == Self.outputAfterReset,
+                    channel: channel, position: position, reset: kind == Self.resetKind,
                     bytes: Data(frame.dropFirst(13))))
-        case Self.input:
+        case Self.inputKind:
             self = .input(channel: channel, bytes: Data(frame.dropFirst(5)))
         default:
             return nil
