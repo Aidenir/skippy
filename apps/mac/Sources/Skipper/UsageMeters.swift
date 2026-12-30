@@ -1,4 +1,5 @@
 import SkipperCore
+import SkipperProtocol
 import SwiftUI
 
 /// Both limits of each subscription: the ring is the week and the bar is the session.
