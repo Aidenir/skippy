@@ -327,7 +327,9 @@ extension AppModel {
         let leave: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
             if case .file(let path) = content { files(of: chat)?.forget(path) }
-            preferences.setLayout(layout(of: chat).keeping { $0 != content }, for: chat.id)
+            let before = layout(of: chat)
+            closedPanels[chat.id, default: []].append(ClosedPanel(content: content, layout: before))
+            preferences.setLayout(before.keeping { $0 != content }, for: chat.id)
         }
         guard case .file(let path) = content, let document = files(of: chat)?.document(path),
             document.isEdited

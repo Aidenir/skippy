@@ -66,6 +66,10 @@ final class AppModel {
     var newTerminal: TerminalId?
     /// Kept while the app runs, so that nothing is lost when another chat is on screen.
     @ObservationIgnored var files: [ChatId: ChatFiles] = [:]
+    /// The panel in each chat that the keyboard works in, named by its front tab.
+    var focusedPanels: [ChatId: PanelContent] = [:]
+    /// What was closed, with the layout it was in. The last one comes back first.
+    @ObservationIgnored var closedPanels: [ChatId: [ClosedPanel]] = [:]
     let preferences = Preferences()
 
     @ObservationIgnored private let file = ServerFile.standard
@@ -383,14 +387,15 @@ final class Preferences {
 
     func layout(for id: ChatId) -> PanelNode {
         if let layout = layouts[id] { return layout }
-        guard let data = UserDefaults.standard.data(forKey: "layout-\(id)"),
-            let layout = try? JSONDecoder().decode(PanelNode.self, from: data)
+        guard let data = UserDefaults.standard.data(forKey: "layout-\(id)")
         else { return .standard }
-        return layout
+        return PanelNode.restored(from: data)
     }
 
-    func setLayout(_ layout: PanelNode, for id: ChatId) {
+    /// While a line is dragged, there is nothing to save yet.
+    func setLayout(_ layout: PanelNode, for id: ChatId, isSaved: Bool = true) {
         layouts[id] = layout
+        guard isSaved else { return }
         let key = "layout-\(id)"
         if layout == .standard {
             UserDefaults.standard.removeObject(forKey: key)

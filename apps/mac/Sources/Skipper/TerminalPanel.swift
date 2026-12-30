@@ -174,8 +174,6 @@ extension AppModel {
         }
     }
 
-    var frontTerminal: TerminalId? { chat.flatMap { layout(of: $0).frontTerminal } }
-
     /// Terminals that are open for this chat but not on screen, such as those from another Mac.
     func hiddenTerminals(of chat: Chat) -> [ShellTerminal] {
         let shown = Set(layout(of: chat).contents)
@@ -210,6 +208,7 @@ extension AppModel {
             case .files, .file: layout(of: chat).adding(file: content)
             }
         preferences.setLayout(layout, for: chat.id)
+        focusedPanels[chat.id] = content
     }
 
     /// The panel leaves by itself once the server has closed the terminal.
