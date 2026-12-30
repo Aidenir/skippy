@@ -94,6 +94,24 @@ impl Default for Pace {
     }
 }
 
+impl Pace {
+    /// How long to do nothing after a round.
+    fn pause(&self, connection: &Connection, since_read: Option<Duration>) -> Duration {
+        match (connection, since_read) {
+            (Connection::Connected(_), Some(since)) => self.read.saturating_sub(since),
+            (
+                Connection::Waiting {
+                    why: LinearError::RateLimited(wait),
+                    ..
+                },
+                _,
+            ) => *wait,
+            // Reading is not what comes next, so it cannot be overdue.
+            _ => self.read,
+        }
+    }
+}
+
 /// Changes are read again for this long, in case one was saved in Linear while the last
 /// answer was on its way. Tickets that did not change are ignored.
 const OVERLAP: Timestamp = 5 * 60 * 1000;
@@ -135,25 +153,18 @@ impl<T: Tickets> Syncer<T> {
                     continue;
                 }
             };
-            let wait = match &connection {
-                Connection::Waiting { why, .. } => Some(match why {
-                    LinearError::RateLimited(wait) => *wait,
-                    _ => self.pace.read,
-                }),
-                _ => None,
-            };
+            let since_read = memory.last_read.map(|last| last.elapsed());
+            let pause = self.pace.pause(&connection, since_read);
+            let is_waiting = matches!(connection, Connection::Waiting { .. });
             if let Err(error) = self.show(&mut memory, connection) {
                 error!("Linear: {error:#}");
             }
-            if let Some(wait) = wait {
+            if is_waiting {
                 // Something new to write is no reason to ask sooner.
-                tokio::time::sleep(wait).await;
-                continue;
+                tokio::time::sleep(pause).await;
+            } else {
+                let _ = tokio::time::timeout(pause, self.wake.notified()).await;
             }
-            let next = memory.last_read.map_or(self.pace.read, |last| {
-                self.pace.read.saturating_sub(last.elapsed())
-            });
-            let _ = tokio::time::timeout(next, self.wake.notified()).await;
         }
     }
 
@@ -349,5 +360,38 @@ fn seen(ticket: Ticket, set_by_skipper: Option<&str>) -> Known {
     Known {
         set_by_skipper: state.map(str::to_owned),
         ticket,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn there_is_always_a_pause_when_nothing_can_be_read() {
+        let pace = Pace::default();
+        let account = Account {
+            workspace: "Acme".into(),
+            user: "Kim".into(),
+            connected_at: 1,
+        };
+        let why = LinearError::BadKey;
+        let long_ago = Some(pace.read * 10);
+        for connection in [
+            Connection::NotConnected,
+            Connection::NeedsKey(account.clone()),
+            Connection::Waiting {
+                account: account.clone(),
+                why,
+            },
+        ] {
+            assert_eq!(pace.pause(&connection, long_ago), pace.read);
+        }
+        let connected = Connection::Connected(account);
+        assert_eq!(pace.pause(&connected, long_ago), Duration::ZERO);
+        assert_eq!(
+            pace.pause(&connected, Some(pace.read / 4)),
+            pace.read * 3 / 4
+        );
     }
 }

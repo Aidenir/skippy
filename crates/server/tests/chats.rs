@@ -13,7 +13,9 @@ async fn a_message_during_a_turn_waits_or_joins() {
 
     for (agent, joins) in [("fake", false), ("fake-steering", true)] {
         let chat = client.create_chat(&server, agent).await;
-        client.say(&chat, "count 60").await;
+        // Joining only shows if the turn outlasts even a very slow server.
+        let work = if joins { "count 10000" } else { "count 60" };
+        client.say(&chat, work).await;
         client
             .until(|app| app.said().last().is_some_and(|text| text.contains("2 ")))
             .await;
@@ -37,6 +39,12 @@ async fn a_message_during_a_turn_waits_or_joins() {
             .into_iter()
             .rfind(|i| i.chat_id == chat);
         assert_eq!(last.unwrap().id, id, "a delivered message moves to the end");
+        if joins {
+            let interrupt = Command::Interrupt(Interrupt {
+                chat_id: chat.clone(),
+            });
+            assert_eq!(client.command(interrupt).await, CommandOutcome::Done);
+        }
         client.until_idle(&chat).await;
         client.app.items.clear();
     }

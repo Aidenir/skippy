@@ -127,7 +127,8 @@ impl Linear {
                     filter: json!({ "parent": { "id": { "in": ids } } }),
                     archived: false,
                 };
-                next.extend(self.all(&selection, MOST_TICKETS - tickets.len()).await?);
+                let room = MOST_TICKETS - tickets.len() - next.len();
+                next.extend(self.all(&selection, room).await?);
             }
             next.retain(|ticket| seen.insert(ticket.id.clone()));
             level = next.iter().map(|ticket| ticket.id.clone()).collect();

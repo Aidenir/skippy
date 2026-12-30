@@ -55,6 +55,24 @@ async fn a_ticket_is_imported_with_everything_below_it() {
 }
 
 #[tokio::test]
+async fn a_ticket_with_too_much_below_it_is_refused() {
+    let (stand_in, linear) = start().await;
+    stand_in.add("top", None);
+    for number in 0..300 {
+        stand_in.add(&format!("child-{number}"), Some("top"));
+    }
+    // Each batch of them is small enough, but not all together.
+    for number in 0..300 {
+        stand_in.add(
+            &format!("grandchild-{number}"),
+            Some(&format!("child-{number}")),
+        );
+    }
+    let error = linear.import(&reference("ABC-1")).await.unwrap_err();
+    assert!(error.to_string().contains("more than 500"), "{error}");
+}
+
+#[tokio::test]
 async fn tickets_can_be_found_to_start_from() {
     let (stand_in, linear) = start().await;
     for id in ["login", "logout", "closed", "theirs"] {
