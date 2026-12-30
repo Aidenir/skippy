@@ -496,7 +496,14 @@ fn vague_act(words: &[Word]) -> Option<ActKind> {
 
 /// Whether this pairs a device with Skipper, or changes the server.
 fn controls_skipper(words: &[Word]) -> bool {
-    const ACTIONS: &[&str] = &["pair", "remove-device", "install", "update", "uninstall"];
+    const ACTIONS: &[&str] = &[
+        "pair",
+        "remove-device",
+        "github-account",
+        "install",
+        "update",
+        "uninstall",
+    ];
     let is_text = words.first().is_some_and(|first| {
         let name = program(first);
         ONLY_TEXT.contains(&name) || matches!(name, "git" | "gh")

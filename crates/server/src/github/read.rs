@@ -4,16 +4,18 @@ use std::collections::HashMap;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-
-use super::gh::{Gh, Problem};
-use super::{
-    Blocker, Check, CheckState, MergeMethod, OpenComment, PullRequest, PullRequestId, State,
+use skipper_protocol::{
+    Check, CheckStatus, MergeBlocker, MergeMethod, PullRequestDetails, PullRequestState,
+    ReviewComment,
 };
+
+use super::follow::Address;
+use super::gh::{Gh, Problem};
 
 const QUERY: &str = include_str!("pull_request.graphql");
 
 pub(super) struct Reading {
-    pub pull_request: PullRequest,
+    pub details: PullRequestDetails,
     /// It can change without any sign of it in the requests that cost nothing.
     pub is_unsettled: bool,
 }
@@ -21,15 +23,12 @@ pub(super) struct Reading {
 /// `had_time` is the commit whose checks had the time to start, if they did.
 pub(super) async fn read(
     gh: &Gh,
-    id: &PullRequestId,
+    address: &Address,
     had_time: Option<&str>,
 ) -> Result<Reading, Problem> {
-    let repository = &id.repository;
-    let mut variables = json!({
-        "owner": repository.owner,
-        "name": repository.name,
-        "number": id.number,
-    });
+    let repository = &address.repository;
+    let (owner, name) = repository.name.split_once('/').ok_or(Problem::NotFound)?;
+    let mut variables = json!({ "owner": owner, "name": name, "number": address.number });
     let mut found: Option<(RepositoryNode, PullRequestNode)> = None;
     loop {
         let mut data = gh
@@ -66,7 +65,7 @@ pub(super) async fn read(
         if !has_more {
             // It can be a newer commit than the caller knows of.
             let is_new_commit = had_time != Some(&page.head_ref_oid);
-            return Ok(node.into_reading(page, id, is_new_commit));
+            return Ok(node.into_reading(page, is_new_commit));
         }
         found = Some((node, page));
     }
@@ -94,9 +93,12 @@ struct RepositoryNode {
 #[serde(rename_all = "camelCase")]
 struct PullRequestNode {
     title: String,
-    url: String,
     state: String,
     is_draft: bool,
+    is_cross_repository: bool,
+    viewer_did_author: bool,
+    /// Missing when it was deleted, or when the user may not see it.
+    head_repository: Option<HeadRepository>,
     head_ref_name: String,
     head_ref_oid: String,
     base_ref_name: String,
@@ -107,6 +109,12 @@ struct PullRequestNode {
     latest_opinionated_reviews: Option<Nodes<Review>>,
     review_threads: Page<Thread>,
     status_check_rollup: Option<Rollup>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HeadRepository {
+    viewer_permission: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -144,7 +152,7 @@ struct Review {
 struct Thread {
     is_resolved: bool,
     path: String,
-    line: Option<u64>,
+    line: Option<u32>,
     comments: Nodes<Comment>,
 }
 
@@ -225,19 +233,29 @@ impl PullRequestNode {
         }
     }
 
+    /// Whether someone else decides what is in it. Anyone can open a pull request in a
+    /// public repository, also from a copy that the user cannot change.
+    fn is_from_outside(&self) -> bool {
+        let permission = self.head_repository.as_ref();
+        let permission = permission.and_then(|head| head.viewer_permission.as_deref());
+        let is_own =
+            self.viewer_did_author && matches!(permission, Some("ADMIN" | "MAINTAIN" | "WRITE"));
+        self.is_cross_repository && !is_own
+    }
+
     /// Who reviewed what decides, also where the repository has no rule about reviews.
-    fn review_blocker(&self) -> Option<Blocker> {
+    fn review_blocker(&self) -> Option<MergeBlocker> {
         let reviews = self.latest_opinionated_reviews.as_ref();
         let has = |state: &str| {
             reviews.is_some_and(|reviews| reviews.nodes.iter().any(|it| it.state == state))
         };
         match self.review_decision.as_deref() {
             Some("APPROVED") => None,
-            Some("CHANGES_REQUESTED") => Some(Blocker::ChangesRequested),
-            _ if has("CHANGES_REQUESTED") => Some(Blocker::ChangesRequested),
-            Some(_) => Some(Blocker::ReviewNeeded),
+            Some("CHANGES_REQUESTED") => Some(MergeBlocker::ChangesRequested),
+            _ if has("CHANGES_REQUESTED") => Some(MergeBlocker::ChangesRequested),
+            Some(_) => Some(MergeBlocker::ReviewNeeded),
             None if self.review_requests.total_count > 0 && !has("APPROVED") => {
-                Some(Blocker::ReviewNeeded)
+                Some(MergeBlocker::ReviewNeeded)
             }
             None => None,
         }
@@ -245,78 +263,80 @@ impl PullRequestNode {
 }
 
 impl RepositoryNode {
-    fn into_reading(
-        self,
-        node: PullRequestNode,
-        id: &PullRequestId,
-        is_new_commit: bool,
-    ) -> Reading {
+    fn into_reading(self, node: PullRequestNode, is_new_commit: bool) -> Reading {
         let state = match node.state.as_str() {
-            "MERGED" => State::Merged,
-            "CLOSED" => State::Closed,
-            _ => State::Open,
+            "MERGED" => PullRequestState::Merged,
+            "CLOSED" => PullRequestState::Closed,
+            _ => PullRequestState::Open,
         };
+        let merge_methods = self.merge_methods();
         let review = node.review_blocker();
+        let is_from_outside = node.is_from_outside();
         let contexts = node
             .status_check_rollup
             .map(|rollup| rollup.contexts.nodes)
             .unwrap_or_default();
         let (checks, more_to_come) = checks(contexts);
-        let open_comments: Vec<OpenComment> = node
+        let open_comments: Vec<ReviewComment> = node
             .review_threads
             .nodes
             .into_iter()
             .filter(|thread| !thread.is_resolved)
-            .filter_map(Thread::into_open_comment)
+            .filter_map(Thread::into_comment)
             .collect();
 
-        let any = |state| checks.iter().any(|check| check.state == state);
+        let any = |state| checks.iter().any(|check| check.status == state);
         let conflicts = node.mergeable == "CONFLICTING" || node.merge_state_status == "DIRTY";
         let undecided =
             !conflicts && (node.mergeable == "UNKNOWN" || node.merge_state_status == "UNKNOWN");
         let mut blockers = Vec::new();
-        if state == State::Open {
+        if state == PullRequestState::Open {
             let reasons = [
-                (node.is_draft, Blocker::Draft),
-                (conflicts, Blocker::Conflicts),
-                (node.merge_state_status == "BEHIND", Blocker::Behind),
+                (node.is_draft, MergeBlocker::Draft),
+                (conflicts, MergeBlocker::Conflicts),
+                (
+                    node.merge_state_status == "BEHIND",
+                    MergeBlocker::BehindTarget,
+                ),
                 (
                     checks.is_empty() && is_new_commit,
-                    Blocker::ChecksNotStarted,
+                    MergeBlocker::ChecksNotStarted,
                 ),
                 (
-                    any(CheckState::Running) || more_to_come,
-                    Blocker::ChecksRunning,
+                    any(CheckStatus::Running) || more_to_come,
+                    MergeBlocker::ChecksRunning,
                 ),
-                (any(CheckState::Failed), Blocker::ChecksFailed),
-                (!open_comments.is_empty(), Blocker::OpenComments),
-                (undecided, Blocker::Undecided),
+                (any(CheckStatus::Failed), MergeBlocker::ChecksFailed),
+                (!open_comments.is_empty(), MergeBlocker::OpenComments),
+                (undecided, MergeBlocker::Unknown),
             ];
             blockers.extend(reasons.iter().filter(|(is_so, _)| *is_so).map(|it| it.1));
             blockers.extend(review);
-            if node.merge_state_status == "BLOCKED" && blockers.is_empty() {
-                blockers.push(Blocker::OtherRule);
+            // The user might take it for the work of their own agents, so merging it is left
+            // to GitHub's website.
+            let is_blocked = node.merge_state_status == "BLOCKED" && blockers.is_empty();
+            if is_blocked || is_from_outside {
+                blockers.push(MergeBlocker::OtherRule);
             }
         }
-        let is_unsettled = state == State::Open
+        let is_unsettled = state == PullRequestState::Open
             && (undecided
                 || more_to_come
                 || !open_comments.is_empty()
-                || blockers.contains(&Blocker::ChecksNotStarted));
+                || blockers.contains(&MergeBlocker::ChecksNotStarted));
         Reading {
-            pull_request: PullRequest {
-                id: id.clone(),
+            details: PullRequestDetails {
                 title: node.title,
-                url: node.url,
                 state,
-                is_draft: node.is_draft,
+                draft: node.is_draft,
                 branch: node.head_ref_name,
                 target_branch: node.base_ref_name,
                 commit: node.head_ref_oid,
                 checks,
                 open_comments,
                 blockers,
-                merge_methods: self.merge_methods(),
+                default_merge_method: merge_methods.first().copied(),
+                merge_methods,
             },
             is_unsettled,
         }
@@ -343,13 +363,13 @@ impl RepositoryNode {
 }
 
 impl Thread {
-    fn into_open_comment(self) -> Option<OpenComment> {
+    fn into_comment(self) -> Option<ReviewComment> {
         let comment = self.comments.nodes.into_iter().next()?;
-        Some(OpenComment {
+        Some(ReviewComment {
             // GitHub's own name for people who deleted their account.
             author: comment.author.map_or("ghost".into(), |author| author.login),
             text: comment.body,
-            file: self.path,
+            path: Some(self.path),
             line: self.line,
             url: comment.url,
         })
@@ -387,9 +407,9 @@ fn checks(contexts: Vec<Context>) -> (Vec<Check>, bool) {
                 check_suite,
             } => {
                 let state = match (status.as_str(), conclusion.as_deref()) {
-                    ("COMPLETED", Some("SUCCESS" | "NEUTRAL" | "SKIPPED")) => CheckState::Passed,
-                    ("COMPLETED", _) => CheckState::Failed,
-                    _ => CheckState::Running,
+                    ("COMPLETED", Some("SUCCESS" | "NEUTRAL" | "SKIPPED")) => CheckStatus::Passed,
+                    ("COMPLETED", _) => CheckStatus::Failed,
+                    _ => CheckStatus::Running,
                 };
                 let (workflow, event) = match check_suite.workflow_run {
                     Some(run) => {
@@ -400,9 +420,9 @@ fn checks(contexts: Vec<Context>) -> (Vec<Check>, bool) {
                 };
                 let check = Check {
                     name: name.clone(),
-                    state,
+                    status: state,
                     url: Some(url),
-                    is_required,
+                    required: is_required,
                 };
                 let source = Source::CheckRun {
                     app: check_suite.app.map(|app| app.slug),
@@ -420,15 +440,15 @@ fn checks(contexts: Vec<Context>) -> (Vec<Check>, bool) {
                 is_required,
             } => {
                 let state = match state.as_str() {
-                    "SUCCESS" => CheckState::Passed,
-                    "PENDING" | "EXPECTED" => CheckState::Running,
-                    _ => CheckState::Failed,
+                    "SUCCESS" => CheckStatus::Passed,
+                    "PENDING" | "EXPECTED" => CheckStatus::Running,
+                    _ => CheckStatus::Failed,
                 };
                 let check = Check {
                     name: context.clone(),
-                    state,
+                    status: state,
                     url: target_url,
-                    is_required,
+                    required: is_required,
                 };
                 (Source::Status(context), check, None)
             }
@@ -451,6 +471,6 @@ fn checks(contexts: Vec<Context>) -> (Vec<Check>, bool) {
     let checks: Vec<Check> = checks.into_iter().map(|(check, _)| check).collect();
     let is_running = checks
         .iter()
-        .any(|check| check.state == CheckState::Running);
+        .any(|check| check.status == CheckStatus::Running);
     (checks, unfinished && !is_running)
 }

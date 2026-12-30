@@ -36,6 +36,13 @@ use tokio_tungstenite::tungstenite::Message;
 
 pub const PATIENCE: Duration = Duration::from_secs(30);
 
+struct GitHub {
+    /// Where `gh` finds its login.
+    config: std::path::PathBuf,
+    /// What the server is told.
+    options: &'static [&'static str],
+}
+
 pub struct TestServer {
     folder: TempDir,
     process: Option<Child>,
@@ -44,6 +51,8 @@ pub struct TestServer {
     environment: Option<Vec<(String, String)>>,
     /// A folder with stand-ins for the agents, which are then asked for the plan's limits.
     stand_ins: Option<std::path::PathBuf>,
+    /// Without it `gh` has no login.
+    github: Option<GitHub>,
 }
 
 impl TestServer {
@@ -125,6 +134,7 @@ impl TestServer {
             delay_ms,
             environment,
             stand_ins: None,
+            github: None,
         }
     }
 
@@ -139,7 +149,33 @@ impl TestServer {
             delay_ms: 0,
             environment: None,
             stand_ins: None,
+            github: None,
         }
+    }
+
+    /// With the stand-in for GitHub that has its configuration here.
+    pub fn start_with_github(config: &std::path::Path) -> Self {
+        Self::start_with(GitHub {
+            config: config.to_owned(),
+            options: &["--github-host", "github.localhost", "--github-seconds", "1"],
+        })
+    }
+
+    /// With the logins of the user who runs the tests.
+    pub fn start_with_real_github() -> Self {
+        let config = std::env::var_os("GH_CONFIG_DIR").map(std::path::PathBuf::from);
+        let usual = || std::env::home_dir().unwrap().join(".config/gh");
+        Self::start_with(GitHub {
+            config: config.unwrap_or_else(usual),
+            options: &[],
+        })
+    }
+
+    fn start_with(github: GitHub) -> Self {
+        let mut server = Self::prepare(5, None);
+        server.github = Some(github);
+        server.restart();
+        server
     }
 
     pub fn data_dir(&self) -> std::path::PathBuf {
@@ -175,6 +211,10 @@ impl TestServer {
         }
         if self.stand_ins.is_none() {
             program.arg("--without-plan-limits");
+        }
+        self.keep_logins_apart(&mut program);
+        if let Some(github) = &self.github {
+            program.args(github.options);
         }
         let process = program
             .arg("--data-dir")
@@ -228,16 +268,26 @@ impl TestServer {
     }
 
     pub fn command_line(&self, arguments: &[&str]) -> Option<String> {
-        let output = Program::new(env!("CARGO_BIN_EXE_skipper-server"))
+        let mut program = Program::new(env!("CARGO_BIN_EXE_skipper-server"));
+        self.keep_logins_apart(&mut program);
+        let output = program
             .arg("--data-dir")
             .arg(self.data_dir())
             .args(arguments)
             .output()
             .unwrap();
-        output
-            .status
-            .success()
-            .then(|| String::from_utf8(output.stdout).unwrap())
+        let text = String::from_utf8(output.stdout).unwrap();
+        output.status.success().then(|| text.trim().to_owned())
+    }
+
+    /// The user's own login must not reach the tests.
+    fn keep_logins_apart(&self, program: &mut Program) {
+        let no_login = self.folder.path().join("gh");
+        let config = self.github.as_ref().map(|github| &github.config);
+        program.env("GH_CONFIG_DIR", config.unwrap_or(&no_login));
+        for name in ["GH_TOKEN", "GITHUB_TOKEN"] {
+            program.env_remove(name);
+        }
     }
 
     /// A new pairing link, once the server is up.
@@ -495,6 +545,7 @@ pub struct App {
     pub tasks: BTreeMap<TaskId, ProjectTask>,
     pub worktrees: BTreeMap<WorktreeId, Worktree>,
     pub pull_requests: BTreeMap<PullRequestId, PullRequest>,
+    pub github: Option<Service>,
 }
 
 impl App {
@@ -513,6 +564,8 @@ impl App {
                 self.tasks = by_id(snapshot.tasks, |task| task.id.clone());
                 self.worktrees = by_id(snapshot.worktrees, |worktree| worktree.id.clone());
                 self.pull_requests = by_id(snapshot.pull_requests, |pull| pull.id.clone());
+                let mut services = snapshot.services.into_iter();
+                self.github = services.find(|service| service.id == ServiceId::GitHub);
             }
             ServerMessage::Event(event) => {
                 let cursor = self.cursor.as_mut().unwrap();
@@ -575,6 +628,9 @@ impl App {
             }
             Change::PullRequest(pull) => {
                 self.pull_requests.insert(pull.id.clone(), pull);
+            }
+            Change::Service(service) if service.id == ServiceId::GitHub => {
+                self.github = Some(service);
             }
             // No test looks at these yet.
             _ => {}

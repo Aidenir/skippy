@@ -11,16 +11,17 @@ impl Tx<'_> {
     pub fn services(&self) -> Result<Vec<Service>> {
         [ServiceId::Linear, ServiceId::GitHub]
             .into_iter()
-            .map(|id| {
-                let saved =
-                    self.one("SELECT value FROM services WHERE id = ?1", [to_json(&id)?])?;
-                Ok(saved.unwrap_or(Service {
-                    id,
-                    state: ServiceState::Unknown,
-                    account: None,
-                }))
-            })
+            .map(|id| self.service(id))
             .collect()
+    }
+
+    pub fn service(&self, id: ServiceId) -> Result<Service> {
+        let saved = self.one("SELECT value FROM services WHERE id = ?1", [to_json(&id)?])?;
+        Ok(saved.unwrap_or(Service {
+            id,
+            state: ServiceState::Unknown,
+            account: None,
+        }))
     }
 
     pub fn put_service(&self, service: &Service) -> Result<()> {
