@@ -17,7 +17,9 @@ use skipper_server::driver::Drivers;
 use skipper_server::fake_driver::FakeDriver;
 use skipper_server::github::{self, Gh};
 use skipper_server::identity::Identity;
-use skipper_server::install::{Installer, Outcome, Trial, read_json, write_json};
+use skipper_server::install::{
+    Installer, Outcome, Trial, read_json, wait_for_other_installer, write_json,
+};
 use skipper_server::linear::{ENDPOINT, Key, Keys, Linear};
 use skipper_server::link::Holders;
 use skipper_server::listener::{check_address, listen};
@@ -229,6 +231,8 @@ fn background_service(dir: &DataDir, options: Vec<String>) -> Result<Box<dyn Ser
 fn install(dir: &DataDir, program: &Path, skip_failed: bool, options: Vec<String>) -> Result<()> {
     // Goes on when the app or terminal that started it is closed.
     let _ = nix::unistd::setsid();
+    // Until the options are saved, so that no other installer works with old ones.
+    let only_one = wait_for_other_installer(dir)?;
     let old_options: Vec<String> = read_json(&dir.service())?.unwrap_or_default();
     let new_options = !options.is_empty() && options != old_options;
     let options = if new_options { options } else { old_options };
@@ -238,6 +242,7 @@ fn install(dir: &DataDir, program: &Path, skip_failed: bool, options: Vec<String
         service: service.as_ref(),
         patience: START_PATIENCE,
         new_options,
+        only_one,
     };
     match installer.install(program, skip_failed)? {
         Outcome::AlreadyRunning => println!("This version is already running."),
