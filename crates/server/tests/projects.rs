@@ -231,8 +231,22 @@ async fn a_task_is_worked_on_in_its_own_worktree() {
         .await;
     assert!(unknown.is_error && unknown.text.contains("website, server"));
 
-    // Closed with a commit that is not pushed: nothing gets lost.
     std::fs::write(folder.join("form.html"), "<form>").unwrap();
+    let changes = |id: &WorktreeId| {
+        Query::ChangedFiles(ChangedFilesQuery {
+            place: ChangesPlace::Worktree(id.clone()),
+        })
+    };
+    let answer = set.client.query(changes(&worktree.id)).await;
+    let QueryOutcome::ChangedFiles(found) = answer else {
+        panic!("{answer:?}");
+    };
+    assert_eq!(found.files.len(), 1);
+    assert_eq!(found.files[0].path, "form.html");
+    let unknown = set.client.query(changes(&WorktreeId("x".into()))).await;
+    assert!(matches!(unknown, QueryOutcome::Failed(_)));
+
+    // Closed with a file that is not committed: nothing gets lost.
     set.close(&task, Some(TaskClosure::Done)).await;
     let kept = |state: &WorktreeState| matches!(state, WorktreeState::Kept(_));
     set.client

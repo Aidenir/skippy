@@ -86,6 +86,14 @@ An agent asks for a worktree, and the server makes it inside the task's folder, 
 
 When the task is done or closed and its agents are quiet, the server removes the worktree. If files are not committed or commits are not pushed, it is `kept` instead, with the reason, and checked again every five minutes. Nothing is ever forced. Files that git ignores do go, and the branch stays in the repository.
 
+### Changes
+
+An app can ask for the files that changed and then for one file at a time. `changes.rs` answers without touching the worktree.
+
+- **In a worktree** it is everything since the branch left the main branch: commits, whether pushed or not, and what is not committed, also new files. `git diff` does the work, with a copy of git's index in which new files are noted.
+- **In a pull request** it is what GitHub shows, read with the server's account. The last few stay in memory until a new commit comes.
+- A change of more than 512 KB, or in a file of more than 8 MB, is listed but not sent. The same goes for files that are not text. At most 1000 files are listed.
+
 ### Setup commands
 
 A repository can have a command that prepares each new worktree, such as `pnpm install`. Only the user sets it, in the app. It is in `setup.rs`.
@@ -111,7 +119,7 @@ Agents in a project get a few tools from Skipper, in `agent_tools.rs`: create, s
 
 Claude may use git and open pull requests without asking, but not merge them, push to the main branch or force a push. These rules stop an agent that forgets, not one that tries, because it has the user's own access. Protecting the branch on GitHub is the stronger guard.
 
-Tickets, terminals, plan limits, automatic fixes, switching agents, reading changes and search are still being built. Their commands fail with `unsupported`.
+Tickets, terminals, plan limits, automatic fixes, switching agents and search are still being built. Their commands fail with `unsupported`.
 
 ## Pull requests
 

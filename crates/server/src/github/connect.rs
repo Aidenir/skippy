@@ -41,11 +41,12 @@ pub struct Settings {
 }
 
 /// Follows and merges pull requests for as long as the server runs.
-pub async fn connect(server: Arc<Server>, settings: Settings) {
+pub async fn connect(server: Arc<Server>) {
+    let settings = &server.github;
     // Apart, so that a merge does not wait for a long round.
     tokio::join!(
-        follow(&server, &settings),
-        carry_out_merges(&server, &settings)
+        follow(&server, settings),
+        carry_out_merges(&server, settings)
     );
 }
 
@@ -100,7 +101,7 @@ async fn follow(server: &Server, settings: &Settings) {
 }
 
 /// Remembers the active account of `gh` the first time.
-async fn with_account(server: &Server, settings: &Settings) -> Result<Gh> {
+pub(crate) async fn with_account(server: &Server, settings: &Settings) -> Result<Gh> {
     let mut account = server.store.read(|tx| tx.meta(ACCOUNT))?;
     // Without a login there is nothing to remember yet. `save` says why.
     if account.is_none()

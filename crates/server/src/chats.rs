@@ -430,7 +430,7 @@ impl Tx<'_> {
                 }))
             }
             Query::FindTickets(_) => bail!("this query does not run in a transaction"),
-            // Folders are found without the database.
+            // The connection answers those about folders and changes, because they are slow.
             Query::FindFolders(_)
             | Query::FindFiles(_)
             | Query::ListFolder(_)

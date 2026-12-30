@@ -484,3 +484,105 @@ async fn follows_and_merges_a_real_pull_request() {
     }
     println!("{:4} s: the task is done", start.elapsed().as_secs());
 }
+
+#[tokio::test]
+async fn an_app_reads_what_changed_in_a_pull_request() {
+    let mut set = begin().await;
+    let empty = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
+    let file = |name: &str, status: &str, sha: &str, lines: (u32, u32), patch: Option<&str>| {
+        let mut file = serde_json::json!({
+            "sha": sha, "filename": name, "status": status,
+            "additions": lines.0, "deletions": lines.1, "changes": lines.0 + lines.1,
+        });
+        if let Some(patch) = patch {
+            file["patch"] = patch.into();
+        }
+        if status == "renamed" {
+            file["previous_filename"] = "old.txt".into();
+        }
+        file
+    };
+    set.github.change(1, |it| {
+        it.files = vec![
+            file(
+                "text.txt",
+                "modified",
+                "1",
+                (1, 1),
+                Some("@@ -1 +1 @@\n-a\n+b"),
+            ),
+            file("large.txt", "added", "2", (90_000, 0), None),
+            file("image.png", "added", "3", (0, 0), None),
+            file("empty.txt", "added", empty, (0, 0), None),
+            file("new.txt", "renamed", "4", (0, 0), None),
+        ];
+        for number in 0..100 {
+            it.files.push(file(
+                &format!("x/{number:03}"),
+                "removed",
+                "5",
+                (0, 1),
+                None,
+            ));
+        }
+    });
+    let id = set.add(1).await;
+    set.until(&id, |pull| pull.details.is_some()).await;
+    let place = ChangesPlace::PullRequest(id.clone());
+    let list = Query::ChangedFiles(ChangedFilesQuery {
+        place: place.clone(),
+    });
+    let QueryOutcome::ChangedFiles(found) = set.client.query(list.clone()).await else {
+        panic!("no files");
+    };
+    assert_eq!((found.files.len(), found.has_more), (105, false));
+    assert_eq!(found.files[0].path, "empty.txt");
+    let image = &found.files[1];
+    assert_eq!(
+        (image.path.as_str(), image.added_lines),
+        ("image.png", None)
+    );
+    let renamed = &found.files[3];
+    assert_eq!(renamed.old_path.as_deref(), Some("old.txt"));
+    assert_eq!(renamed.kind, FileChangeKind::Renamed);
+
+    // Reading one file after the other asks GitHub nothing more.
+    set.github.take_requests();
+    let nothing = FileChangeContent::Text(TextChange { hunks: Vec::new() });
+    for (path, expected) in [
+        ("large.txt", Some(FileChangeContent::TooLarge)),
+        ("image.png", Some(FileChangeContent::Binary)),
+        ("empty.txt", Some(nothing.clone())),
+        ("new.txt", Some(nothing)),
+        ("text.txt", None),
+    ] {
+        let query = Query::FileChange(FileChangeQuery {
+            place: place.clone(),
+            path: path.into(),
+        });
+        let QueryOutcome::FileChange(change) = set.client.query(query).await else {
+            panic!("{path} is missing");
+        };
+        match (expected, change.content) {
+            (Some(expected), content) => assert_eq!(content, expected, "{path}"),
+            (None, FileChangeContent::Text(change)) => assert_eq!(change.hunks[0].lines.len(), 2),
+            (None, other) => panic!("{other:?}"),
+        }
+    }
+    let (requests, _) = set.github.take_requests();
+    assert!(!requests.iter().any(|request| request.contains("/files")));
+
+    // A new commit is read again.
+    set.github.change(1, |it| {
+        it.commit = "commit-2".into();
+        it.files.truncate(1);
+    });
+    set.until(&id, |pull| {
+        pull.details.as_ref().unwrap().commit == "commit-2"
+    })
+    .await;
+    let QueryOutcome::ChangedFiles(found) = set.client.query(list.clone()).await else {
+        panic!("no files");
+    };
+    assert_eq!(found.files.len(), 1);
+}

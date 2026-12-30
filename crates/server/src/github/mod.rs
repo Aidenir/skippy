@@ -4,13 +4,16 @@
 //! parts know nothing about projects or tasks.
 
 mod connect;
+mod files;
 mod follow;
 mod gh;
 mod main_branch;
 mod merge;
 mod read;
 
+pub(crate) use connect::with_account;
 pub use connect::{Settings, choose_account, connect};
+pub(crate) use files::changes_in;
 pub use follow::{Address, Followed, Follower, Found, Round, Seen};
 pub use gh::{Gh, Login, Problem};
 pub use main_branch::main_branch_rule;

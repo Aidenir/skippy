@@ -4,6 +4,7 @@ pub mod access;
 pub mod agent_events;
 pub mod agent_tools;
 pub mod background;
+pub mod changes;
 pub mod chats;
 pub mod claude_driver;
 mod claude_output;

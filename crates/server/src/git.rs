@@ -17,7 +17,7 @@ pub struct Checkout {
     pub github: Option<GitHubRepository>,
 }
 
-fn command(folder: &Path, arguments: &[&str]) -> std::process::Command {
+pub(crate) fn command(folder: &Path, arguments: &[&str]) -> std::process::Command {
     let mut command = std::process::Command::new("git");
     command
         .arg("-C")
@@ -84,6 +84,19 @@ pub fn github_repository(url: &str) -> Option<GitHubRepository> {
         host,
         name: path.to_owned(),
     })
+}
+
+/// The newest commit of the main branch that is known here. Does not use the network.
+pub(crate) async fn main_commit(repository: &Path) -> Result<String> {
+    let find = |name| {
+        let arguments = ["rev-parse", "--verify", "--quiet", name];
+        async move { git(repository, &arguments, LOCAL_TIMEOUT).await }
+    };
+    match find("refs/remotes/origin/HEAD^{commit}").await {
+        Ok(commit) => Ok(commit),
+        Err(_) => find("HEAD^{commit}").await,
+    }
+    .context("the repository has no commits yet")
 }
 
 /// Makes a worktree with a new branch, from the newest state of the main branch.
