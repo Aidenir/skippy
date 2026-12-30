@@ -67,6 +67,18 @@ impl Tx<'_> {
         }))
     }
 
+    /// The pull request, if Skipper follows it already.
+    pub fn known_pull_request(
+        &self,
+        repository: &GitHubRepository,
+        number: u32,
+    ) -> Result<Option<PullRequest>> {
+        self.one(
+            "SELECT value FROM pull_requests WHERE host = ?1 AND repository = ?2 AND number = ?3",
+            params![repository.host, repository.name, number],
+        )
+    }
+
     /// Makes a pull request part of a task. What it says on GitHub is read later.
     pub fn link_pull_request(
         &self,
@@ -74,10 +86,7 @@ impl Tx<'_> {
         repository: GitHubRepository,
         number: u32,
     ) -> Result<PullRequest> {
-        let known: Option<PullRequest> = self.one(
-            "SELECT value FROM pull_requests WHERE host = ?1 AND repository = ?2 AND number = ?3",
-            params![repository.host, repository.name, number],
-        )?;
+        let known = self.known_pull_request(&repository, number)?;
         let old_task = known.as_ref().and_then(|pull| pull.task_id.clone());
         let mut pull = known.unwrap_or_else(|| PullRequest {
             id: PullRequestId(new_id()),
