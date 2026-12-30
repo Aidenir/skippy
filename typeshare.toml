@@ -1,0 +1,3 @@
+# Settings for scripts/generate-swift.sh.
+[swift]
+default_decorators = ["Sendable", "Equatable"]
