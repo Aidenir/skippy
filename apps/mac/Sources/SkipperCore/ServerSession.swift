@@ -165,6 +165,7 @@ public final class ServerSession {
         case .commandResult(let result): finish(result)
         case .queryResult(let result): finish(result)
         case .refused(let refused): throw ConnectError.refused(refused.reason)
+        case .terminalDetached: break
         case .hello, .paired, .welcome: throw ConnectError.unexpectedMessage
         }
     }
@@ -192,6 +193,10 @@ public final class ServerSession {
             timelines[item.chatId]?.timeline?.update(item)
             outgoing.removeAll { $0.itemId == item.id }
         case .textAppended(let change): timelines[change.chatId]?.timeline?.append(change)
+        // The app does not show these yet.
+        case .project, .repository, .task, .ticket, .pullRequest, .worktree, .terminal,
+            .planLimits, .service:
+            break
         }
     }
 
@@ -247,7 +252,7 @@ public final class ServerSession {
                 holder.timeline?.addOlder(page)
             }
         case .failed(let failure): holder.failure = failure.message
-        case .devices: break
+        case .devices, .tickets: break
         }
     }
 
@@ -288,7 +293,7 @@ public final class ServerSession {
                 outgoing[index].itemId = saved.itemId
             }
         case .failed(let failure): outgoing[index].failure = failure.message
-        case .done, .chatCreated: outgoing.remove(at: index)
+        default: outgoing.remove(at: index)
         }
     }
 

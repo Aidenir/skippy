@@ -7,7 +7,7 @@ How a Skipper client talks to a server. The messages themselves are defined in `
 - One WebSocket over TLS, at `wss://ADDRESS/`. Every client uses it, also the Mac app talking to the server on the same Mac.
 - The server's certificate is self-signed. A client accepts exactly the certificate whose SHA-256 fingerprint it got when pairing, and ignores the host name and certificate authorities.
 - Each text frame is one JSON message: a `ClientMessage` or a `ServerMessage`, written as `{"type": …, "data": …}`. `data` is left out when a type has none.
-- Binary frames are reserved for terminal output, which comes later. For now the server refuses them.
+- Binary frames carry the bytes of terminals, and nothing else.
 - The server refuses every connection that has an `Origin` header, because only web browsers send one.
 - Either side can send WebSocket pings to check that the other is still there.
 
@@ -68,6 +68,37 @@ The client picks a unique id for each command. If the connection drops before th
 - A subagent is an item. Its own messages and tool calls have it as `parentId`.
 - A request stays open until it is answered or withdrawn, also when the server restarts. `subagentId` says which subagent asks.
 
+## Projects
+
+- A project has a chat of its own, repositories and tasks. A chat with a `projectId` and no `taskId` is that chat. Every other chat in a project belongs to a task. A chat with neither is a quick chat.
+- `parentId` makes a task a subtask.
+- The server works out a task's `status`. Clients only show it.
+- A `ticketId` can arrive before its ticket, because Linear has to be asked first.
+- No agent starts in a repository while its `trust` is `undecided` or `refused`.
+- Merging, and everything else that waits for GitHub or Linear, answers `done` as soon as it is saved. How it goes shows in the pull request or ticket itself.
+- An open pull request without `blockers` can be merged. `mergePullRequest` names the commit the user saw, and does nothing if there are newer ones.
+- `findTickets` asks Linear, so its result can come after the results of later messages.
+
+What the server does not do yet fails with `unsupported`.
+
+## Terminals
+
+The terminals themselves are in the event stream. Their bytes are not. A client attaches to a terminal to get them, with a channel number of its own choice, and has to do that again on each connection.
+
+Each binary frame holds:
+
+| Bytes | Content |
+| --- | --- |
+| 1 | 1 for output, 2 for output after a reset, 3 for input |
+| 4 | The channel, highest byte first |
+| 8 | Only for output: how much output the terminal had before these bytes, highest byte first |
+| The rest | The terminal's own bytes |
+
+- To attach again, the client gives the position after the last byte it has as `after`, and gets the rest. The server can also start over with a reset: the client empties its screen, and the bytes that follow draw it again. The position can then skip ahead.
+- Input is not repeated after a lost connection, because nobody can tell whether it arrived. Input for a channel that is not attached is ignored.
+- `terminalDetached` says that nothing more comes on a channel. The client can then use its number again.
+- `TerminalFrame` in Rust and in Swift reads and writes these frames.
+
 ## Versions
 
 `hello` gives the range of versions the server speaks. The client picks the newest one it also speaks and names it in `signIn`. A server speaks the current version and the one before it.
@@ -92,4 +123,4 @@ The agent types follow the [Agent Client Protocol](https://agentclientprotocol.c
 | Stop reason | the turn's `end` |
 | Anything without a counterpart | `other` item, with the original JSON |
 
-ACP's session modes, settings and slash commands have no place here yet. Neither do plan limits, such as Claude's weekly limit.
+ACP's session modes, settings and slash commands have no place here yet. ACP has nothing like `planLimits`.

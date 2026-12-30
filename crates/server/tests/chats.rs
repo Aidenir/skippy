@@ -203,6 +203,8 @@ async fn chats_are_checked_named_paged_and_archived() {
             agent_id: AgentId(agent.into()),
             folder,
             title: None,
+            project_id: None,
+            task_id: None,
         });
         assert!(matches!(
             client.command(create).await,

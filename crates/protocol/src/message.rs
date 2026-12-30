@@ -2,8 +2,10 @@ use serde::{Deserialize, Serialize};
 use typeshare::typeshare;
 
 use crate::{
-    Chat, ChatId, Command, CommandId, CommandOutcome, Hello, Item, ItemId, LogId, Pair, Paired,
-    Query, QueryId, QueryOutcome, Refused, Request, SignIn, Timestamp, Turn, Welcome,
+    AttachTerminal, Chat, ChatId, Command, CommandId, CommandOutcome, DetachTerminal, Hello, Item,
+    ItemId, LogId, Pair, Paired, PlanLimits, Project, ProjectTask, PullRequest, Query, QueryId,
+    QueryOutcome, Refused, Repository, Request, Service, SignIn, Terminal, TerminalDetached,
+    Ticket, Timestamp, Turn, Welcome, Worktree,
 };
 
 /// Everything a client can send.
@@ -17,6 +19,8 @@ pub enum ClientMessage {
     Subscribe(Subscribe),
     Command(CommandCall),
     Query(QueryCall),
+    AttachTerminal(AttachTerminal),
+    DetachTerminal(DetachTerminal),
 }
 
 /// Everything a server can send.
@@ -34,6 +38,7 @@ pub enum ServerMessage {
     CaughtUp,
     CommandResult(CommandResult),
     QueryResult(QueryResult),
+    TerminalDetached(TerminalDetached),
 }
 
 /// Starts the event stream.
@@ -65,6 +70,19 @@ pub struct Snapshot {
     pub chats: Vec<Chat>,
     pub running_turns: Vec<Turn>,
     pub open_requests: Vec<Request>,
+    pub projects: Vec<Project>,
+    pub repositories: Vec<Repository>,
+    pub tasks: Vec<ProjectTask>,
+    /// Those that a project or task belongs to.
+    pub tickets: Vec<Ticket>,
+    pub pull_requests: Vec<PullRequest>,
+    /// Without those that were removed.
+    pub worktrees: Vec<Worktree>,
+    /// Without those that the user closed.
+    pub terminals: Vec<Terminal>,
+    /// One for each agent that reports limits.
+    pub plan_limits: Vec<PlanLimits>,
+    pub services: Vec<Service>,
 }
 
 /// One numbered change. Numbers only go up, but can skip.
@@ -88,6 +106,15 @@ pub enum Change {
     Item(Item),
     TextAppended(TextAppended),
     Request(Request),
+    Project(Project),
+    Repository(Repository),
+    Task(ProjectTask),
+    Ticket(Ticket),
+    PullRequest(PullRequest),
+    Worktree(Worktree),
+    Terminal(Terminal),
+    PlanLimits(PlanLimits),
+    Service(Service),
 }
 
 /// Adds to the text of a message or thought, or to the output of a shell.

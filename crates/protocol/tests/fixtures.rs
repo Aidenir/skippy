@@ -54,6 +54,8 @@ fn agent() -> Agent {
 fn chat(status: ChatStatus) -> Chat {
     Chat {
         id: chat_id(),
+        project_id: Some(project_id()),
+        task_id: Some(task_id()),
         title: "Fix the login page".into(),
         agent_id: AgentId("fake".into()),
         folder: "/work/example".into(),
@@ -97,6 +99,230 @@ fn item(position: u64, content: ItemContent) -> Item {
         created_at: 1_800_000_000_000,
         content,
     }
+}
+
+fn project_id() -> ProjectId {
+    ProjectId("project-1".into())
+}
+
+fn repository_id() -> RepositoryId {
+    RepositoryId("repository-1".into())
+}
+
+fn task_id() -> TaskId {
+    TaskId("task-1".into())
+}
+
+fn terminal_id() -> TerminalId {
+    TerminalId("terminal-1".into())
+}
+
+fn github() -> GitHubRepository {
+    GitHubRepository {
+        host: "github.com".into(),
+        name: "example/website".into(),
+    }
+}
+
+fn project() -> Project {
+    Project {
+        id: project_id(),
+        title: "New website".into(),
+        chat_id: chat_id(),
+        agent_id: AgentId("fake".into()),
+        repository_ids: vec![repository_id()],
+        ticket_id: Some(TicketId("ticket-1".into())),
+        pinned: true,
+        archived: false,
+        created_at: 1_800_000_000_000,
+        updated_at: 1_800_000_001_000,
+    }
+}
+
+fn repository(trust: RepositoryTrust) -> Repository {
+    Repository {
+        id: repository_id(),
+        name: "website".into(),
+        folder: "/work/website".into(),
+        github: Some(github()),
+        trust,
+    }
+}
+
+fn task(status: TaskStatus, closed: Option<TaskClosure>) -> ProjectTask {
+    ProjectTask {
+        id: task_id(),
+        project_id: project_id(),
+        parent_id: None,
+        title: "Add a form".into(),
+        description: "With **two** fields".into(),
+        ticket_id: Some(TicketId("ticket-1".into())),
+        status,
+        progress: Some("The first field works".into()),
+        closed,
+        created_at: 1_800_000_000_000,
+        updated_at: 1_800_000_001_000,
+    }
+}
+
+fn ticket() -> Ticket {
+    Ticket {
+        id: TicketId("ticket-1".into()),
+        key: "ABC-12".into(),
+        title: "Add a form".into(),
+        url: "https://linear.app/example/issue/ABC-12".into(),
+        state: TicketState {
+            name: "In progress".into(),
+            kind: TicketStateKind::Started,
+        },
+        parent_id: Some(TicketId("ticket-0".into())),
+        assignee: Some("Example Person".into()),
+        is_mine: true,
+        archived: false,
+        updated_at: 1_800_000_000_000,
+    }
+}
+
+fn pull_request(details: Option<PullRequestDetails>, merge: Option<MergeProgress>) -> PullRequest {
+    PullRequest {
+        id: PullRequestId("pull-request-1".into()),
+        project_id: project_id(),
+        task_id: Some(task_id()),
+        repository: github(),
+        number: 12,
+        url: "https://github.com/example/website/pull/12".into(),
+        details,
+        problem: None,
+        merge,
+        updated_at: 1_800_000_000_000,
+    }
+}
+
+fn pull_request_details() -> PullRequestDetails {
+    PullRequestDetails {
+        title: "Add a form".into(),
+        state: PullRequestState::Open,
+        draft: false,
+        branch: "add-form".into(),
+        target_branch: "main".into(),
+        commit: "0123abcd".into(),
+        checks: vec![Check {
+            name: "Build".into(),
+            status: CheckStatus::Failed,
+            url: Some("https://github.com/example/website/actions/runs/1".into()),
+            required: true,
+        }],
+        open_comments: vec![ReviewComment {
+            author: "example".into(),
+            text: "Why two?".into(),
+            path: Some("form.html".into()),
+            line: Some(3),
+            url: "https://github.com/example/website/pull/12#discussion_r1".into(),
+        }],
+        blockers: vec![MergeBlocker::ChecksFailed, MergeBlocker::OpenComments],
+        merge_methods: vec![MergeMethod::Squash, MergeMethod::Rebase],
+        default_merge_method: Some(MergeMethod::Squash),
+    }
+}
+
+fn worktree(state: WorktreeState) -> Worktree {
+    Worktree {
+        id: WorktreeId("worktree-1".into()),
+        project_id: project_id(),
+        task_id: Some(task_id()),
+        repository_id: repository_id(),
+        folder: "/work/trees/website-1".into(),
+        branch: "add-form".into(),
+        state,
+        created_at: 1_800_000_000_000,
+    }
+}
+
+fn terminal(state: TerminalState) -> Terminal {
+    Terminal {
+        id: terminal_id(),
+        project_id: Some(project_id()),
+        task_id: None,
+        title: "zsh".into(),
+        folder: "/work/website".into(),
+        columns: 80,
+        rows: 24,
+        state,
+        created_at: 1_800_000_000_000,
+    }
+}
+
+fn plan_limits() -> PlanLimits {
+    PlanLimits {
+        agent_id: AgentId("fake".into()),
+        limits: vec![
+            PlanLimit {
+                kind: PlanLimitKind::Session,
+                scope: None,
+                used_percent: 42.5,
+                resets_at: Some(1_800_000_000_000),
+                period_minutes: Some(300),
+            },
+            PlanLimit {
+                kind: PlanLimitKind::Weekly,
+                scope: Some("Large model".into()),
+                used_percent: 7.25,
+                resets_at: None,
+                period_minutes: None,
+            },
+        ],
+        uses_paid_extra: false,
+        read_at: 1_800_000_000_000,
+    }
+}
+
+fn service(id: ServiceId, state: ServiceState) -> Service {
+    Service {
+        id,
+        state,
+        account: Some("example".into()),
+    }
+}
+
+fn project_changes() -> Vec<Change> {
+    vec![
+        Change::Project(project()),
+        Change::Repository(repository(RepositoryTrust::Undecided)),
+        Change::Task(task(TaskStatus::ReadyToMerge, None)),
+        Change::Task(task(TaskStatus::Done, Some(TaskClosure::Done))),
+        Change::Ticket(ticket()),
+        Change::PullRequest(pull_request(
+            Some(pull_request_details()),
+            Some(MergeProgress::Requested),
+        )),
+        Change::PullRequest(pull_request(
+            None,
+            Some(MergeProgress::Failed(MergeFailure {
+                message: "There are newer commits.".into(),
+            })),
+        )),
+        Change::Worktree(worktree(WorktreeState::Creating)),
+        Change::Worktree(worktree(WorktreeState::Kept(KeptWorktree {
+            message: "One commit is not pushed.".into(),
+        }))),
+        Change::Worktree(worktree(WorktreeState::Failed(WorktreeFailure {
+            message: "The branch exists already.".into(),
+        }))),
+        Change::Worktree(worktree(WorktreeState::Removed)),
+        Change::Terminal(terminal(TerminalState::Exited(TerminalExit {
+            code: Some(1),
+        }))),
+        Change::Terminal(terminal(TerminalState::Lost)),
+        Change::Terminal(terminal(TerminalState::Closed)),
+        Change::PlanLimits(plan_limits()),
+        Change::Service(service(ServiceId::Linear, ServiceState::SignInRejected)),
+        Change::Service(service(
+            ServiceId::GitHub,
+            ServiceState::LimitReached(LimitReached {
+                until: Some(1_800_000_000_000),
+            }),
+        )),
+    ]
 }
 
 fn blocks() -> Vec<Block> {
@@ -284,6 +510,8 @@ fn client_messages() {
             agent_id: AgentId("fake".into()),
             folder: "/work/example".into(),
             title: None,
+            project_id: None,
+            task_id: None,
         }),
         Command::RenameChat(RenameChat {
             chat_id: chat_id(),
@@ -309,6 +537,91 @@ fn client_messages() {
         Command::RemoveDevice(RemoveDevice {
             device_id: DeviceId("device-2".into()),
         }),
+        Command::CreateProject(CreateProject {
+            title: Some("New website".into()),
+            agent_id: AgentId("fake".into()),
+            ticket_id: Some(TicketId("ticket-1".into())),
+            repository_folders: vec!["/work/website".into()],
+        }),
+        Command::EditProject(EditProject {
+            project_id: project_id(),
+            title: None,
+            agent_id: None,
+            pinned: Some(true),
+            archived: None,
+        }),
+        Command::AddRepository(AddRepository {
+            project_id: project_id(),
+            folder: "/work/website".into(),
+        }),
+        Command::RemoveRepository(RemoveRepository {
+            project_id: project_id(),
+            repository_id: repository_id(),
+        }),
+        Command::TrustRepository(TrustRepository {
+            repository_id: repository_id(),
+            trusted: true,
+        }),
+        Command::CreateTask(CreateTask {
+            project_id: project_id(),
+            parent_id: Some(task_id()),
+            title: "Add a form".into(),
+            description: "With **two** fields".into(),
+            ticket_id: None,
+        }),
+        Command::EditTask(EditTask {
+            task_id: task_id(),
+            title: Some("Add two forms".into()),
+            description: None,
+        }),
+        Command::StartTask(StartTask {
+            task_id: task_id(),
+            agent_id: Some(AgentId("fake".into())),
+        }),
+        Command::CloseTask(CloseTask {
+            task_id: task_id(),
+            closed: Some(TaskClosure::Canceled),
+        }),
+        Command::RemoveWorktree(RemoveWorktree {
+            worktree_id: WorktreeId("worktree-1".into()),
+        }),
+        Command::AddPullRequest(AddPullRequest {
+            task_id: task_id(),
+            url: "https://github.com/example/website/pull/12".into(),
+        }),
+        Command::MergePullRequest(MergePullRequest {
+            pull_request_id: PullRequestId("pull-request-1".into()),
+            commit: "0123abcd".into(),
+            method: MergeMethod::Squash,
+        }),
+        Command::OpenTerminal(OpenTerminal {
+            place: TerminalPlace::Folder("/work/website".into()),
+            columns: 80,
+            rows: 24,
+        }),
+        Command::OpenTerminal(OpenTerminal {
+            place: TerminalPlace::Worktree(WorktreeId("worktree-1".into())),
+            columns: 80,
+            rows: 24,
+        }),
+        Command::OpenTerminal(OpenTerminal {
+            place: TerminalPlace::Project(project_id()),
+            columns: 80,
+            rows: 24,
+        }),
+        Command::ResizeTerminal(ResizeTerminal {
+            terminal_id: terminal_id(),
+            columns: 120,
+            rows: 40,
+        }),
+        Command::CloseTerminal(CloseTerminal {
+            terminal_id: terminal_id(),
+        }),
+        Command::ConnectLinear(ConnectLinear {
+            api_key: Secret("example-key".into()),
+        }),
+        Command::DisconnectLinear,
+        Command::UpdateServer,
     ];
     let queries = [
         Query::ChatItems(ChatItemsQuery {
@@ -322,6 +635,10 @@ fn client_messages() {
             limit: 50,
         }),
         Query::Devices,
+        Query::FindTickets(FindTicketsQuery {
+            text: "login".into(),
+            limit: 20,
+        }),
     ];
     let mut messages = vec![
         ClientMessage::Pair(Pair {
@@ -338,6 +655,12 @@ fn client_messages() {
         ClientMessage::Subscribe(Subscribe {
             after: Some(cursor()),
         }),
+        ClientMessage::AttachTerminal(AttachTerminal {
+            terminal_id: terminal_id(),
+            channel: 1,
+            after: Some(4_096),
+        }),
+        ClientMessage::DetachTerminal(DetachTerminal { channel: 1 }),
     ];
     messages.extend(commands.into_iter().enumerate().map(|(n, command)| {
         ClientMessage::Command(CommandCall {
@@ -379,6 +702,7 @@ fn server_messages() {
         Change::Request(request(permission(), RequestState::Withdrawn)),
     ];
     changes.extend(items().into_iter().map(Change::Item));
+    changes.extend(project_changes());
 
     let mut messages = vec![
         ServerMessage::Hello(Hello {
@@ -406,8 +730,21 @@ fn server_messages() {
                 request(permission(), RequestState::Open),
                 request(questions(), RequestState::Open),
             ],
+            projects: vec![project()],
+            repositories: vec![repository(RepositoryTrust::Trusted)],
+            tasks: vec![task(TaskStatus::Working, None)],
+            tickets: vec![ticket()],
+            pull_requests: vec![pull_request(None, None)],
+            worktrees: vec![worktree(WorktreeState::Ready)],
+            terminals: vec![terminal(TerminalState::Running)],
+            plan_limits: vec![plan_limits()],
+            services: vec![service(ServiceId::Linear, ServiceState::Connected)],
         }),
         ServerMessage::CaughtUp,
+        ServerMessage::TerminalDetached(TerminalDetached {
+            channel: 1,
+            reason: DetachReason::Ended,
+        }),
     ];
     messages.extend(changes.into_iter().zip(42..).map(|(change, seq)| {
         ServerMessage::Event(Event {
@@ -422,6 +759,20 @@ fn server_messages() {
             CommandOutcome::ChatCreated(ChatCreated { chat_id: chat_id() }),
             CommandOutcome::MessageSaved(MessageSaved {
                 item_id: ItemId("item-1".into()),
+            }),
+            CommandOutcome::ProjectCreated(ProjectCreated {
+                project_id: project_id(),
+                chat_id: chat_id(),
+            }),
+            CommandOutcome::RepositoryAdded(RepositoryAdded {
+                repository_id: repository_id(),
+            }),
+            CommandOutcome::TaskCreated(TaskCreated { task_id: task_id() }),
+            CommandOutcome::PullRequestAdded(PullRequestAdded {
+                pull_request_id: PullRequestId("pull-request-1".into()),
+            }),
+            CommandOutcome::TerminalOpened(TerminalOpened {
+                terminal_id: terminal_id(),
             }),
             CommandOutcome::Failed(failure()),
         ]
@@ -452,6 +803,9 @@ fn server_messages() {
                     last_used_at: None,
                     is_this_device: true,
                 }],
+            }),
+            QueryOutcome::Tickets(Tickets {
+                tickets: vec![ticket()],
             }),
             QueryOutcome::Failed(failure()),
         ]
@@ -508,4 +862,48 @@ fn sign_in_text_is_fixed() {
         sign_in_text("challenge", "fingerprint", &DeviceId("device-1".into()), 1),
         "skipper-sign-in\nchallenge\nfingerprint\ndevice-1\n1"
     );
+}
+
+#[test]
+fn terminal_frames_are_fixed() {
+    let output = |position, reset, bytes: &[u8]| {
+        TerminalFrame::Output(TerminalOutput {
+            channel: 258,
+            position,
+            reset,
+            bytes: bytes.to_vec(),
+        })
+    };
+    let input = TerminalFrame::Input {
+        channel: 258,
+        bytes: b"ls\n".to_vec(),
+    };
+    // The Swift tests have the same examples.
+    for (frame, bytes) in [
+        (
+            output(259, false, b"\x1b[0m"),
+            &b"\x01\0\0\x01\x02\0\0\0\0\0\0\x01\x03\x1b[0m"[..],
+        ),
+        (output(0, true, b""), b"\x02\0\0\x01\x02\0\0\0\0\0\0\0\0"),
+        (input, b"\x03\0\0\x01\x02ls\n"),
+    ] {
+        assert_eq!(frame.encode(), bytes);
+        assert_eq!(TerminalFrame::decode(bytes), Some(frame));
+    }
+    for bad in [
+        &b""[..],
+        b"\x03\0\0\x01",
+        b"\x01\0\0\x01\x02\0",
+        b"\x04\0\0\x01\x02ls",
+    ] {
+        assert_eq!(TerminalFrame::decode(bad), None);
+    }
+}
+
+#[test]
+fn a_secret_does_not_show_in_logs() {
+    let command = Command::ConnectLinear(ConnectLinear {
+        api_key: Secret("example-key".into()),
+    });
+    assert!(!format!("{command:?}").contains("example-key"));
 }

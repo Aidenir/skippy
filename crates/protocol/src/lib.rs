@@ -12,7 +12,16 @@ mod ids;
 mod item;
 mod message;
 mod pairing;
+mod plan_limits;
+mod project;
+mod pull_request;
 mod request;
+mod service;
+mod task;
+mod terminal;
+mod terminal_frame;
+mod ticket;
+mod worktree;
 
 pub use agent::*;
 pub use chat::*;
@@ -22,7 +31,16 @@ pub use ids::*;
 pub use item::*;
 pub use message::*;
 pub use pairing::*;
+pub use plan_limits::*;
+pub use project::*;
+pub use pull_request::*;
 pub use request::*;
+pub use service::*;
+pub use task::*;
+pub use terminal::*;
+pub use terminal_frame::*;
+pub use ticket::*;
+pub use worktree::*;
 
 /// The newest protocol version this build speaks.
 pub const PROTOCOL_VERSION: u32 = 1;
