@@ -3,9 +3,17 @@
 use serde_json::{Value, json};
 use skipper_protocol::*;
 use skipper_server::codex_driver::CodexDriver;
-use skipper_server::driver::{AgentEvent, Driver, Phase};
+use skipper_server::driver::{AgentEvent, Driver, Phase, Start};
 
 const DRIVER: CodexDriver = CodexDriver { program: None };
+
+fn start(resume: Option<&str>) -> Start {
+    Start {
+        folder: "/work".into(),
+        resume: resume.map(Into::into),
+        ..Start::default()
+    }
+}
 
 fn read(state: &mut Value, lines: &[Value]) -> Vec<AgentEvent> {
     lines
@@ -16,7 +24,7 @@ fn read(state: &mut Value, lines: &[Value]) -> Vec<AgentEvent> {
 
 /// A process that is ready for messages in the thread `main`.
 fn ready() -> Value {
-    let mut state = DRIVER.begin("/work", None).state;
+    let mut state = DRIVER.begin(&start(None)).state;
     let open = json!({ "id": "open", "result": { "thread": { "id": "main" }, "cwd": "/work" } });
     assert_eq!(DRIVER.phase(&state), Phase::Starting);
     assert_eq!(read(&mut state, &[open]), []);
@@ -107,7 +115,7 @@ fn picked(state: &Value, events: &[AgentEvent], option: &str) -> Value {
 
 #[test]
 fn codex_runs_unchanged_on_the_users_plan() {
-    let launch = DRIVER.launch("/work", None);
+    let launch = DRIVER.launch(&start(None));
     assert_eq!(launch.arguments, ["app-server"]);
     for key in ["OPENAI_API_KEY", "CODEX_API_KEY"] {
         assert!(launch.without.contains(&key.to_owned()));
@@ -118,7 +126,7 @@ fn codex_runs_unchanged_on_the_users_plan() {
 #[test]
 fn it_stays_in_the_folder_and_the_user_decides_about_the_rest() {
     for resume in [None, Some("earlier")] {
-        let input = DRIVER.begin("/work", resume).input.unwrap();
+        let input = DRIVER.begin(&start(resume)).input.unwrap();
         let open: Value = serde_json::from_str(input.lines().last().unwrap()).unwrap();
         let params = &open["params"];
         assert_eq!(params["cwd"], "/work");
@@ -149,7 +157,7 @@ fn an_error_ends_the_turn_with_its_reason() {
 
 #[test]
 fn a_start_that_fails_is_told_once_and_ends_the_process() {
-    let mut state = DRIVER.begin("/work", Some("earlier")).state;
+    let mut state = DRIVER.begin(&start(Some("earlier"))).state;
     let error = |id: &str, message: &str| json!({ "id": id, "error": { "message": message } });
     let events = read(
         &mut state,

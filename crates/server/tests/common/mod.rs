@@ -2,6 +2,7 @@
 #![allow(dead_code)] // Each test file uses a part of this.
 
 pub mod model;
+pub mod repository;
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -494,6 +495,11 @@ pub struct App {
     pub results: BTreeMap<CommandId, CommandOutcome>,
     pub answers: Vec<QueryOutcome>,
     pub detached: Vec<TerminalDetached>,
+    pub projects: BTreeMap<ProjectId, Project>,
+    pub repositories: BTreeMap<RepositoryId, Repository>,
+    pub tasks: BTreeMap<TaskId, ProjectTask>,
+    pub worktrees: BTreeMap<WorktreeId, Worktree>,
+    pub pull_requests: BTreeMap<PullRequestId, PullRequest>,
 }
 
 impl App {
@@ -506,6 +512,11 @@ impl App {
                 self.chats = by_id(snapshot.chats, |chat| chat.id.clone());
                 self.turns = by_id(snapshot.running_turns, |turn| turn.id.clone());
                 self.requests = by_id(snapshot.open_requests, |request| request.id.clone());
+                self.projects = by_id(snapshot.projects, |project| project.id.clone());
+                self.repositories = by_id(snapshot.repositories, |one| one.id.clone());
+                self.tasks = by_id(snapshot.tasks, |task| task.id.clone());
+                self.worktrees = by_id(snapshot.worktrees, |worktree| worktree.id.clone());
+                self.pull_requests = by_id(snapshot.pull_requests, |pull| pull.id.clone());
             }
             ServerMessage::Event(event) => {
                 let cursor = self.cursor.as_mut().unwrap();
@@ -550,6 +561,21 @@ impl App {
                     Some(other) => panic!("cannot append to {other:?}"),
                     None => {}
                 }
+            }
+            Change::Project(project) => {
+                self.projects.insert(project.id.clone(), project);
+            }
+            Change::Repository(repository) => {
+                self.repositories.insert(repository.id.clone(), repository);
+            }
+            Change::Task(task) => {
+                self.tasks.insert(task.id.clone(), task);
+            }
+            Change::Worktree(worktree) => {
+                self.worktrees.insert(worktree.id.clone(), worktree);
+            }
+            Change::PullRequest(pull) => {
+                self.pull_requests.insert(pull.id.clone(), pull);
             }
             // No test looks at these yet.
             _ => {}
@@ -659,6 +685,34 @@ impl Client {
             CommandOutcome::ChatCreated(created) => created.chat_id,
             other => panic!("could not create a chat: {other:?}"),
         }
+    }
+
+    pub async fn create_project(
+        &mut self,
+        agent: &str,
+        repository_folders: Vec<String>,
+    ) -> (ProjectId, ChatId) {
+        let create = Command::CreateProject(CreateProject {
+            title: None,
+            agent_id: AgentId(agent.into()),
+            ticket_id: None,
+            repository_folders,
+        });
+        match self.command(create).await {
+            CommandOutcome::ProjectCreated(created) => (created.project_id, created.chat_id),
+            other => panic!("could not create a project: {other:?}"),
+        }
+    }
+
+    /// Waits until the task's worktree is in this state.
+    pub async fn worktree_in(&mut self, task: &TaskId, state: WorktreeState) -> Worktree {
+        let find = |app: &App| {
+            let mut all = app.worktrees.values();
+            all.find(|one| one.task_id.as_ref() == Some(task) && one.state == state)
+                .cloned()
+        };
+        self.until(|app| find(app).is_some()).await;
+        find(&self.app).unwrap()
     }
 
     pub async fn say(&mut self, chat: &ChatId, text: &str) -> ItemId {

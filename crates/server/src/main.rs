@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use semver::Version;
 use skipper_protocol::{DeviceId, PairingLink};
+use skipper_server::agent_tools;
 use skipper_server::background::{self, Service};
 use skipper_server::claude_driver::{self, ClaudeDriver};
 use skipper_server::codex_driver::{self, CodexDriver};
@@ -24,7 +25,8 @@ use skipper_server::listener::{check_address, listen};
 use skipper_server::paths::DataDir;
 use skipper_server::runner::{Runners, Server};
 use skipper_server::store::Store;
-use tokio::net::TcpListener;
+use skipper_server::worktrees::look_after_worktrees;
+use tokio::net::{TcpListener, UnixListener};
 use tokio::signal::unix::{SignalKind, signal};
 use tracing::{error, info, warn};
 use tracing_subscriber::EnvFilter;
@@ -99,6 +101,9 @@ enum Action {
     /// Own one agent. The server starts this by itself.
     #[command(hide = true)]
     Hold { folder: PathBuf },
+    /// Give an agent Skipper's tools. The agent starts this by itself.
+    #[command(hide = true)]
+    Tools { socket: PathBuf },
 }
 
 #[derive(Subcommand)]
@@ -122,6 +127,9 @@ fn main() -> Result<()> {
             .enable_all()
             .build()?
             .block_on(skipper_server::holder::run(folder));
+    }
+    if let Action::Tools { socket } = &arguments.action {
+        return skipper_server::tools_program::run(socket);
     }
     let path = match arguments.data_dir {
         Some(path) => path,
@@ -168,7 +176,7 @@ fn main() -> Result<()> {
             service.remove()
         }
         Action::Linear { action } => linear(&dir, action),
-        Action::Hold { .. } => Ok(()),
+        Action::Hold { .. } | Action::Tools { .. } => Ok(()),
     }
 }
 
@@ -252,8 +260,16 @@ async fn run(
     if let Some(trial) = trial {
         trial.pass().await?;
     }
+    // The data folder's lock is ours, so an old socket belongs to a server that is gone.
+    let tools = server.dir.tools_socket();
+    let _ = std::fs::remove_file(&tools);
+    tokio::spawn(agent_tools::serve(
+        server.clone(),
+        UnixListener::bind(&tools).context("could not listen for agents")?,
+    ));
     server.resume_all()?;
     tokio::spawn(back_up_daily(server.clone()));
+    tokio::spawn(look_after_worktrees(server.clone()));
 
     let mut terminate = signal(SignalKind::terminate())?;
     tokio::select! {

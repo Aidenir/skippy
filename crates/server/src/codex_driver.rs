@@ -12,7 +12,7 @@ use skipper_protocol::{
 };
 
 use crate::codex_output::{Asked, State, read};
-use crate::driver::{AgentEvent, Beginning, Driver, Launch, Phase, RECOVERY_TEXT};
+use crate::driver::{AgentEvent, Beginning, Driver, Launch, Phase, RECOVERY_TEXT, Start};
 use crate::programs::{find_program, path_with, version_output};
 
 /// The version this driver was written for and is tested with.
@@ -93,7 +93,7 @@ impl Driver for CodexDriver {
         }
     }
 
-    fn launch(&self, folder: &str, _resume: Option<&str>) -> Launch {
+    fn launch(&self, start: &Start) -> Launch {
         let program = self.program();
         Launch {
             environment: BTreeMap::from([("PATH".to_owned(), path_with(&program))]),
@@ -103,11 +103,11 @@ impl Driver for CodexDriver {
             without: ["OPENAI_API_KEY", "CODEX_API_KEY"]
                 .map(str::to_owned)
                 .into(),
-            folder: folder.to_owned(),
+            folder: start.folder.clone(),
         }
     }
 
-    fn begin(&self, folder: &str, resume: Option<&str>) -> Beginning {
+    fn begin(&self, start: &Start) -> Beginning {
         let initialize = json!({
             "clientInfo": {
                 "name": "skipper",
@@ -120,7 +120,7 @@ impl Driver for CodexDriver {
         // of that. The user is named as reviewer, because newer versions of Codex would
         // otherwise let a model decide.
         let mut open = json!({
-            "cwd": folder,
+            "cwd": start.folder,
             "sandbox": "workspace-write",
             "approvalPolicy": "on-request",
             "approvalsReviewer": "user",
@@ -130,9 +130,9 @@ impl Driver for CodexDriver {
                 "sandbox_workspace_write.writable_roots": [],
             },
         });
-        let method = match resume {
+        let method = match &start.resume {
             Some(thread) => {
-                open["threadId"] = thread.into();
+                open["threadId"] = thread.as_str().into();
                 open["excludeTurns"] = true.into();
                 "thread/resume"
             }
@@ -144,7 +144,7 @@ impl Driver for CodexDriver {
             call(OPEN, method, &open),
         ];
         Beginning {
-            state: State::new(folder, resume).save(),
+            state: State::new(&start.folder, start.resume.as_deref()).save(),
             input: Some(input.concat()),
         }
     }

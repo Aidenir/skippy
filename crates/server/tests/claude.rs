@@ -6,6 +6,7 @@ mod common;
 use std::path::PathBuf;
 
 use common::model::Model;
+use common::repository::{git, repository};
 use common::{App, Client, TestServer};
 use serde_json::json;
 use skipper_protocol::*;
@@ -388,4 +389,92 @@ fn told(app: &App, text: &str) -> bool {
     items.any(
         |item| matches!(&item.content, ItemContent::Notice(notice) if notice.text.contains(text)),
     )
+}
+
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn a_project_splits_work_over_two_repositories() {
+    let model = Model::start(20).await;
+    let mut server = TestServer::start_with_claude(&model.url);
+    let device = server.pair().await;
+    let mut client = server.connect(&device, App::default()).await;
+    let place = PathBuf::from(server.folder());
+    let folders: Vec<String> = ["website", "server"]
+        .iter()
+        .map(|name| repository(&place, name).to_string_lossy().into_owned())
+        .collect();
+    let (_, chat) = client.create_project("claude", folders.clone()).await;
+    for id in client.app.repositories.keys().cloned().collect::<Vec<_>>() {
+        let trust = TrustRepository {
+            repository_id: id,
+            trusted: true,
+        };
+        client.command(Command::TrustRepository(trust)).await;
+    }
+
+    // What the agent of each task does. None of it should need the user.
+    let work = |name: &str| {
+        let command = |command: &str| tool("Bash", json!({ "command": command }));
+        calls(&[
+            tool(
+                "mcp__skipper__create_worktree",
+                json!({ "repository": name }),
+            ),
+            tool(
+                "Write",
+                json!({ "file_path": format!("{name}/new.txt"), "content": "new\n" }),
+            ),
+            command(&format!("git -C {name} add -A")),
+            command(&format!("cd {name}")),
+            command("git commit -m 'Add a file' && git push -u origin HEAD"),
+            // These are refused without a question.
+            command("git push origin main"),
+            command("gh pr merge 1"),
+            tool(
+                "mcp__skipper__report_progress",
+                json!({ "text": format!("{name} is pushed") }),
+            ),
+        ])
+    };
+    let task = |name: &str| {
+        let input = json!({ "title": format!("Change {name}"), "description": work(name) });
+        tool("mcp__skipper__create_task", input)
+    };
+    let read = format!("{}/README.md", folders[0]);
+    let plan = [
+        tool("Read", json!({ "file_path": read })),
+        task("website"),
+        task("server"),
+    ];
+    client.say(&chat, &calls(&plan)).await;
+    client
+        .until(|app| app.worktrees.len() == 1 || app.open_request().is_some())
+        .await;
+    assert_eq!(client.app.open_request(), None);
+
+    // The server goes away in the middle of it all.
+    server.kill();
+    let app = client.leave();
+    server.restart();
+    let mut client = server.connect(&device, app).await;
+    client
+        .until(|app| {
+            let is_done =
+                |task: &ProjectTask| task.progress.is_some() && task.status == TaskStatus::Paused;
+            app.open_request().is_some()
+                || (app.tasks.len() == 2 && app.tasks.values().all(is_done))
+        })
+        .await;
+    assert_eq!(client.app.open_request(), None);
+    assert_eq!(client.app.worktrees.len(), 2);
+    for worktree in client.app.worktrees.values() {
+        assert_eq!(worktree.state, WorktreeState::Ready);
+        let folder = PathBuf::from(&worktree.folder);
+        let name = folder.file_name().unwrap().to_str().unwrap();
+        let origin = place.join(format!("{name}-origin.git"));
+        let pushed = git(&origin, &["show", &format!("{}:new.txt", worktree.branch)]);
+        assert_eq!(pushed, "new");
+        // The user's own checkout is as it was.
+        assert_eq!(git(&place.join(name), &["status", "--porcelain"]), "");
+    }
 }
