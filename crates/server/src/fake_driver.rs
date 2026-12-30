@@ -9,7 +9,7 @@ use skipper_protocol::{
     RequestContent,
 };
 
-use crate::driver::{AgentEvent, AskOptions, Driver, Launch, Message, Start};
+use crate::driver::{AgentEvent, AskOptions, Driver, Judge, Launch, Message, Start};
 
 /// What the fake agent reads. It writes `AgentEvent`s.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -114,6 +114,15 @@ impl Driver for FakeDriver {
         Some(AskOptions {
             launch: self.launch(&Start::default()),
             input: line(&FakeInput::Options),
+        })
+    }
+
+    fn judge(&self, instructions: &str, message: &str) -> Option<Judge> {
+        let mut launch = self.launch(&Start::default());
+        launch.arguments.push(format!("--judge={instructions}"));
+        Some(Judge {
+            launch,
+            input: message.to_owned(),
         })
     }
 

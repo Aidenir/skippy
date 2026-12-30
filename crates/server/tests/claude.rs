@@ -828,12 +828,19 @@ async fn a_message_can_be_taken_back_from_claude() {
 #[ignore = "needs Claude Code"]
 async fn claude_remembers_what_the_user_allows() {
     let (model, _server, mut client, chat) = begin(0).await;
-    client.say(&chat, "From now on you may merge").await;
+    // A second Claude finds this one unclear, so the user gets a question.
+    let work = |words: &str| {
+        let answer = json!({ "action": "merge", "allowed": true, "words": words });
+        let work = calls(&[tool("mcp__skipper__set_standing_answer", answer)]);
+        format!("{words}\n\n{work}")
+    };
+    client.say(&chat, &work("Merge this one.")).await;
     client.until(|app| app.said().len() == 1).await;
     client.until_idle(&chat).await;
-    let answer = json!({ "action": "merge", "allowed": true, "words": "you may merge" });
-    let work = calls(&[tool("mcp__skipper__set_standing_answer", answer)]);
-    client.say(&chat, &work).await;
+    assert!(client.app.standing_answers.is_empty());
+    assert_eq!(client.app.decisions.len(), 1);
+
+    client.say(&chat, &work("From now on you may merge.")).await;
     client
         .until(|app| app.said().len() == 2 || app.open_request().is_some())
         .await;
