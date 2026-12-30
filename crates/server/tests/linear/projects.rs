@@ -369,6 +369,98 @@ async fn what_changes_in_linear_reaches_the_project() {
 }
 
 #[tokio::test]
+async fn agents_start_what_was_added_later_only_with_a_yes() {
+    let mut setting = Setting::connected().await;
+    let stand_in = setting.stand_in.clone();
+    stand_in.add("top", None);
+    stand_in.add("one", Some("top"));
+    let project = setting.project_from("top").await;
+    setting.task("one").await;
+    for ticket in ["yes", "no", "mine", "allowed"] {
+        stand_in.add(ticket, Some("top"));
+    }
+    setting.restart().await;
+    let mut tasks = Vec::new();
+    for ticket in ["one", "yes", "no", "mine", "allowed"] {
+        tasks.push(setting.task(ticket).await.id);
+    }
+    let [one, yes, no, mine, allowed] = &tasks[..] else {
+        unreachable!()
+    };
+
+    let chat = setting.client.app.projects[&project].chat_id.clone();
+    setting.client.say(&chat, "Hello").await;
+    setting.client.until_idle(&chat).await;
+    let dir = DataDir::open(setting.server.data_dir()).unwrap();
+    let store = Store::open(&dir.database()).unwrap();
+    let key = store.write(|tx| {
+        let session = tx.live_session(&chat)?.unwrap();
+        tx.create_tools_key(&session.id)
+    });
+    let key = key.unwrap();
+    let start = |task: &TaskId| {
+        let arguments = serde_json::json!({ "task": task.0 });
+        use_tool(&dir, &key, "start_task", arguments)
+    };
+    let chats = |task: &TaskId| store.read(|tx| tx.task_chats(task)).unwrap().len();
+    let decision = |app: &App, task: &TaskId| {
+        let mut decisions = app.decisions.values();
+        decisions
+            .find(|decision| decision.task_id.as_ref() == Some(task))
+            .cloned()
+    };
+    let answer = |decision: Decision, option: &str| {
+        Command::AnswerDecision(AnswerDecision {
+            decision_id: decision.id,
+            option_id: option.into(),
+        })
+    };
+
+    // What was there when the user chose the ticket needs no question.
+    assert!(start(one).await.contains("has started"));
+    for task in [yes, no, mine] {
+        assert!(start(task).await.contains("asked the user"));
+        // Asking again does not ask the user again.
+        assert!(start(task).await.contains("asked the user"));
+        assert_eq!(chats(task), 0);
+        let is_asked = |app: &App| decision(app, task).is_some();
+        setting.client.until(is_asked).await;
+    }
+    assert_eq!(setting.client.app.decisions.len(), 3);
+    let asked = decision(&setting.client.app, yes).unwrap();
+    assert_eq!(asked.kind, DecisionKind::RelatedTicket);
+    // Its title is someone else's words.
+    assert!(!asked.text.contains("Title of"));
+    assert_eq!(asked.quote.as_ref().unwrap().text, "Title of yes");
+
+    let outcome = setting.client.command(answer(asked, "yes")).await;
+    assert_eq!(outcome, CommandOutcome::Done);
+    assert_eq!(chats(yes), 1);
+
+    let asked = decision(&setting.client.app, no).unwrap();
+    setting.client.command(answer(asked, "no")).await;
+    assert!(start(no).await.contains("does not want"));
+    assert_eq!(chats(no), 0);
+
+    // The user can start any of them, and then the question is gone.
+    setting.work_on("mine").await;
+    let is_gone = |app: &App| decision(app, mine).unwrap().state == DecisionState::Withdrawn;
+    setting.client.until(is_gone).await;
+    setting.work_on("no").await;
+
+    let allow = Command::SetStandingAnswer(SetStandingAnswer {
+        action: AskedFirst::RelatedTickets,
+        place: AnswerPlace::Project(project),
+        allowed: true,
+    });
+    setting.client.command(allow).await;
+    for ticket in ["one", "yes", "no", "mine"] {
+        setting.finish(ticket).await;
+    }
+    assert!(start(allowed).await.contains("has started"));
+}
+
+#[tokio::test]
 async fn a_second_project_can_use_the_same_ticket() {
     let mut setting = Setting::connected().await;
     setting.stand_in.add("top", None);
