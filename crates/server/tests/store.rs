@@ -1,6 +1,8 @@
 //! What only shows inside the database.
 
 use skipper_protocol::*;
+use skipper_server::driver::AgentEvent;
+use skipper_server::fake_driver::FakeDriver;
 use skipper_server::store::{Store, Tx, new_id};
 
 fn open() -> (tempfile::TempDir, Store) {
@@ -136,5 +138,42 @@ fn a_database_can_be_opened_by_several_at_once() {
         });
         let chats = Store::open(&path).unwrap().read(|tx| tx.snapshot());
         assert_eq!(chats.unwrap().chats.len(), 8);
+    }
+}
+
+#[test]
+fn a_recovery_that_never_starts_is_not_forgotten() {
+    let (_folder, store) = open();
+    for steers in [false, true] {
+        let driver = FakeDriver {
+            program: String::new(),
+            steers,
+        };
+        let status = store
+            .write(|tx| {
+                let chat = chat(tx);
+                tx.put_chat(&chat)?;
+                let (first, _) = tx.create_session(&chat.id, &driver)?;
+                let working = vec![
+                    AgentEvent::Conversation {
+                        resume_id: "conversation".into(),
+                    },
+                    AgentEvent::TurnStarted {
+                        by: TurnStart::Message,
+                    },
+                ];
+                tx.apply(&first, working)?;
+                tx.session_ended(&first, "")?;
+                assert!(tx.needs_agent(&chat.id)?);
+
+                // The server is killed before the new agent is up.
+                let (second, resume) = tx.create_session(&chat.id, &driver)?;
+                assert_eq!(resume.as_deref(), Some("conversation"));
+                assert_eq!(tx.chat_status(&chat.id)?, ChatStatus::Working);
+                tx.session_ended(&second, "")?;
+                tx.chat_status(&chat.id)
+            })
+            .unwrap();
+        assert_eq!(status, ChatStatus::Failed);
     }
 }
