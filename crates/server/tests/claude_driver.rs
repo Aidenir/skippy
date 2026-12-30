@@ -121,6 +121,8 @@ fn claude_code_runs_unchanged_on_the_users_plan() {
         folder: "/work".into(),
         resume: Some("earlier".into()),
         project: None,
+        attachments: "/data/attachments".into(),
+        settings: ChatSettings::default(),
     });
     assert!(launch.arguments.contains(&"--resume=earlier".to_owned()));
     let forbidden = ["--bare", "--dangerously-skip-permissions"];

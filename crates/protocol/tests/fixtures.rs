@@ -59,6 +59,7 @@ fn chat_settings() -> ChatSettings {
         model: Some("large".into()),
         effort: Some("high".into()),
         plan_first: true,
+        fast: true,
     }
 }
 
@@ -1212,6 +1213,7 @@ fn server_messages() {
                     effort_levels: vec!["low".into(), "high".into()],
                     default_effort: Some("low".into()),
                     is_default: true,
+                    supports_fast: true,
                 }],
                 commands: vec![AgentCommand {
                     name: "review".into(),

@@ -8,12 +8,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use skipper_protocol::{
     AgentText, BackgroundShell, ContextUsage, ItemContent, ItemId, Notice, NoticeLevel, Permission,
-    PermissionKind, PermissionOption, Question, QuestionOption, Questions, RequestContent,
-    Subagent, ToolCall, ToolStatus, TurnEndReason, TurnStart, WorkStatus,
+    PermissionKind, PermissionOption, ProposedPlan, Question, QuestionOption, Questions,
+    RequestContent, Subagent, ToolCall, ToolStatus, TurnEndReason, TurnStart, WorkStatus,
 };
 
 use crate::asks_first::{Verdict, check_command, check_file, check_tool, folder_after};
-use crate::claude_driver::{ALLOW, DENY, allow, is_recovery, refuse};
+use crate::claude_driver::{ALLOW, DENY, SETTING, TAKE_BACK, allow, is_recovery, refuse};
 use crate::claude_tools as tools;
 use crate::driver::AgentEvent;
 
@@ -115,7 +115,10 @@ impl State {
                 let id = text_of(&message["command_uuid"]);
                 match message["state"].as_str() {
                     Some("started") if !self.in_turn => self.picked_up.push(id),
-                    Some("started" | "completed" | "cancelled") => {
+                    Some("cancelled") => {
+                        events.push(AgentEvent::MessageReturned { id: ItemId(id) });
+                    }
+                    Some("started" | "completed") => {
                         events.push(AgentEvent::MessageTaken { id: ItemId(id) });
                     }
                     _ => {}
@@ -133,6 +136,19 @@ impl State {
             "control_request" => self.asked(message, events),
             "control_response" => {
                 let id = text_of(&message["response"]["request_id"]);
+                if id.starts_with(SETTING) && message["response"]["subtype"] == "error" {
+                    let error = text_of(&message["response"]["error"]);
+                    events.push(notice(
+                        NoticeLevel::Warning,
+                        format!("Claude Code did not take over a setting: {error}"),
+                    ));
+                }
+                if let Some(taken_back) = id.strip_prefix(TAKE_BACK)
+                    && message["response"]["response"]["cancelled"] != true
+                {
+                    let id = ItemId(taken_back.to_owned());
+                    events.push(AgentEvent::MessageKept { id });
+                }
                 if let Some(asked) = self.requests.remove(&id) {
                     self.set_status(&asked.tool_call, ToolStatus::Running, events);
                 }
@@ -366,6 +382,10 @@ impl State {
     /// Repeats a message Skipper sent, or gives the results of tools.
     fn user(&mut self, message: &Value, events: &mut Vec<AgentEvent>) {
         if message["isReplay"] == true {
+            // Not a message, but what became of a changed setting.
+            if message["local_command_run"].is_object() {
+                return;
+            }
             events.push(AgentEvent::MessageTaken {
                 id: ItemId(text_of(&message["uuid"])),
             });
@@ -497,6 +517,10 @@ impl State {
         };
         let content = if tool == "AskUserQuestion" {
             RequestContent::Questions(questions(&input))
+        } else if tool == "ExitPlanMode" {
+            RequestContent::Plan(ProposedPlan {
+                text: text_of(&input["plan"]),
+            })
         } else {
             RequestContent::Permission(Permission {
                 title: tools::title(&tool, &input, &self.folder),
