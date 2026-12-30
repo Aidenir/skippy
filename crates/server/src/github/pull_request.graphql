@@ -1,0 +1,54 @@
+query ($owner: String!, $name: String!, $number: Int!, $checks: String, $threads: String) {
+  repository(owner: $owner, name: $name) {
+    viewerDefaultMergeMethod
+    mergeCommitAllowed
+    squashMergeAllowed
+    rebaseMergeAllowed
+    pullRequest(number: $number) {
+      title
+      url
+      state
+      isDraft
+      headRefName
+      headRefOid
+      baseRefName
+      mergeable
+      mergeStateStatus
+      reviewDecision
+      reviewRequests { totalCount }
+      latestOpinionatedReviews(first: 100, writersOnly: true) { nodes { state } }
+      reviewThreads(first: 100, after: $threads) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          isResolved
+          path
+          line
+          comments(first: 1) { nodes { author { login } body url } }
+        }
+      }
+      statusCheckRollup {
+        contexts(first: 100, after: $checks) {
+          pageInfo { hasNextPage endCursor }
+          nodes {
+            __typename
+            ... on CheckRun {
+              name
+              status
+              conclusion
+              startedAt
+              url
+              isRequired(pullRequestNumber: $number)
+              checkSuite { status workflowRun { event workflow { name } } }
+            }
+            ... on StatusContext {
+              context
+              state
+              targetUrl
+              isRequired(pullRequestNumber: $number)
+            }
+          }
+        }
+      }
+    }
+  }
+}

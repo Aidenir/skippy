@@ -33,6 +33,22 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 
 The only driver so far is for `skipper-fake-agent`, which acts out what real agents do, without a model. `fake` behaves like Claude: it lets messages wait during a turn, and continues by itself after it was cut off. `fake-steering` behaves like Codex: messages join the turn, and it waits to be told to continue. Both are offered only with `--fake-agent`.
 
+## Pull requests
+
+`crates/server/src/github` follows pull requests and merges them. It is not connected to projects yet.
+
+Everything goes through the user's own `gh`, so Skipper never handles a token. About once a minute it asks GitHub whether a pull request or its checks changed. Those requests do not count towards the user's limit when nothing did. Only after a change does it read the whole pull request, which counts.
+
+Some changes do not show in the free requests, such as a comment that is resolved. So it also reads in full every minute while there are open comments or GitHub is still deciding, and otherwise every ten minutes.
+
+A pull request is ready to merge when GitHub allows it, all checks have passed, also those that are not required, no review stands in the way and no comments are open. Skipper merges only on the user's command, and only the commit the user saw. It refuses when the pull request is not ready, because GitHub lets administrators merge past its rules.
+
+To see what Skipper makes of a real one:
+
+```sh
+cargo run -p skipper-server --example follow-pull-request -- OWNER/NAME NUMBER
+```
+
 ## Data
 
 Everything is in `~/.skipper`, which only the user can read. `--data-dir` picks another folder.

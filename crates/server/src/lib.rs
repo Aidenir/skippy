@@ -6,6 +6,7 @@ pub mod chats;
 pub mod connection;
 pub mod driver;
 pub mod fake_driver;
+pub mod github;
 pub mod holder;
 pub mod identity;
 pub mod link;
