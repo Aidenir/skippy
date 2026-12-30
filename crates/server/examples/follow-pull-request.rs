@@ -7,7 +7,8 @@
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use skipper_server::github::{Followed, Follower, Gh, PullRequestId, Repository};
+use skipper_protocol::GitHubRepository;
+use skipper_server::github::{Address, Followed, Follower, Gh};
 use skipper_server::store::now;
 
 #[tokio::main]
@@ -15,13 +16,11 @@ async fn main() -> Result<()> {
     let mut arguments = std::env::args().skip(1);
     let usage = "give a repository, such as owner/name, and a number";
     let repository = arguments.next().context(usage)?;
-    let (owner, name) = repository.split_once('/').context(usage)?;
     let number = arguments.next().context(usage)?.parse()?;
-    let followed = [Followed::PullRequest(PullRequestId {
-        repository: Repository {
+    let followed = [Followed::PullRequest(Address {
+        repository: GitHubRepository {
             host: "github.com".into(),
-            owner: owner.into(),
-            name: name.into(),
+            name: repository,
         },
         number,
     })];

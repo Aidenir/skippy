@@ -15,6 +15,7 @@ use skipper_server::codex_driver::{self, CodexDriver};
 use skipper_server::download::{self, RELEASES, Releases};
 use skipper_server::driver::Drivers;
 use skipper_server::fake_driver::FakeDriver;
+use skipper_server::github::{self, Gh};
 use skipper_server::identity::Identity;
 use skipper_server::install::{Installer, Outcome, Trial, read_json, write_json};
 use skipper_server::linear::{ENDPOINT, Key, Keys, Linear};
@@ -62,12 +63,26 @@ enum Action {
         /// Offer fake agents, for development. Give the path of skipper-fake-agent.
         #[arg(long)]
         fake_agent: Option<PathBuf>,
+        /// The GitHub whose login apps are shown.
+        #[arg(long, hide = true, default_value = "github.com")]
+        github_host: String,
+        /// How often to look at GitHub.
+        #[arg(long, hide = true, default_value = "60")]
+        github_seconds: u64,
     },
     /// Show a link that pairs one device within five minutes.
     Pair {
         /// Host and port the device should use, if not the first one listened on.
         #[arg(long)]
         address: Option<String>,
+    },
+    /// Show or change which GitHub account this server uses. It starts as the active
+    /// account of gh, and stays the same when gh switches to another one.
+    GithubAccount {
+        /// The name of an account that gh is signed in to.
+        account: Option<String>,
+        #[arg(long, hide = true, default_value = "github.com")]
+        github_host: String,
     },
     /// List the paired devices.
     Devices,
@@ -141,15 +156,40 @@ fn main() -> Result<()> {
             claude,
             codex,
             fake_agent,
-        } => tokio::runtime::Runtime::new()?.block_on(run(
-            dir,
-            listen,
-            name,
-            ClaudeDriver { program: claude },
-            CodexDriver { program: codex },
-            fake_agent,
-        )),
+            github_host,
+            github_seconds,
+        } => {
+            let github = github::Settings {
+                gh: Gh::default(),
+                host: github_host,
+                interval: Duration::from_secs(github_seconds),
+            };
+            tokio::runtime::Runtime::new()?.block_on(run(
+                dir,
+                listen,
+                name,
+                ClaudeDriver { program: claude },
+                CodexDriver { program: codex },
+                fake_agent,
+                github,
+            ))
+        }
         Action::Pair { address } => pair(&dir, address),
+        Action::GithubAccount {
+            account,
+            github_host,
+        } => {
+            let settings = github::Settings {
+                gh: Gh::default(),
+                host: github_host,
+                interval: Duration::ZERO,
+            };
+            let store = Store::open(&dir.database())?;
+            let account = tokio::runtime::Runtime::new()?
+                .block_on(github::choose_account(&store, &settings, account))?;
+            println!("{}", account.as_deref().unwrap_or("none yet"));
+            Ok(())
+        }
         Action::Devices => {
             for device in Store::open(&dir.database())?.read(|tx| tx.devices(None))? {
                 println!("{}  {}", device.id.0, device.name);
@@ -239,6 +279,7 @@ async fn run(
     claude: ClaudeDriver,
     codex: CodexDriver,
     fake_agent: Option<PathBuf>,
+    github: github::Settings,
 ) -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
@@ -265,6 +306,7 @@ async fn run(
     server.resume_all()?;
     tokio::spawn(back_up_daily(server.clone()));
     tokio::spawn(look_after_worktrees(server.clone()));
+    tokio::spawn(github::connect(server.clone(), github));
 
     let mut terminate = signal(SignalKind::terminate())?;
     tokio::select! {
