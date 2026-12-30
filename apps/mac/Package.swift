@@ -12,7 +12,11 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../../swift/SkipperProtocol"),
-        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.2"),
+        // 2.11.2, by its commit, because a tag can be moved. The commit has the checksum of
+        // the program that signs releases.
+        .package(
+            url: "https://github.com/sparkle-project/Sparkle",
+            revision: "436ee087635f9632a2337e3f8ad0d91a6daeff65"),
     ],
     targets: [
         // Connection, pairing and state. No user interface.
