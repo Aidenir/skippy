@@ -67,7 +67,13 @@ async fn answer(
     }
     let request: Value = serde_json::from_slice(&body).ok()?;
     let (asked, results) = latest(&request);
-    *seen.lock().unwrap() = request["messages"].to_string();
+    *seen.lock().unwrap() = json!({
+        "speed": request["speed"],
+        "model": request["model"],
+        "output_config": request["output_config"],
+        "messages": request["messages"],
+    })
+    .to_string();
 
     let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
     stream.write_all(head.as_bytes()).await.ok()?;
@@ -81,7 +87,11 @@ async fn answer(
         .await?;
     // A task's title comes first.
     let list = asked.rsplit("\n\n").next().unwrap_or_default();
-    let calls: Vec<Value> = serde_json::from_str(list).unwrap_or_default();
+    let list = match plan_file(&request) {
+        Some(path) => list.replace("PLAN_FILE", &path),
+        None => list.to_owned(),
+    };
+    let calls: Vec<Value> = serde_json::from_str(&list).unwrap_or_default();
     let stop = if let Some(call) = calls.get(results) {
         events
             .block(
@@ -159,7 +169,9 @@ async fn answer_codex(
     events
         .send(json!({ "type": "response.created", "response": { "id": id } }))
         .await?;
-    let calls: Vec<Value> = serde_json::from_str(&asked).unwrap_or_default();
+    // A task's title comes first.
+    let list = asked.rsplit("\n\n").next().unwrap_or_default();
+    let calls: Vec<Value> = serde_json::from_str(list).unwrap_or_default();
     let item = if let Some(call) = calls.get(results) {
         let id = format!("rs_{number}");
         let thought = json!([{ "type": "summary_text", "text": "Let me see." }]);
@@ -179,6 +191,11 @@ async fn answer_codex(
         let mut item = call.clone();
         item["id"] = format!("fc_{number}").into();
         item["call_id"] = format!("call_{number}").into();
+        // Only Codex knows the number of a shell that it has just started.
+        if let (Some(arguments), Some(shell)) = (item["arguments"].as_str(), running_shell(request))
+        {
+            item["arguments"] = arguments.replace("\"RUNNING\"", &shell).into();
+        }
         item
     } else {
         let id = format!("msg_{number}");
@@ -212,6 +229,12 @@ async fn answer_codex(
             }}}),
         )
         .await
+}
+
+fn running_shell(request: &Value) -> Option<String> {
+    let seen = request["input"].to_string();
+    let (_, after) = seen.rsplit_once("session ID ")?;
+    Some(after.chars().take_while(char::is_ascii_digit).collect())
 }
 
 fn latest_codex(request: &Value) -> (String, usize) {
@@ -262,6 +285,15 @@ impl Events {
         self.send(json!({ "type": "content_block_stop", "index": index }))
             .await
     }
+}
+
+/// Where Claude Code wants the plan, which it says in one of its notes.
+fn plan_file(request: &Value) -> Option<String> {
+    let all = request.to_string();
+    let folder = all.find("/plans/")?;
+    let end = folder + all[folder..].find(".md")? + 3;
+    let start = all[..folder].rfind([' ', '"', '`', '(', '\n'])? + 1;
+    Some(all[start..end].to_owned())
 }
 
 /// The last thing the user said, and how many tool results came after it.

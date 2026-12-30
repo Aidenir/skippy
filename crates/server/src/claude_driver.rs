@@ -2,24 +2,45 @@
 //! in to, unchanged, and never sees or handles that login.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use base64::Engine;
+use base64::prelude::BASE64_STANDARD;
 use serde_json::{Value, json};
 use skipper_protocol::{
-    Agent, AgentAbilities, AgentId, Answer, ItemId, PermissionKind, QuestionAnswer, RequestContent,
+    Agent, AgentAbilities, AgentId, AgentOptions, Answer, ChatSettings, ItemId, PermissionKind,
+    PlanLimit, PlanLimitKind, QuestionAnswer, RequestContent,
 };
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 
 use crate::claude_output::{State, read};
-use crate::driver::{AgentEvent, Driver, Launch, ProjectStart, RECOVERY_TEXT, Start};
+use crate::driver::{
+    AgentEvent, AskOptions, Beginning, Driver, Launch, Message, ProjectStart, RECOVERY_TEXT, Start,
+};
+use crate::plan_limits::{LimitsAnswer, LimitsQuestion, is_used_up};
 use crate::programs::{find_program, version_output};
 
 /// The version this driver was written for and is tested with.
 pub const TESTED_VERSION: &str = "2.1.358";
 
 pub(crate) const ALLOW: &str = "allow";
-pub(crate) const ALLOW_IN_CHAT: &str = "allow-in-chat";
 pub(crate) const DENY: &str = "deny";
+/// How the ids of changes to the settings begin.
+pub(crate) const SETTING: &str = "setting-";
+/// How the ids of requests for a message begin. The message's id follows.
+pub(crate) const TAKE_BACK: &str = "take-back-";
+pub(crate) const OPTIONS: &str = "options";
+
+/// The user's own settings can allow commands, but a rule to ask goes before those.
+/// That rule does not count for commands in Claude's own sandbox, if those are allowed there.
+const ASK_ABOUT: &str = concat!(
+    r#"--settings={"permissions":{"ask":["Bash","Monitor","mcp__*"]},"#,
+    r#""sandbox":{"autoAllowBashIfSandboxed":false}}"#
+);
+
+const LIMITS: &str = "limits";
 
 /// Marks the message that Skipper itself sends after Claude was cut off.
 const RECOVERY_MARK: &str = "5c1bbe50-";
@@ -47,64 +68,10 @@ impl ClaudeDriver {
     }
 }
 
-/// What an agent in a project may do without asking, besides editing files in its folder.
-const ALLOWED_GIT: &[&str] = &[
-    "status",
-    "diff",
-    "log",
-    "show",
-    "add",
-    "commit",
-    "fetch",
-    "push -u origin",
-    "push origin",
-];
-const ALLOWED: &[&str] = &[
-    "mcp__skipper",
-    "Bash(gh pr create *)",
-    "Bash(gh pr view *)",
-    "Bash(gh pr checks *)",
-];
-
-/// Merging is for the user. This stops an agent that forgets that, not one that tries.
-const DENIED_GIT: &[&str] = &[
-    "push --force",
-    "push -f",
-    "push origin main",
-    "push origin master",
-    "push -u origin main",
-    "push -u origin master",
-];
-const DENIED: &[&str] = &["Bash(gh pr merge *)"];
-
-/// The same with and without a folder. A last ` *` also stands for nothing at all.
-fn git_rules(commands: &[&str]) -> impl Iterator<Item = String> {
-    commands.iter().flat_map(|command| {
-        [
-            format!("Bash(git {command} *)"),
-            format!("Bash(git -C * {command} *)"),
-        ]
-    })
-}
-
 fn project_arguments(project: &ProjectStart) -> Vec<String> {
-    let plain = |rules: &[&str]| rules.iter().map(|rule| (*rule).to_owned()).collect();
-    let mut allowed: Vec<String> = plain(ALLOWED);
-    allowed.extend(git_rules(ALLOWED_GIT));
-    let mut denied: Vec<String> = plain(DENIED);
-    denied.extend(git_rules(DENIED_GIT));
-    // Two slashes mean the root of the machine. One would mean the chat's folder.
-    allowed.extend(
-        project
-            .readable
-            .iter()
-            .map(|folder| format!("Read(/{folder}/**)")),
-    );
     vec![
         format!("--append-system-prompt={}", project.instructions),
         format!("--mcp-config={}", project.tools.file),
-        format!("--allowedTools={}", allowed.join(",")),
-        format!("--disallowedTools={}", denied.join(",")),
     ]
 }
 
@@ -112,11 +79,86 @@ fn line(input: &Value) -> String {
     format!("{input}\n")
 }
 
+fn control(id: &str, request: &Value) -> String {
+    line(&json!({ "type": "control_request", "request_id": id, "request": request }))
+}
+
+/// Claude has to ask Skipper before every command, which says yes to nearly all.
+const USUAL_MODE: &str = "acceptEdits";
+
+fn mode(settings: &ChatSettings) -> &'static str {
+    if settings.plan_first {
+        "plan"
+    } else {
+        USUAL_MODE
+    }
+}
+
+/// Tells Claude what differs. All of it works while Claude is running.
+fn settings_input(old: &ChatSettings, new: &ChatSettings, with_mode: bool) -> String {
+    let mut input = String::new();
+    let mut set = |name: &str, request: &Value| {
+        let id = format!("{SETTING}{name}-{}", uuid::Uuid::new_v4());
+        input.push_str(&control(&id, request));
+    };
+    if new.model != old.model {
+        let request = json!({ "subtype": "set_model", "model": new.model });
+        set("model", &request);
+    }
+    if new.effort != old.effort {
+        let settings = json!({ "effortLevel": new.effort });
+        let request = json!({ "subtype": "apply_flag_settings", "settings": settings });
+        set("effort", &request);
+    }
+    // It is paid for separately, so Claude only gets it from here.
+    if new.fast != old.fast {
+        let settings = json!({ "fastMode": new.fast });
+        let request = json!({ "subtype": "apply_flag_settings", "settings": settings });
+        set("fast", &request);
+    }
+    if with_mode && new.plan_first != old.plan_first {
+        let request = json!({ "subtype": "set_permission_mode", "mode": mode(new) });
+        set("mode", &request);
+    }
+    input
+}
+
+/// Claude sees these pictures right away. It has to open other files itself.
+const PICTURES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+/// Larger ones do not fit in a request to the model.
+const MAX_PICTURE_BYTES: u64 = 3_750_000;
+
+fn with_files(message: &Message) -> Value {
+    let mut content = Vec::new();
+    let mut list = String::new();
+    for file in &message.files {
+        let attachment = &file.attachment;
+        let is_picture = PICTURES.contains(&attachment.mime_type.as_str())
+            && attachment.size_bytes <= MAX_PICTURE_BYTES;
+        if is_picture && let Ok(bytes) = std::fs::read(&file.path) {
+            content.push(json!({ "type": "image", "source": {
+                "type": "base64",
+                "media_type": attachment.mime_type,
+                "data": BASE64_STANDARD.encode(bytes),
+            }}));
+        }
+        // Also for pictures, because Claude may want to copy one.
+        list.push_str(&format!("\n- {}: {}", attachment.name, file.path.display()));
+    }
+    let text = format!("{}\n\nThe user attached these files:{list}", message.text);
+    content.push(json!({ "type": "text", "text": text.trim_start() }));
+    content.into()
+}
+
 fn user_message(id: &str, text: &str) -> String {
+    user_content(id, &text.into())
+}
+
+fn user_content(id: &str, content: &Value) -> String {
     line(&json!({
         "type": "user",
         "uuid": id,
-        "message": { "role": "user", "content": text },
+        "message": { "role": "user", "content": content },
         "parent_tool_use_id": null,
     }))
 }
@@ -131,9 +173,9 @@ impl Driver for ClaudeDriver {
                 // A message only joins the turn if Claude uses another tool in it.
                 steer: false,
                 resume: true,
-                attachments: false,
-                edit_waiting: false,
-                plan_first: false,
+                attachments: true,
+                edit_waiting: true,
+                plan_first: true,
             },
         }
     }
@@ -147,12 +189,12 @@ impl Driver for ClaudeDriver {
             "--include-partial-messages",
             "--forward-subagent-text",
             "--replay-user-messages",
-            // Freely in the chat's folder, asking outside it.
-            "--permission-mode=acceptEdits",
             "--permission-prompt-tool=stdio",
+            ASK_ABOUT,
         ]
         .map(str::to_owned)
         .into();
+        arguments.push(format!("--permission-mode={}", mode(&start.settings)));
         if let Some(resume) = &start.resume {
             arguments.push(format!("--resume={resume}"));
         }
@@ -180,8 +222,44 @@ impl Driver for ClaudeDriver {
         read(state, line)
     }
 
-    fn message(&self, _state: &Value, id: &ItemId, text: &str) -> String {
-        user_message(&id.0, text)
+    /// The model and effort go in first, because Claude forgets how to go back to its own
+    /// default when they are given as arguments.
+    fn begin(&self, start: &Start) -> Beginning {
+        let changed = settings_input(&ChatSettings::default(), &start.settings, false);
+        Beginning {
+            state: Value::Null,
+            input: (!changed.is_empty()).then_some(changed),
+        }
+    }
+
+    fn message(&self, _state: &Value, message: &Message) -> String {
+        if message.files.is_empty() {
+            return user_message(&message.id.0, message.text);
+        }
+        user_content(&message.id.0, &with_files(message))
+    }
+
+    fn configure(&self, _state: &Value, old: &ChatSettings, new: &ChatSettings) -> String {
+        settings_input(old, new, true)
+    }
+
+    fn take_back(&self, _state: &Value, id: &ItemId) -> Option<String> {
+        let request = json!({ "subtype": "cancel_async_message", "message_uuid": id.0 });
+        Some(control(&format!("{TAKE_BACK}{}", id.0), &request))
+    }
+
+    fn ask_options(&self) -> Option<AskOptions> {
+        let mut launch = self.launch(&Start::default());
+        // Nothing is said, so there is nothing to keep.
+        launch.arguments.push("--no-session-persistence".to_owned());
+        Some(AskOptions {
+            launch,
+            input: control(OPTIONS, &json!({ "subtype": "initialize" })),
+        })
+    }
+
+    fn read_options(&self, line: &str) -> Option<AgentOptions> {
+        crate::claude_options::read(line)
     }
 
     fn answer(
@@ -200,14 +278,9 @@ impl Driver for ClaudeDriver {
                     .iter()
                     .find(|option| option.id == answer.option_id);
                 match option.map(|option| option.kind) {
-                    Some(PermissionKind::AllowOnce) => {
-                        json!({ "behavior": "allow", "updatedInput": asked.input })
+                    Some(PermissionKind::AllowOnce | PermissionKind::AllowAlways) => {
+                        return allow(key, &asked.input);
                     }
-                    Some(PermissionKind::AllowAlways) => json!({
-                        "behavior": "allow",
-                        "updatedInput": asked.input,
-                        "updatedPermissions": asked.rules,
-                    }),
                     _ => deny(answer.note.as_deref()),
                 }
             }
@@ -227,12 +300,26 @@ impl Driver for ClaudeDriver {
                 input["answers"] = answers.into();
                 json!({ "behavior": "allow", "updatedInput": input })
             }
+            (RequestContent::Plan(_), Answer::Plan(answer)) if answer.approved => json!({
+                "behavior": "allow",
+                "updatedInput": asked.input,
+                "updatedPermissions": [
+                    { "type": "setMode", "mode": USUAL_MODE, "destination": "session" },
+                ],
+            }),
+            (RequestContent::Plan(_), Answer::Plan(answer)) => match answer.note.as_deref() {
+                Some(note) if !note.trim().is_empty() => json!({
+                    "behavior": "deny",
+                    "message": format!("The user wants to change the plan: {note}"),
+                }),
+                _ => json!({
+                    "behavior": "deny",
+                    "message": "The user did not agree to this plan. Ask what to change.",
+                }),
+            },
             _ => deny(None),
         };
-        line(&json!({
-            "type": "control_response",
-            "response": { "subtype": "success", "request_id": key, "response": response },
-        }))
+        respond(key, &response)
     }
 
     fn interrupt(&self, _state: &Value) -> String {
@@ -248,6 +335,55 @@ impl Driver for ClaudeDriver {
         let id = format!("{RECOVERY_MARK}{}", &id[RECOVERY_MARK.len()..]);
         Some(user_message(&id, RECOVERY_TEXT))
     }
+
+    fn limits_question(&self, folder: &Path) -> Option<LimitsQuestion> {
+        let mut launch = self.launch(&Start {
+            folder: folder.to_string_lossy().into_owned(),
+            ..Start::default()
+        });
+        // Without the user's hooks and tool servers, which have no part in this.
+        launch.arguments = [
+            "--print",
+            "--input-format=stream-json",
+            "--output-format=stream-json",
+            "--verbose",
+            "--safe-mode",
+            "--no-session-persistence",
+        ]
+        .map(str::to_owned)
+        .into();
+        // Without `skip_behaviors` it would read through all recent conversations.
+        let request = json!({ "subtype": "get_usage", "skip_behaviors": true });
+        let input = json!({
+            "type": "control_request", "request_id": LIMITS, "request": request,
+        });
+        Some(LimitsQuestion {
+            launch,
+            input: line(&input),
+        })
+    }
+
+    fn read_limits(&self, line: &str) -> Option<Option<LimitsAnswer>> {
+        let message: Value = serde_json::from_str(line).ok()?;
+        let response = &message["response"];
+        (response["request_id"] == LIMITS).then(|| limits(&response["response"]["rate_limits"]))
+    }
+}
+
+fn respond(key: &str, response: &Value) -> String {
+    line(&json!({
+        "type": "control_response",
+        "response": { "subtype": "success", "request_id": key, "response": response },
+    }))
+}
+
+/// Lets a tool run as Claude asked for it.
+pub(crate) fn allow(key: &str, input: &Value) -> String {
+    respond(key, &json!({ "behavior": "allow", "updatedInput": input }))
+}
+
+pub(crate) fn refuse(key: &str, reason: &str) -> String {
+    respond(key, &json!({ "behavior": "deny", "message": reason }))
 }
 
 fn deny(note: Option<&str>) -> Value {
@@ -266,4 +402,40 @@ fn in_words(question: &skipper_protocol::Question, answer: &QuestionAnswer) -> S
         .map(|option| option.label.as_str());
     let text = answer.text.as_deref().filter(|text| !text.is_empty());
     picked.chain(text).collect::<Vec<_>>().join(", ")
+}
+
+/// Claude Code calls this answer experimental, so anything can be missing from it.
+fn limits(answer: &Value) -> Option<LimitsAnswer> {
+    const DAY: u32 = 24 * 60;
+    answer.as_object()?;
+    let limit = |window: &Value, kind, scope: Option<&str>, minutes| {
+        let resets_at = window["resets_at"].as_str();
+        let resets_at = resets_at.and_then(|time| OffsetDateTime::parse(time, &Rfc3339).ok());
+        Some(PlanLimit {
+            kind,
+            scope: scope.map(str::to_owned),
+            used_percent: window["utilization"].as_f64()?,
+            resets_at: resets_at
+                .and_then(|time| u64::try_from(time.unix_timestamp()).ok())
+                .map(|seconds| seconds * 1000),
+            period_minutes: Some(minutes),
+        })
+    };
+    let weekly = |window, scope| limit(window, PlanLimitKind::Weekly, scope, 7 * DAY);
+    let by_model = answer["model_scoped"].as_array().into_iter().flatten();
+    let limits: Vec<PlanLimit> = [
+        limit(&answer["five_hour"], PlanLimitKind::Session, None, 5 * 60),
+        weekly(&answer["seven_day"], None),
+        weekly(&answer["seven_day_opus"], Some("Opus")),
+        weekly(&answer["seven_day_sonnet"], Some("Sonnet")),
+    ]
+    .into_iter()
+    .chain(by_model.map(|model| weekly(model, Some(model["display_name"].as_str()?))))
+    .flatten()
+    .collect();
+    let is_used_up = limits.iter().any(is_used_up);
+    Some(LimitsAnswer {
+        limits,
+        uses_paid_extra: is_used_up && answer["extra_usage"]["is_enabled"] == true,
+    })
 }

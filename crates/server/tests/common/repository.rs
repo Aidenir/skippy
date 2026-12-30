@@ -48,3 +48,19 @@ pub fn repository(place: &Path, name: &str) -> PathBuf {
     git(&folder, &["remote", "set-head", "origin", "main"]);
     folder.canonicalize().unwrap()
 }
+
+/// A checkout named `repo` with a commit that its `origin` does not have yet.
+pub fn unpushed(place: &Path) -> PathBuf {
+    let folder = repository(place, "repo");
+    git(&folder, &["commit", "-q", "--allow-empty", "-m", "More"]);
+    folder
+}
+
+/// Whether the branch on `origin` has everything from the checkout.
+pub fn is_pushed(folder: &Path, branch: &str) -> bool {
+    let pushed = git(
+        folder,
+        &["ls-remote", "origin", &format!("refs/heads/{branch}")],
+    );
+    pushed.starts_with(&git(folder, &["rev-parse", "HEAD"]))
+}

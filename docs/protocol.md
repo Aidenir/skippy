@@ -119,7 +119,7 @@ The user gives one in three ways: with `setStandingAnswer`, by picking a permiss
 
 ## Choices in a chat
 
-An agent's abilities say what its chats can do, and a client hides the rest. `agentOptions` asks for its models, effort levels and commands. They are in the agent's own words and change with its updates, so nothing here lists them. `editChatSettings` replaces all settings of a chat, which count from the next message. New chats begin with the user's defaults for that agent.
+An agent's abilities say what its chats can do, and a client hides the rest. `agentOptions` asks for its models, effort levels and commands. They are in the agent's own words and change with its updates, so nothing here lists them. `editChatSettings` replaces all settings of a chat, which count from the next message. New chats begin with the user's defaults for that agent. `fast` is off unless it is set, and does something only with models that have `supportsFast`. Clients say next to it that it can cost extra: with a Claude subscription, all of it is paid from usage credits.
 
 Files are uploaded in parts before the message that carries them, under a UUID that the client chooses. Their names are only shown. They never decide where the server keeps a file.
 

@@ -1,5 +1,6 @@
 //! One client's connection.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -7,9 +8,9 @@ use anyhow::{Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use skipper_protocol::{
     ClientMessage, Command, CommandCall, CommandOutcome, CommandResult, Cursor, DetachReason,
-    DeviceId, Failure, FailureReason, Folders, Hello, OLDEST_PROTOCOL_VERSION, PROTOCOL_VERSION,
-    Paired, Query, QueryCall, QueryOutcome, QueryResult, Refused, RefusedReason, ServerMessage,
-    SignIn, TerminalDetached, TerminalFrame, Welcome,
+    DeviceId, Failure, FailureReason, Folders, FoundFiles, Hello, OLDEST_PROTOCOL_VERSION,
+    PROTOCOL_VERSION, Paired, Query, QueryCall, QueryOutcome, QueryResult, Refused, RefusedReason,
+    ServerMessage, SignIn, TerminalDetached, TerminalFrame, Welcome,
 };
 use tokio::sync::{OwnedSemaphorePermit, oneshot};
 use tokio::task::JoinSet;
@@ -17,10 +18,10 @@ use tokio_tungstenite::tungstenite::{Bytes, Message};
 use tracing::{error, info};
 
 use crate::access::random_text;
-use crate::folders;
 use crate::listener::Socket;
 use crate::runner::Server;
 use crate::store::Tx;
+use crate::{attachments, file_search, folders};
 
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(30);
 const SEND_TIMEOUT: Duration = Duration::from_secs(30);
@@ -314,6 +315,28 @@ impl SignedIn {
 
     async fn command(&mut self, call: CommandCall) -> Result<Result<(), RefusedReason>> {
         let server = self.connection.server.clone();
+        if let Command::EditMessage(_) | Command::RemoveMessage(_) = call.command {
+            if !server.store.read(|tx| tx.is_paired(&self.device))? {
+                return Ok(Err(RefusedReason::DeviceRemoved));
+            }
+            let device = self.device.clone();
+            let id = call.id.clone();
+            // Like other commands, it is finished even if the app hangs up.
+            let running = tokio::spawn(async move { server.change_waiting(&device, &call).await });
+            self.slow.spawn(async move {
+                let outcome = match running.await.unwrap_or_else(|error| Err(error.into())) {
+                    Ok(Some(outcome)) => outcome,
+                    // The connection notices by itself when its device was removed.
+                    Ok(None) => CommandOutcome::Failed(internal_failure()),
+                    Err(error) => {
+                        error!("a command failed: {error:#}");
+                        CommandOutcome::Failed(internal_failure())
+                    }
+                };
+                ServerMessage::CommandResult(CommandResult { id, outcome })
+            });
+            return Ok(Ok(()));
+        }
         if matches!(
             call.command,
             Command::ConnectLinear(_) | Command::DisconnectLinear
@@ -376,19 +399,36 @@ impl SignedIn {
 
     /// Events sent before the result are in it, and events sent after it are not.
     async fn query(&mut self, call: QueryCall) -> Result<Result<(), RefusedReason>> {
-        if let Query::FindFolders(query) = call.query {
-            let settings = self.connection.server.store.read(|tx| {
-                let is_paired = tx.is_paired(&self.device)?;
-                is_paired.then(|| tx.settings()).transpose()
-            })?;
-            let Some(settings) = settings else {
+        if let Query::AgentOptions(query) = call.query {
+            let server = self.connection.server.clone();
+            if !server.store.read(|tx| tx.is_paired(&self.device))? {
                 return Ok(Err(RefusedReason::DeviceRemoved));
-            };
-            self.slow.spawn_blocking(move || {
-                let folders = folders::find(&query, settings.start_folder.as_deref());
+            }
+            self.slow.spawn(async move {
+                let outcome = server.agent_options(&query).await.unwrap_or_else(|error| {
+                    error!("a query failed: {error:#}");
+                    QueryOutcome::Failed(internal_failure())
+                });
                 ServerMessage::QueryResult(QueryResult {
                     id: call.id,
-                    outcome: QueryOutcome::Folders(Folders { folders }),
+                    outcome,
+                })
+            });
+            return Ok(Ok(()));
+        }
+        if let Query::FindFolders(_) | Query::FindFiles(_) | Query::Attachment(_) = call.query {
+            let server = self.connection.server.clone();
+            if !server.store.read(|tx| tx.is_paired(&self.device))? {
+                return Ok(Err(RefusedReason::DeviceRemoved));
+            }
+            self.slow.spawn_blocking(move || {
+                let outcome = look_on_disk(&server, &call.query).unwrap_or_else(|error| {
+                    error!("a query failed: {error:#}");
+                    QueryOutcome::Failed(internal_failure())
+                });
+                ServerMessage::QueryResult(QueryResult {
+                    id: call.id,
+                    outcome,
                 })
             });
             return Ok(Ok(()));
@@ -468,4 +508,31 @@ fn internal_failure() -> Failure {
         reason: FailureReason::Internal,
         message: "Something went wrong in the server.".into(),
     }
+}
+
+/// Answers a query for which the disk is read, without holding up the database.
+fn look_on_disk(server: &Server, query: &Query) -> Result<QueryOutcome> {
+    Ok(match query {
+        Query::FindFolders(query) => {
+            let settings = server.store.read(|tx| tx.settings())?;
+            let folders = folders::find(query, settings.start_folder.as_deref());
+            QueryOutcome::Folders(Folders { folders })
+        }
+        Query::FindFiles(query) => {
+            let Some(chat) = server.store.read(|tx| tx.chat(&query.chat_id))? else {
+                return Ok(QueryOutcome::Failed(Failure {
+                    reason: FailureReason::NotFound,
+                    message: "That chat does not exist.".into(),
+                }));
+            };
+            let files = file_search::find(query, Path::new(&chat.folder));
+            QueryOutcome::Files(FoundFiles { files })
+        }
+        Query::Attachment(query) => {
+            let id = &query.attachment_id;
+            let attachment = server.store.read(|tx| tx.whole_attachment(id))?;
+            attachments::read_part(query, attachment.as_ref(), &server.dir)?
+        }
+        _ => bail!("this query is answered from the database"),
+    })
 }
