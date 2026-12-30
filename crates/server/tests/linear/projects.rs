@@ -326,7 +326,7 @@ fn start_of(dir: &DataDir, chat: &ChatId) -> ProjectStart {
         let chat = tx.chat(chat)?.unwrap();
         tx.project_start(&chat, &session.id, Path::new("skipper"), dir)
     });
-    start.unwrap().unwrap()
+    start.unwrap()
 }
 
 async fn use_tool(dir: &DataDir, key: &str, tool: &str, arguments: serde_json::Value) -> String {

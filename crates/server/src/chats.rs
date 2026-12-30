@@ -6,16 +6,19 @@ use std::path::Path;
 use anyhow::{Result, bail};
 use rusqlite::params;
 use skipper_protocol::{
-    AgentId, Answer, AnswerRequest, Chat, ChatCreated, ChatId, ChatItems, ChatSettings, ChatStatus,
+    AgentId, Answer, AnswerRequest, Attachment, Chat, ChatCreated, ChatId, ChatItems, ChatStatus,
     Command, CommandCall, CommandId, CommandOutcome, CreateChat, Delivery, DeviceId, Devices,
-    Failure, FailureReason, Item, ItemContent, ItemId, MessageSaved, Query, QueryOutcome,
-    RequestContent, RequestState, SendMessage, Sender, UserMessage,
+    EditChatSettings, Failure, FailureReason, Item, ItemContent, ItemId, MessageSaved,
+    PermissionKind, PlanAnswer, Query, QueryOutcome, RequestContent, RequestState, SendMessage,
+    Sender, UserMessage,
 };
 
+use crate::attachments::MAX_PER_MESSAGE;
 use crate::driver::Drivers;
 use crate::folders::expand;
 use crate::paths::{DataDir, create_private_dir};
 use crate::projects::no_agent;
+use crate::settings::check;
 use crate::store::{Tx, new_id, to_json};
 
 const MAX_ITEMS: u32 = 200;
@@ -91,6 +94,21 @@ impl Tx<'_> {
         Ok(())
     }
 
+    /// Replaces an outcome that was saved before.
+    pub(crate) fn save_outcome(
+        &self,
+        device: &DeviceId,
+        command: &CommandId,
+        outcome: &CommandOutcome,
+    ) -> Result<()> {
+        self.run(
+            "INSERT OR REPLACE INTO commands (device_id, id, at, outcome)
+             VALUES (?1, ?2, ?3, ?4)",
+            params![device.0, command.0, self.now as i64, to_json(outcome)?],
+        )?;
+        Ok(())
+    }
+
     pub fn forget_old_commands(&self) -> Result<()> {
         self.run(
             "DELETE FROM commands WHERE at < ?1",
@@ -123,24 +141,34 @@ impl Tx<'_> {
                     self.edit_chat(&archive.chat_id, |chat| chat.archived = archive.archived)?;
                 Ok((outcome, vec![archive.chat_id.clone()]))
             }
-            Command::SendMessage(send) => {
-                Ok((self.save_message(send)?, vec![send.chat_id.clone()]))
+            Command::SendMessage(send) => Ok((
+                self.save_message(send, drivers)?,
+                vec![send.chat_id.clone()],
+            )),
+            Command::EditChatSettings(edit) => {
+                Ok((self.edit_chat_settings(edit, drivers)?, Vec::new()))
             }
+            Command::SetStandingAnswer(command) => {
+                Ok((self.set_standing_answer(command)?, Vec::new()))
+            }
+            Command::RemoveStandingAnswer(command) => {
+                Ok((self.remove_standing_answer(command)?, Vec::new()))
+            }
+            Command::UploadAttachment(upload) => Ok((self.upload(upload, dir)?, Vec::new())),
             Command::Interrupt(interrupt) => {
                 let outcome = self.interrupt(&interrupt.chat_id, drivers)?;
                 Ok((outcome, vec![interrupt.chat_id.clone()]))
             }
             Command::AnswerRequest(answer) => self.answer_request(answer, drivers),
-            Command::AnswerDecision(command) => Ok((self.answer_decision(command)?, Vec::new())),
-            Command::EditChatSettings(_)
-            | Command::UploadAttachment(_)
-            | Command::EditMessage(_)
+            Command::AnswerDecision(command) => self.answer_decision(command, drivers, dir),
+            // Handled where the server can wait for the agent.
+            Command::EditMessage(_)
             | Command::RemoveMessage(_)
             | Command::SaveFile(_)
-            | Command::SetStandingAnswer(_)
-            | Command::RemoveStandingAnswer(_)
-            | Command::SwitchAgent(_)
-            | Command::ContinueAutomaticWork(_) => Ok((not_yet(), Vec::new())),
+            | Command::SwitchAgent(_) => Ok((not_yet(), Vec::new())),
+            Command::ContinueAutomaticWork(command) => {
+                self.continue_automatic_work(&command.agent_id, drivers, dir)
+            }
             Command::RemoveDevice(remove) => {
                 let outcome = if self.remove_device(&remove.device_id)? {
                     CommandOutcome::Done
@@ -194,12 +222,12 @@ impl Tx<'_> {
         if drivers.find(&create.agent_id).is_none() {
             return Ok(no_agent());
         }
-        if create
-            .settings
-            .as_ref()
-            .is_some_and(|settings| *settings != ChatSettings::default())
-        {
-            return Ok(not_yet());
+        let settings = match &create.settings {
+            Some(settings) => settings.clone(),
+            None => self.default_settings(&create.agent_id)?,
+        };
+        if let Some(refusal) = check(&settings, &create.agent_id, drivers) {
+            return Ok(refusal);
         }
         let folder;
         if let Some(task_id) = &create.task_id {
@@ -237,7 +265,8 @@ impl Tx<'_> {
             ));
         }
         let title = create.title.as_deref().map(short_title).unwrap_or_default();
-        let mut chat = self.new_chat(&title, &create.agent_id, &folder);
+        let mut chat = self.new_chat(&title, &create.agent_id, &folder)?;
+        chat.settings = settings;
         chat.project_id = create.project_id.clone();
         chat.task_id = create.task_id.clone();
         self.put_chat(&chat)?;
@@ -250,22 +279,36 @@ impl Tx<'_> {
     }
 
     /// A chat that is not saved yet, and belongs to no project.
-    pub(crate) fn new_chat(&self, title: &str, agent_id: &AgentId, folder: &str) -> Chat {
-        Chat {
+    pub(crate) fn new_chat(&self, title: &str, agent_id: &AgentId, folder: &str) -> Result<Chat> {
+        Ok(Chat {
             id: ChatId(new_id()),
             project_id: None,
             task_id: None,
             title: title.to_owned(),
             agent_id: agent_id.clone(),
             next_agent_id: None,
-            settings: ChatSettings::default(),
+            settings: self.default_settings(agent_id)?,
             folder: folder.to_owned(),
             status: ChatStatus::Idle,
             archived: false,
             context: None,
             created_at: self.now,
             updated_at: self.now,
+        })
+    }
+
+    fn edit_chat_settings(
+        &self,
+        edit: &EditChatSettings,
+        drivers: &Drivers,
+    ) -> Result<CommandOutcome> {
+        let Some(chat) = self.chat(&edit.chat_id)? else {
+            return Ok(no_chat());
+        };
+        if let Some(refusal) = check(&edit.settings, &chat.agent_id, drivers) {
+            return Ok(refusal);
         }
+        self.edit_chat(&edit.chat_id, |chat| chat.settings = edit.settings.clone())
     }
 
     fn edit_chat(&self, id: &ChatId, edit: impl FnOnce(&mut Chat)) -> Result<CommandOutcome> {
@@ -277,17 +320,30 @@ impl Tx<'_> {
         Ok(CommandOutcome::Done)
     }
 
-    fn save_message(&self, send: &SendMessage) -> Result<CommandOutcome> {
-        if !send.attachments.is_empty() {
-            return Ok(not_yet());
-        }
+    fn save_message(&self, send: &SendMessage, drivers: &Drivers) -> Result<CommandOutcome> {
         let Some(chat) = self.chat(&send.chat_id)? else {
             return Ok(no_chat());
         };
-        if send.text.trim().is_empty() {
+        if send.text.trim().is_empty() && send.attachments.is_empty() {
             return Ok(failed(FailureReason::Invalid, "The message is empty."));
         }
-        let item_id = self.add_user_message(chat, &send.text, Sender::User)?;
+        let agent = drivers.find(&chat.agent_id).map(|driver| driver.agent());
+        if !send.attachments.is_empty() && !agent.is_some_and(|agent| agent.abilities.attachments) {
+            return Ok(not_yet());
+        }
+        if send.attachments.len() > MAX_PER_MESSAGE {
+            return Ok(failed(
+                FailureReason::Invalid,
+                "That is too many files for one message.",
+            ));
+        }
+        let Some(attachments) = self.uploaded(&send.attachments, None)? else {
+            return Ok(failed(
+                FailureReason::NotFound,
+                "A file did not arrive. Attach it again.",
+            ));
+        };
+        let item_id = self.add_user_message(chat, &send.text, attachments, Sender::User)?;
         Ok(CommandOutcome::MessageSaved(MessageSaved { item_id }))
     }
 
@@ -296,6 +352,7 @@ impl Tx<'_> {
         &self,
         mut chat: Chat,
         text: &str,
+        attachments: Vec<Attachment>,
         sender: Sender,
     ) -> Result<ItemId> {
         let item = Item {
@@ -306,21 +363,25 @@ impl Tx<'_> {
             position: self.next_position(&chat.id)?,
             created_at: self.now,
             content: ItemContent::UserMessage(UserMessage {
-                attachments: Vec::new(),
                 text: text.to_owned(),
+                attachments: attachments.clone(),
                 sender,
                 delivery: Delivery::Waiting,
             }),
         };
         self.put_item(&item)?;
         self.run("UPDATE items SET waiting = 1 WHERE id = ?1", [&item.id.0])?;
+        self.attach(&item.id, &attachments)?;
         // The user is here, so the agent gets a fresh chance.
         self.run(
             "UPDATE chats SET failed = 0, losses = 0 WHERE id = ?1",
             [&chat.id.0],
         )?;
         if chat.title.is_empty() {
-            chat.title = short_title(text);
+            chat.title = match (text.trim(), attachments.first()) {
+                ("", Some(first)) => short_title(&first.name),
+                _ => short_title(text),
+            };
             self.name_project(&chat)?;
         }
         chat.archived = false;
@@ -402,6 +463,29 @@ impl Tx<'_> {
             &command.answer,
         );
         self.add_input(&session.id, &input)?;
+        if let Answer::Plan(PlanAnswer { approved: true, .. }) = &command.answer
+            && let Some(mut chat) = self.chat(&request.chat_id)?
+        {
+            // The agent leaves its planning with this answer.
+            chat.settings.plan_first = false;
+            self.put_chat(&chat)?;
+            self.told_plan_approved(&session)?;
+        }
+        if let (RequestContent::Permission(permission), Answer::Permission(answer)) =
+            (&request.content, &command.answer)
+            && let Some(option) = permission
+                .options
+                .iter()
+                .find(|it| it.id == answer.option_id)
+            && let Some(lasting) = &option.lasting
+        {
+            let allowed = matches!(
+                option.kind,
+                PermissionKind::AllowOnce | PermissionKind::AllowAlways
+            );
+            let answer = self.answer_lastingly(lasting, allowed, None)?;
+            self.note_answer(&request.chat_id, &answer)?;
+        }
         request.state = RequestState::Answered(command.answer.clone());
         self.put_request(&request)?;
         self.refresh_status(&request.chat_id)?;
@@ -430,7 +514,7 @@ impl Tx<'_> {
                 }))
             }
             Query::FindTickets(_) => bail!("this query does not run in a transaction"),
-            // The connection answers those about folders and changes, because they are slow.
+            // These read from the disk or from GitHub, not from the database.
             Query::FindFolders(_)
             | Query::FindFiles(_)
             | Query::ListFolder(_)
@@ -486,6 +570,7 @@ fn fits(content: &RequestContent, answer: &Answer) -> bool {
                             .all(|id| question.options.iter().any(|option| option.id == **id))
                 })
         }
+        (RequestContent::Plan(_), Answer::Plan(_)) => true,
         _ => false,
     }
 }

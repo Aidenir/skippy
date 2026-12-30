@@ -22,9 +22,9 @@ use std::time::Duration;
 use clap::Parser;
 use serde::{Deserialize, Serialize};
 use skipper_protocol::{
-    Answer, BackgroundShell, ContextUsage, ItemContent, ItemId, Permission, PermissionKind,
-    PermissionOption, Question, QuestionOption, Questions, RequestContent, Subagent, ToolCall,
-    ToolKind, ToolStatus, TurnEndReason, TurnStart, WorkStatus,
+    AgentCommand, AgentOptions, Answer, BackgroundShell, ContextUsage, ItemContent, ItemId, Model,
+    Permission, PermissionKind, PermissionOption, Question, QuestionOption, Questions,
+    RequestContent, Subagent, ToolCall, ToolKind, ToolStatus, TurnEndReason, TurnStart, WorkStatus,
 };
 use skipper_server::driver::AgentEvent;
 use skipper_server::fake_driver::FakeInput;
@@ -51,6 +51,30 @@ enum Stop {
     Interrupted,
     /// The server closed the input.
     Closed,
+}
+
+fn offer() {
+    let model = |id: &str, name: &str, levels: &[&str]| Model {
+        id: id.into(),
+        name: name.into(),
+        description: None,
+        effort_levels: levels.iter().map(|level| (*level).to_owned()).collect(),
+        default_effort: None,
+        is_default: id == "small",
+        supports_fast: id == "large",
+    };
+    let options = AgentOptions {
+        models: vec![
+            model("small", "Small", &[]),
+            model("large", "Large", &["low", "high"]),
+        ],
+        commands: vec![AgentCommand {
+            name: "count".into(),
+            description: "Counts up to a number".into(),
+            argument_hint: Some("<number>".into()),
+        }],
+    };
+    println!("{}", serde_json::to_string(&options).unwrap_or_default());
 }
 
 struct Agent {
@@ -161,6 +185,8 @@ impl Agent {
         match self.input.recv().map_err(|_| Stop::Closed)? {
             FakeInput::Message { id, text } => self.queue.push_back((id, text)),
             FakeInput::Continue => return self.recover(),
+            FakeInput::Options => offer(),
+            FakeInput::TakeBack { id } => self.give_back(id),
             FakeInput::Answer { .. } | FakeInput::Interrupt => {}
         }
         Ok(())
@@ -205,11 +231,24 @@ impl Agent {
         self.save();
     }
 
+    fn give_back(&mut self, id: ItemId) {
+        let place = self.queue.iter().position(|(queued, _)| *queued == id);
+        say(&match place {
+            Some(place) => {
+                self.queue.remove(place);
+                AgentEvent::MessageReturned { id }
+            }
+            None => AgentEvent::MessageKept { id },
+        });
+    }
+
     /// Handles input during a turn. Returns an answer if one came.
     fn during_turn(&mut self, input: FakeInput) -> Result<Option<(String, Answer)>, Stop> {
         match input {
             FakeInput::Message { id, text } if self.steers => self.take(id, text),
             FakeInput::Message { id, text } => self.queue.push_back((id, text)),
+            FakeInput::Options => offer(),
+            FakeInput::TakeBack { id } => self.give_back(id),
             FakeInput::Interrupt => return Err(Stop::Interrupted),
             FakeInput::Answer { key, answer } => return Ok(Some((key, answer))),
             FakeInput::Continue => {}
@@ -257,6 +296,7 @@ impl Agent {
             parent,
             tool_call,
             content,
+            acts: Vec::new(),
         });
         loop {
             let input = self.input.recv().map_err(|_| Stop::Closed)?;
@@ -268,6 +308,11 @@ impl Agent {
     }
 
     fn work(&mut self, text: &str) -> Result<(), Stop> {
+        if let Some((news, _)) = text.split_once("\n\n")
+            && news.starts_with("(From Skipper:")
+        {
+            self.speak(&[news])?;
+        }
         let has = |word: &str| text.split_whitespace().any(|part| part == word);
         if has("crash") && self.memory.crashes < if has("twice") { 2 } else { 1 } {
             self.memory.crashes += 1;

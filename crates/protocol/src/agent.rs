@@ -43,6 +43,9 @@ pub struct ChatSettings {
     pub effort: Option<String>,
     /// The agent proposes a plan and waits until the user agrees.
     pub plan_first: bool,
+    /// Answers come sooner and cost more. Off when missing. Only for models that support it.
+    #[serde(default)]
+    pub fast: bool,
 }
 
 /// What an agent offers right now, in its own words. It can change with every update of
@@ -67,6 +70,9 @@ pub struct Model {
     pub default_effort: Option<String>,
     /// The agent uses this one when no model is chosen.
     pub is_default: bool,
+    /// Whether `fast` in the chat's settings does something with this model.
+    #[serde(default)]
+    pub supports_fast: bool,
 }
 
 /// A command or skill of the agent. A message that starts with `/` and the name runs it.

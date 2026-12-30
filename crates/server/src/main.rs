@@ -9,6 +9,7 @@ use clap::{Parser, Subcommand};
 use semver::Version;
 use skipper_protocol::{DeviceId, PairingLink};
 use skipper_server::agent_tools;
+use skipper_server::asks_first;
 use skipper_server::background::{self, Service};
 use skipper_server::changes::ReadChanges;
 use skipper_server::claude_driver::{self, ClaudeDriver};
@@ -25,7 +26,9 @@ use skipper_server::linear::{ENDPOINT, Key, Keys, Linear};
 use skipper_server::linear_service::LinearService;
 use skipper_server::link::Holders;
 use skipper_server::listener::{check_address, listen};
+use skipper_server::options::KnownOptions;
 use skipper_server::paths::DataDir;
+use skipper_server::plan_limits;
 use skipper_server::runner::{Runners, Server};
 use skipper_server::setup::look_after_setups;
 use skipper_server::store::Store;
@@ -69,6 +72,9 @@ enum Action {
         /// Offer fake agents, for development. Give the path of skipper-fake-agent.
         #[arg(long)]
         fake_agent: Option<PathBuf>,
+        /// Do not read the limits of the user's plans, for tests.
+        #[arg(long, hide = true)]
+        without_plan_limits: bool,
         /// Another address than Linear's, for development.
         #[arg(long, default_value = ENDPOINT, hide = true)]
         linear_url: String,
@@ -125,7 +131,12 @@ enum Action {
     Hold { folder: PathBuf },
     /// Give an agent Skipper's tools. The agent starts this by itself.
     #[command(hide = true)]
-    Tools { socket: PathBuf },
+    Tools {
+        socket: PathBuf,
+        /// For a chat outside a project.
+        #[arg(long)]
+        quick: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -150,14 +161,15 @@ fn main() -> Result<()> {
             .build()?
             .block_on(skipper_server::holder::run(folder));
     }
-    if let Action::Tools { socket } = &arguments.action {
-        return skipper_server::tools_program::run(socket);
+    if let Action::Tools { socket, quick } = &arguments.action {
+        return skipper_server::tools_program::run(socket, *quick);
     }
     let path = match arguments.data_dir {
         Some(path) => path,
         None => DataDir::default_path()?,
     };
     let dir = DataDir::open(path)?;
+    asks_first::protect(dir.path());
     match arguments.action {
         Action::Run {
             listen,
@@ -168,6 +180,7 @@ fn main() -> Result<()> {
             linear_url,
             github_host,
             github_seconds,
+            without_plan_limits,
         } => {
             let github = github::Settings {
                 gh: Gh::default(),
@@ -184,6 +197,7 @@ fn main() -> Result<()> {
                     fake: fake_agent,
                 },
                 linear_url,
+                !without_plan_limits,
                 github,
             ))
         }
@@ -300,6 +314,7 @@ async fn run(
     name: Option<String>,
     agents: Agents,
     linear_url: String,
+    reads_plan_limits: bool,
     github: github::Settings,
 ) -> Result<()> {
     tracing_subscriber::fmt()
@@ -325,7 +340,8 @@ async fn run(
         UnixListener::bind(&tools).context("could not listen for agents")?,
     ));
     server.resume_all()?;
-    tokio::spawn(back_up_daily(server.clone()));
+    tokio::spawn(look_after_data(server.clone()));
+    tokio::spawn(plan_limits::watch(server.clone(), reads_plan_limits));
     tokio::spawn(look_after_worktrees(server.clone()));
     tokio::spawn(look_after_setups(server.clone()));
     tokio::spawn(look_after_web_pages(server.clone()));
@@ -411,6 +427,7 @@ async fn prepare(
         runners: Runners::default(),
         github,
         read_changes: ReadChanges::default(),
+        options: KnownOptions::default(),
     });
     Ok((server, identity, listeners))
 }
@@ -445,12 +462,18 @@ async fn listen_until_failure(
     bail!("the server stopped listening")
 }
 
-async fn back_up_daily(server: Arc<Server>) {
+async fn look_after_data(server: Arc<Server>) {
     let mut hours = tokio::time::interval(Duration::from_secs(60 * 60));
     loop {
         hours.tick().await;
         if let Err(error) = server.store.back_up(&server.dir.backups()) {
             error!("the daily copy of the database failed: {error:#}");
+        }
+        match server.store.write(|tx| tx.forget_old_attachments()) {
+            Ok(old) => old.iter().for_each(|attachment| {
+                let _ = std::fs::remove_file(server.dir.attachment(attachment));
+            }),
+            Err(error) => error!("old files could not be removed: {error:#}"),
         }
     }
 }

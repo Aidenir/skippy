@@ -19,6 +19,7 @@ use crate::holder::{FromHolder, HolderFiles, ToHolder};
 use crate::identity::write_private;
 use crate::linear_service::LinearService;
 use crate::link::{Holders, Link, ending, read_lines};
+use crate::options::KnownOptions;
 use crate::paths::{DataDir, create_private_dir};
 use crate::store::Store;
 
@@ -33,6 +34,7 @@ pub struct Server {
     pub drivers: Drivers,
     pub holders: Holders,
     pub runners: Runners,
+    pub options: KnownOptions,
     pub linear: LinearService,
     pub github: github::Settings,
     pub read_changes: ReadChanges,
@@ -157,7 +159,7 @@ impl Server {
             while self.read_output(session, driver, files, false).await? {}
 
             let (inputs, done) = self.store.write(|tx| {
-                tx.hand_over_messages(session, driver)?;
+                tx.hand_over_messages(session, driver, &self.dir)?;
                 Ok((
                     tx.inputs_after(&session.id, sent)?,
                     driver.phase(&session.driver_state) == Phase::Broken

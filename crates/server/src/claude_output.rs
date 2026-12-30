@@ -2,16 +2,18 @@
 
 use std::collections::BTreeMap;
 use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use skipper_protocol::{
     AgentText, BackgroundShell, ContextUsage, ItemContent, ItemId, Notice, NoticeLevel, Permission,
-    PermissionKind, PermissionOption, Question, QuestionOption, Questions, RequestContent,
-    Subagent, ToolCall, ToolStatus, TurnEndReason, TurnStart, WorkStatus,
+    PermissionKind, PermissionOption, ProposedPlan, Question, QuestionOption, Questions,
+    RequestContent, Subagent, ToolCall, ToolStatus, TurnEndReason, TurnStart, WorkStatus,
 };
 
-use crate::claude_driver::{ALLOW, ALLOW_IN_CHAT, DENY, is_recovery};
+use crate::asks_first::{Verdict, check_command, check_file, check_tool, folder_after};
+use crate::claude_driver::{ALLOW, DENY, SETTING, TAKE_BACK, allow, is_recovery, refuse};
 use crate::claude_tools as tools;
 use crate::driver::AgentEvent;
 
@@ -23,6 +25,10 @@ const MAX_SHELL_OUTPUT: u64 = 64 * 1024;
 #[serde(default)]
 pub struct State {
     folder: String,
+    /// Where Claude's shell is, if a command has moved it since the turn began.
+    shell_folder: Option<String>,
+    /// Where the commands that still run would leave it.
+    moves: BTreeMap<String, String>,
     conversation: String,
     in_turn: bool,
     /// Messages Claude has picked up for a turn that has not begun yet.
@@ -61,7 +67,6 @@ struct OpenTool {
 pub struct Asked {
     pub input: Value,
     /// Given back when the user allows something for the rest of the chat.
-    pub rules: Vec<Value>,
     tool_call: String,
 }
 
@@ -110,7 +115,10 @@ impl State {
                 let id = text_of(&message["command_uuid"]);
                 match message["state"].as_str() {
                     Some("started") if !self.in_turn => self.picked_up.push(id),
-                    Some("started" | "completed" | "cancelled") => {
+                    Some("cancelled") => {
+                        events.push(AgentEvent::MessageReturned { id: ItemId(id) });
+                    }
+                    Some("started" | "completed") => {
                         events.push(AgentEvent::MessageTaken { id: ItemId(id) });
                     }
                     _ => {}
@@ -128,6 +136,19 @@ impl State {
             "control_request" => self.asked(message, events),
             "control_response" => {
                 let id = text_of(&message["response"]["request_id"]);
+                if id.starts_with(SETTING) && message["response"]["subtype"] == "error" {
+                    let error = text_of(&message["response"]["error"]);
+                    events.push(notice(
+                        NoticeLevel::Warning,
+                        format!("Claude Code did not take over a setting: {error}"),
+                    ));
+                }
+                if let Some(taken_back) = id.strip_prefix(TAKE_BACK)
+                    && message["response"]["response"]["cancelled"] != true
+                {
+                    let id = ItemId(taken_back.to_owned());
+                    events.push(AgentEvent::MessageKept { id });
+                }
                 if let Some(asked) = self.requests.remove(&id) {
                     self.set_status(&asked.tool_call, ToolStatus::Running, events);
                 }
@@ -158,6 +179,8 @@ impl State {
             // Comes at the start of every turn.
             "init" => {
                 self.folder = text_of(&message["cwd"]);
+                self.shell_folder = None;
+                self.moves.clear();
                 self.begin_turn(events);
             }
             "compact_boundary" => events.push(notice(
@@ -359,6 +382,10 @@ impl State {
     /// Repeats a message Skipper sent, or gives the results of tools.
     fn user(&mut self, message: &Value, events: &mut Vec<AgentEvent>) {
         if message["isReplay"] == true {
+            // Not a message, but what became of a changed setting.
+            if message["local_command_run"].is_object() {
+                return;
+            }
             events.push(AgentEvent::MessageTaken {
                 id: ItemId(text_of(&message["uuid"])),
             });
@@ -371,6 +398,16 @@ impl State {
                 continue;
             }
             let key = text_of(&result["tool_use_id"]);
+            if let Some(folder) = self.moves.remove(&key) {
+                // Claude's shell stays there, but not after a command that failed, and not
+                // outside the folders that Claude works in.
+                let is_reset = result.to_string().contains("Shell cwd was reset to");
+                if is_reset {
+                    self.shell_folder = None;
+                } else if result["is_error"] != true {
+                    self.shell_folder = Some(folder);
+                }
+            }
             if result["is_error"] == true {
                 self.end_subagent(&key, WorkStatus::Failed, events);
             } else if details["status"] == "completed" {
@@ -465,13 +502,29 @@ impl State {
         let tool = text_of(&request["tool_name"]);
         let input = request["input"].clone();
         let tool_call = text_of(&request["tool_use_id"]);
-        let rules = rules_for_chat(&request["permission_suggestions"]);
+        // Claude asks about more than the user wants to be asked about.
+        let answer = match self.check(&tool, &input, &tool_call, request["agent_id"].is_string()) {
+            Verdict::Ask(acts) => Err(acts),
+            Verdict::Go => Ok(allow(&key, &input)),
+            Verdict::Refuse(reason) => Ok(refuse(&key, reason)),
+        };
+        let acts = match answer {
+            Ok(input) => {
+                events.push(AgentEvent::Send { input });
+                return;
+            }
+            Err(acts) => acts,
+        };
         let content = if tool == "AskUserQuestion" {
             RequestContent::Questions(questions(&input))
+        } else if tool == "ExitPlanMode" {
+            RequestContent::Plan(ProposedPlan {
+                text: text_of(&input["plan"]),
+            })
         } else {
             RequestContent::Permission(Permission {
                 title: tools::title(&tool, &input, &self.folder),
-                options: options(&rules),
+                options: options(),
             })
         };
         self.set_status(&tool_call, ToolStatus::Pending, events);
@@ -481,15 +534,36 @@ impl State {
             parent: subagent.and_then(|id| self.callers.get(id).cloned()),
             tool_call: Some(tool_call.clone()),
             content,
+            acts,
         });
-        self.requests.insert(
-            key,
-            Asked {
-                input,
-                rules,
-                tool_call,
-            },
-        );
+        self.requests.insert(key, Asked { input, tool_call });
+    }
+
+    fn check(&mut self, tool: &str, input: &Value, call: &str, is_subagent: bool) -> Verdict {
+        if ["AskUserQuestion", "ExitPlanMode"].contains(&tool) {
+            return Verdict::Ask(Vec::new());
+        }
+        let start = Path::new(&self.folder);
+        if let Some(command) = input["command"].as_str() {
+            // A subagent's shell always begins in the chat's folder.
+            let moved = self.shell_folder.as_deref().filter(|_| !is_subagent);
+            let folder = moved.map_or(start, Path::new);
+            let verdict = check_command(command, folder);
+            let stays = is_subagent || input["run_in_background"] == true;
+            if !stays && command.contains("cd") {
+                let after = folder_after(command, folder);
+                let after = after.to_string_lossy().into_owned();
+                self.moves.insert(call.to_owned(), after);
+            }
+            verdict
+        } else if tool.starts_with("mcp__") {
+            check_tool(tool, input, start)
+        } else {
+            let path = ["file_path", "notebook_path", "path"]
+                .iter()
+                .find_map(|name| input[name].as_str());
+            path.map_or(Verdict::Go, |path| check_file(path, start))
+        }
     }
 
     fn result(&mut self, message: &Value, events: &mut Vec<AgentEvent>) {
@@ -563,51 +637,17 @@ fn tokens(usage: &Value) -> u64 {
     .sum()
 }
 
-/// The rules Claude Code suggests, kept to this chat instead of the user's settings.
-fn rules_for_chat(suggestions: &Value) -> Vec<Value> {
-    let suggestions = suggestions.as_array().into_iter().flatten();
-    suggestions
-        .filter(|rule| {
-            rule["type"] == "addDirectories"
-                || (rule["type"] == "addRules" && rule["behavior"] == "allow")
-        })
-        .map(|rule| {
-            let mut rule = rule.clone();
-            rule["destination"] = "session".into();
-            rule
-        })
-        .collect()
-}
-
-fn options(rules: &[Value]) -> Vec<PermissionOption> {
-    let option = |id: &str, label: String, kind| PermissionOption {
+fn options() -> Vec<PermissionOption> {
+    let option = |id: &str, label: &str, kind| PermissionOption {
         lasting: None,
         id: id.into(),
-        label,
+        label: label.into(),
         kind,
     };
-    let mut options = vec![option(ALLOW, "Allow".into(), PermissionKind::AllowOnce)];
-    // Says exactly what else it allows, because a rule can cover more than this call.
-    let mut covered = Vec::new();
-    for rule in rules {
-        for folder in rule["directories"].as_array().into_iter().flatten() {
-            covered.push(format!("the folder {}", text_of(folder)));
-        }
-        for allowed in rule["rules"].as_array().into_iter().flatten() {
-            let tool = text_of(&allowed["toolName"]);
-            covered.push(match allowed["ruleContent"].as_str() {
-                Some(content) => format!("{tool} {content}"),
-                None => format!("everything with {tool}"),
-            });
-        }
-    }
-    if !covered.is_empty() {
-        let covered = tools::on_one_line(&covered.join(", "));
-        let label = format!("Always allow in this chat: {covered}");
-        options.push(option(ALLOW_IN_CHAT, label, PermissionKind::AllowAlways));
-    }
-    options.push(option(DENY, "Deny".into(), PermissionKind::RejectOnce));
-    options
+    vec![
+        option(ALLOW, "Allow", PermissionKind::AllowOnce),
+        option(DENY, "Deny", PermissionKind::RejectOnce),
+    ]
 }
 
 fn questions(input: &Value) -> Questions {

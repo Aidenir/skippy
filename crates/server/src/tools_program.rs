@@ -18,7 +18,7 @@ use crate::agent_tools::{KEY_VARIABLE, ToolCall, ToolResult, definitions};
 const PATIENCE: Duration = Duration::from_secs(10 * 60);
 const PAUSE: Duration = Duration::from_millis(250);
 
-pub fn run(socket: &Path) -> Result<()> {
+pub fn run(socket: &Path, is_quick: bool) -> Result<()> {
     let key = std::env::var(KEY_VARIABLE).context("the key is missing")?;
     for line in std::io::stdin().lock().lines() {
         let Ok(message) = serde_json::from_str::<Value>(&line?) else {
@@ -32,7 +32,7 @@ pub fn run(socket: &Path) -> Result<()> {
         match method {
             "initialize" => reply(&id, &welcome(parameters)),
             "ping" => reply(&id, &json!({})),
-            "tools/list" => reply(&id, &json!({ "tools": definitions() })),
+            "tools/list" => reply(&id, &json!({ "tools": definitions(is_quick) })),
             "tools/call" => {
                 let call = ToolCall {
                     key: key.clone(),
