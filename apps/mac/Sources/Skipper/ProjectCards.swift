@@ -45,13 +45,17 @@ struct PullRequestCard: View {
 
     var body: some View {
         CardBox {
-            if showsTask, let task = pullRequest.taskId.flatMap({ model.session?.overview.tasks[$0] }) {
+            let task = showsTask
+                ? pullRequest.taskId.flatMap { model.session?.overview.tasks[$0] } : nil
+            if let task {
                 Button(task.title) { model.open(task) }
                     .buttonStyle(.link)
                     .font(.system(size: 12))
             }
-            Text(pullRequest.title).font(.system(size: 13, weight: .semibold))
-                .fixedSize(horizontal: false, vertical: true)
+            if task?.title != pullRequest.title {
+                Text(pullRequest.title).font(.system(size: 13, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack(spacing: 6) {
                 WebLink(text: "#\(pullRequest.number)", url: pullRequest.url)
                 Text("in \(pullRequest.repository.name)").foregroundStyle(Theme.muted)

@@ -30,7 +30,8 @@ private func pullRequest(
         repository: GitHubRepository(host: "github.com", name: "example/shop"), number: number,
         url: "https://github.com/example/shop/pull/\(number)",
         details: PullRequestDetails(
-            title: "Title", state: state, draft: false, outsider: nil, branch: "a", targetBranch: "main",
+            title: "Title", state: state, draft: false, outsider: nil, branch: "a",
+            targetBranch: "main",
             commit: "abc",
             checks: checks.map { Check(name: "Tests", status: $0, url: nil, required: true) },
             openComments: [], blockers: blockers, mergeMethods: [.squash],

@@ -244,7 +244,8 @@ extension FakeServer {
                 repository: place, number: number,
                 url: "https://\(place.host)/\(place.name)/pull/\(number)",
                 details: PullRequestDetails(
-                    title: task.title, state: state, draft: false, outsider: nil, branch: "task-\(number)",
+                    title: task.title, state: state, draft: false, outsider: nil,
+                    branch: "task-\(number)",
                     targetBranch: "main", commit: "abc\(number)", checks: checks,
                     openComments: [], blockers: blockers, mergeMethods: [.squash, .merge],
                     defaultMergeMethod: .squash), problem: nil, merge: nil, fix: nil, outsideMerge: nil,
@@ -342,8 +343,8 @@ extension PullRequest {
 extension PullRequestDetails {
     fileprivate func with(state: PullRequestState) -> PullRequestDetails {
         PullRequestDetails(
-            title: title, state: state, draft: draft, outsider: nil, branch: branch, targetBranch: targetBranch,
-            commit: commit, checks: checks, openComments: openComments, blockers: blockers,
+            title: title, state: state, draft: draft, outsider: outsider, branch: branch,
+            targetBranch: targetBranch, commit: commit, checks: checks, openComments: openComments, blockers: blockers,
             mergeMethods: mergeMethods, defaultMergeMethod: defaultMergeMethod)
     }
 }
