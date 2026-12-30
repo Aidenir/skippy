@@ -121,8 +121,8 @@ pub async fn choose_account(
     let Some(account) = account else {
         return store.read(|tx| tx.meta(ACCOUNT));
     };
-    if settings.gh.has_outside_token() {
-        bail!("GH_TOKEN or GITHUB_TOKEN is set, and that decides the account");
+    if settings.gh.has_outside_token(&settings.host) {
+        bail!("a token for GitHub is set in the environment, and that decides the account");
     }
     let gh = Gh {
         login: Some(Login {

@@ -170,7 +170,7 @@ impl Gh {
         command.args(arguments);
         let login = self.login.as_ref().filter(|login| login.host == host);
         if let Some(login) = login
-            && !self.has_outside_token()
+            && !self.has_outside_token(host)
         {
             let token = self.token(login).await?;
             // `gh` looks at the second one for a company's own GitHub.
@@ -201,14 +201,14 @@ impl Gh {
         }
     }
 
-    /// Whether the server was started with a token. It belongs to one account already.
-    pub(super) fn has_outside_token(&self) -> bool {
-        let names = [
-            "GH_TOKEN",
-            "GITHUB_TOKEN",
-            "GH_ENTERPRISE_TOKEN",
-            "GITHUB_ENTERPRISE_TOKEN",
-        ];
+    /// Whether the server was started with a token that `gh` uses for this GitHub. It
+    /// belongs to one account already.
+    pub(super) fn has_outside_token(&self, host: &str) -> bool {
+        let names = if is_company_server(host) {
+            ["GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"]
+        } else {
+            ["GH_TOKEN", "GITHUB_TOKEN"]
+        };
         names.iter().any(|name| {
             let own = self.environment.iter().find(|(own, _)| own == name);
             let value = own.map(|(_, value)| value.clone());
@@ -233,6 +233,11 @@ impl Gh {
             .kill_on_drop(true);
         command
     }
+}
+
+/// `gh` keeps separate tokens for GitHub itself and for servers that companies run.
+fn is_company_server(host: &str) -> bool {
+    !matches!(host, "github.com" | "github.localhost") && !host.ends_with(".ghe.com")
 }
 
 async fn run(mut command: Command, body: Option<&Value>) -> Result<Output, Problem> {
@@ -326,6 +331,39 @@ impl Response {
         // The clocks may differ, so a time in the past is no reason to rush.
         Problem::Limited {
             until: until.max(now + LIMIT_WAIT_MS),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_token_for_another_github_does_not_decide_the_account() {
+        let names = [
+            "GH_TOKEN",
+            "GITHUB_TOKEN",
+            "GH_ENTERPRISE_TOKEN",
+            "GITHUB_ENTERPRISE_TOKEN",
+        ];
+        for (given, here, at_a_company) in [
+            ("GH_TOKEN", true, false),
+            ("GITHUB_TOKEN", true, false),
+            ("GH_ENTERPRISE_TOKEN", false, true),
+            ("GITHUB_ENTERPRISE_TOKEN", false, true),
+        ] {
+            let value = |name| if name == given { "example" } else { "" };
+            let gh = Gh {
+                environment: names
+                    .map(|name| (name.to_owned(), value(name).into()))
+                    .into(),
+                ..Gh::default()
+            };
+            assert_eq!(gh.has_outside_token("github.com"), here, "{given}");
+            assert_eq!(gh.has_outside_token("example.ghe.com"), here, "{given}");
+            let company = gh.has_outside_token("github.example.com");
+            assert_eq!(company, at_a_company, "{given}");
         }
     }
 }
