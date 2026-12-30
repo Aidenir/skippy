@@ -12,7 +12,9 @@ use tokio::sync::Notify;
 use tracing::{error, info};
 
 use crate::agent_events::Session;
+use crate::changes::ReadChanges;
 use crate::driver::{Driver, Drivers, Phase};
+use crate::github;
 use crate::holder::{FromHolder, HolderFiles, ToHolder};
 use crate::identity::write_private;
 use crate::linear_service::LinearService;
@@ -34,6 +36,8 @@ pub struct Server {
     pub runners: Runners,
     pub options: KnownOptions,
     pub linear: LinearService,
+    pub github: github::Settings,
+    pub read_changes: ReadChanges,
 }
 
 #[derive(Default)]
@@ -211,8 +215,11 @@ impl Server {
         let events = lines
             .iter()
             .flat_map(|line| driver.read(&mut next.driver_state, line))
-            .collect();
-        self.store.write(|tx| tx.apply(&next, events, &self.dir))?;
+            .collect::<Vec<_>>();
+        self.store.write(|tx| {
+            let events = tx.let_through(&next, driver, events)?;
+            tx.apply(&next, events, &self.dir)
+        })?;
         *session = next;
         Ok(true)
     }

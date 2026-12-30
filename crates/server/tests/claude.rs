@@ -5,11 +5,13 @@ mod common;
 
 use std::path::PathBuf;
 
+use common::agent_tools::{call_tool, tools_key};
 use common::model::Model;
 use common::repository::{git, is_pushed, repository, unpushed};
 use common::{App, Client, TestServer, tool_server};
 use serde_json::json;
 use skipper_protocol::*;
+use skipper_server::agent_tools;
 use skipper_server::claude_driver::ClaudeDriver;
 use skipper_server::driver::Driver;
 use skipper_server::plan_limits::ask;
@@ -785,18 +787,34 @@ async fn a_message_can_be_taken_back_from_claude() {
 #[tokio::test]
 #[ignore = "needs Claude Code"]
 async fn claude_remembers_what_the_user_allows() {
-    let (model, _server, mut client, chat) = begin(0).await;
-    client.say(&chat, "From now on you may merge").await;
+    let (model, server, mut client, chat) = begin(0).await;
+    // This could be pasted, so the user gets a question.
+    let work = |words: &str| {
+        let answer = json!({ "action": "merge", "allowed": true, "words": words });
+        let work = calls(&[tool("mcp__skipper__set_standing_answer", answer)]);
+        format!("{words}\n\n{work}")
+    };
+    client.say(&chat, &work("Merge this one.")).await;
     client.until(|app| app.said().len() == 1).await;
     client.until_idle(&chat).await;
-    let answer = json!({ "action": "merge", "allowed": true, "words": "you may merge" });
-    let work = calls(&[tool("mcp__skipper__set_standing_answer", answer)]);
-    client.say(&chat, &work).await;
-    client
-        .until(|app| app.said().len() == 2 || app.open_request().is_some())
-        .await;
+    assert!(client.app.standing_answers.is_empty());
+    assert_eq!(client.app.decisions.len(), 1);
+
+    // Typed by hand, it gets a look from the second Claude. The call cannot be in the message
+    // then, so it comes from here.
+    let words = "From now on you may merge.";
+    client.say(&chat, words).await;
+    client.until(|app| app.said().len() == 2).await;
     client.until_idle(&chat).await;
-    assert_eq!(client.app.open_request(), None);
+    let call = agent_tools::ToolCall {
+        key: tools_key(&server, &chat),
+        id: "from-the-test".into(),
+        tool: "set_standing_answer".into(),
+        arguments: json!({ "action": "merge", "allowed": true, "words": words }),
+    };
+    let told = call_tool(&server, &call).await;
+    assert!(!told.is_error, "{}", told.text);
+    client.until(|app| !app.standing_answers.is_empty()).await;
     let [answer] = client.app.standing_answers.as_slice() else {
         panic!("{:?}", client.app.standing_answers);
     };

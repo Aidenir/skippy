@@ -1,6 +1,7 @@
 //! Runs the real server with the real fake agent, and talks to it like an app does.
 #![allow(dead_code)] // Each test file uses a part of this.
 
+pub mod agent_tools;
 pub mod model;
 pub mod repository;
 

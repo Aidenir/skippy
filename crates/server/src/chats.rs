@@ -514,7 +514,7 @@ impl Tx<'_> {
                 }))
             }
             Query::FindTickets(_) => bail!("this query does not run in a transaction"),
-            // These read from the disk, not from the database.
+            // These read from the disk or from GitHub, not from the database.
             Query::FindFolders(_)
             | Query::FindFiles(_)
             | Query::ListFolder(_)

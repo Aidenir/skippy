@@ -74,6 +74,12 @@ pub trait Driver: Send + Sync {
         None
     }
 
+    /// How to ask a small, fast model about one message. It gets no tools and nothing else to
+    /// see, and writes its answer as plain text. Without this, Skipper asks the user.
+    fn judge(&self, _instructions: &str, _message: &str) -> Option<Judge> {
+        None
+    }
+
     /// The input that answers a request. `key` is the agent's own name for it.
     fn answer(&self, state: &Value, key: &str, content: &RequestContent, answer: &Answer)
     -> String;
@@ -143,6 +149,14 @@ pub struct SentFile {
     pub attachment: Attachment,
     /// Where the agent can read it.
     pub path: PathBuf,
+}
+
+#[derive(Debug, Clone)]
+pub struct Judge {
+    /// Its folder is ignored.
+    pub launch: Launch,
+    /// All of its input, which ends after this.
+    pub input: String,
 }
 
 #[derive(Debug, Clone)]
