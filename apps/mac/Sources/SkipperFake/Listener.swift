@@ -16,8 +16,8 @@ public final class Listener: Sendable {
         server = FakeServer(name: name, fingerprint: fingerprint(of: certificate), pace: pace)
 
         let tls = NWProtocolTLS.Options()
-        guard let identity = sec_identity_create(identity) else { throw FakeServerError.identity }
-        sec_protocol_options_set_local_identity(tls.securityProtocolOptions, identity)
+        guard let localIdentity = sec_identity_create(identity) else { throw FakeServerError.identity }
+        sec_protocol_options_set_local_identity(tls.securityProtocolOptions, localIdentity)
 
         let webSocket = NWProtocolWebSocket.Options()
         webSocket.autoReplyPing = true

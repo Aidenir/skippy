@@ -60,6 +60,6 @@ extension Timestamp {
     public var date: Date { Date(timeIntervalSince1970: Double(self) / 1000) }
 
     public init(_ date: Date) {
-        self = UInt64(max(0, date.timeIntervalSince1970 * 1000))
+        self = UInt64(Swift.max(0, date.timeIntervalSince1970 * 1000))
     }
 }

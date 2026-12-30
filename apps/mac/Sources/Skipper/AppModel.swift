@@ -185,9 +185,9 @@ final class AppModel {
     }
 
     private func reconnectOnWake() {
-        let wakes = NSWorkspace.shared.notificationCenter.notifications(
-            named: NSWorkspace.didWakeNotification)
         Task { [weak self] in
+            let wakes = NSWorkspace.shared.notificationCenter.notifications(
+                named: NSWorkspace.didWakeNotification)
             for await _ in wakes.map({ _ in () }) {
                 self?.sessions.forEach { $0.retryNow() }
             }

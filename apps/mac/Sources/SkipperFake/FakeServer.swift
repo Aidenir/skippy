@@ -300,7 +300,7 @@ public actor FakeServer {
         try? await Task.sleep(for: pace * 10)
         if Task.isCancelled { return }
         set(item.with(content: call(.succeeded)))
-        await type(
+        await write(
             """
             You wrote: “\(text)”
 
@@ -315,12 +315,12 @@ public actor FakeServer {
         else { return setStatus(.idle, of: chatId) }
         setStatus(.working, of: chatId)
         work[chatId] = Task {
-            await type("Thanks, I’ll go on with that.", in: turn)
+            await write("Thanks, I’ll go on with that.", in: turn)
             finish(turn)
         }
     }
 
-    private func type(_ text: String, in turn: Turn) async {
+    private func write(_ text: String, in turn: Turn) async {
         let item = addItem(
             to: turn.chatId, turnId: turn.id,
             .agentMessage(AgentText(text: "", attachments: [], complete: false)))
