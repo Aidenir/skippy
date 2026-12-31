@@ -70,6 +70,13 @@ struct PullRequestCard: View {
                 ForEach(pullRequest.reasonsToWait.dropFirst(), id: \.self) {
                     Text($0.asSentence).foregroundStyle(Theme.muted)
                 }
+                if let fix = pullRequest.fix, pullRequest.isOpen {
+                    HStack(spacing: 6) {
+                        if fix.state == .working { StatusIcon(mark: .working, size: 12) }
+                        Text(fix.summary)
+                    }
+                    .foregroundStyle(fix.state == .needsYou ? Theme.blue : Theme.muted)
+                }
                 if let checks = pullRequest.details?.checksSummary, pullRequest.isOpen {
                     Text(checks).foregroundStyle(Theme.muted)
                 }

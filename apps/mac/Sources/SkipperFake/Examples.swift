@@ -144,7 +144,8 @@ extension FakeServer {
         }
         func open(
             _ number: UInt32, for taskId: TaskId, checks: [CheckStatus],
-            blockers: [MergeBlocker] = [], state: PullRequestState = .open
+            blockers: [MergeBlocker] = [], state: PullRequestState = .open,
+            fix: AutomaticFix? = nil
         ) {
             guard let task = tasks[taskId],
                 let shop = repositories[repository(at: "/work/shop")]
@@ -154,7 +155,7 @@ extension FakeServer {
                 number: number, for: task, in: shop,
                 checks: zip(names, checks).map {
                     Check(name: $0, status: $1, url: nil, required: true)
-                }, blockers: blockers, state: state)
+                }, blockers: blockers, state: state, fix: fix)
         }
         let balance = addTask("Keep a balance per card", in: projectId, ticketId: "ticket-41")
         start(balance, with: "codex")
@@ -164,7 +165,10 @@ extension FakeServer {
         start(pay, with: "claude")
         open(
             32, for: pay, checks: [.passed, .passed, .failed],
-            blockers: [.checksFailed, .reviewNeeded])
+            blockers: [.checksFailed, .reviewNeeded],
+            fix: AutomaticFix(
+                state: .working, problems: [.check(FailedCheck(name: "Tests", url: nil))],
+                attempt: 1, maxAttempts: 3, chatId: nil))
 
         let show = addTask(
             "Show the balance in the account", in: projectId, ticketId: "ticket-43",

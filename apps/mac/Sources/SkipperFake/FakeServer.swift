@@ -180,7 +180,7 @@ public actor FakeServer {
                         cursor: Cursor(logId: logId, seq: seq), chats: Array(chats.values),
                         runningTurns: turns.values.filter { $0.end == nil },
                         openRequests: requests.values.filter { $0.state == .open },
-                        openDecisions: decisions.values.filter { $0.state == .open }, runningWork: [], projects: Array(projects.values),
+                        openDecisions: decisions.values.filter { $0.state == .open }, runningWork: items.values.joined().filter(\.isRunningWork), projects: Array(projects.values),
                         repositories: Array(repositories.values), tasks: Array(tasks.values),
                         tickets: Array(tickets.values),
                         pullRequests: Array(pullRequests.values), worktrees: [], terminals: [],

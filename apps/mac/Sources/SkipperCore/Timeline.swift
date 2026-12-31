@@ -213,17 +213,6 @@ extension Timeline {
         }
         return nil
     }
-
-    /// Subagents and shells that are running now.
-    public var running: [Item] {
-        items.filter { item in
-            switch item.content {
-            case .subagent(let subagent): subagent.status == .running
-            case .shell(let shell): shell.status == .running
-            default: false
-            }
-        }
-    }
 }
 
 /// Sums up what an agent did, such as "Read 3 files, ran 1 command".

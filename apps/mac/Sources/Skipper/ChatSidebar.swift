@@ -19,7 +19,13 @@ struct ChatSidebar: View {
         task.map { session.overview.pullRequests(of: $0.id) } ?? []
     }
     private var plan: [PlanEntry] { timeline?.plan?.entries ?? [] }
-    private var running: [Item] { timeline?.running ?? [] }
+    /// The project's own chat shows what runs anywhere in the project.
+    private var running: [Item] {
+        if chat.taskId == nil, let projectId = chat.projectId {
+            return session.overview.work(inProject: projectId)
+        }
+        return session.overview.work(inChat: chat.id)
+    }
 
     var hasContent: Bool {
         task != nil || !tasks.isEmpty || !plan.isEmpty || !running.isEmpty
@@ -50,7 +56,9 @@ struct ChatSidebar: View {
                 }
                 if !running.isEmpty {
                     section("Running now", "\(running.count)") {
-                        ForEach(running, id: \.id) { RunningRow(item: $0) }
+                        ForEach(running, id: \.id) { item in
+                            RunningRow(item: item, other: item.chatId == chat.id ? nil : session.overview.chats[item.chatId])
+                        }
                     }
                 }
             }
@@ -149,21 +157,37 @@ private struct PlanRow: View {
 
 private struct RunningRow: View {
     let item: Item
+    /// The chat it runs in, when that is not the one on screen.
+    let other: Chat?
+    @Environment(AppModel.self) private var model
 
     var body: some View {
+        if let other {
+            Button { model.destination = .chat(other.id) } label: {
+                row.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help("Open “\(other.name)”")
+        } else {
+            row
+        }
+    }
+
+    @ViewBuilder private var row: some View {
         switch item.content {
         case .subagent(let subagent):
             SideRow(title: subagent.title) {
                 Image(systemName: "person.2").foregroundStyle(Theme.muted)
             } detail: {
-                Text("Subagent").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                Text(other?.name ?? "Subagent")
+                    .font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
             }
         case .shell(let shell):
             SideRow(title: shell.command) {
                 Image(systemName: "terminal").foregroundStyle(Theme.muted)
             } detail: {
                 let last = shell.output.split(separator: "\n").last.map(String.init)
-                Text(last ?? "Shell")
+                Text(other?.name ?? last ?? "Shell")
                     .font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
             }
         default: EmptyView()

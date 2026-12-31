@@ -16,6 +16,8 @@ public struct Overview: Sendable, Equatable {
     public private(set) var planLimits: [AgentId: PlanLimits] = [:]
     public private(set) var services: [ServiceId: Service] = [:]
     public private(set) var standingAnswers: [StandingAnswerId: StandingAnswer] = [:]
+    /// Subagents and shells, in every chat.
+    public private(set) var runningWork: [ItemId: Item] = [:]
     public private(set) var settings = ServerSettings(
         startFolder: nil, defaultAgentId: nil, agentDefaults: [])
 
@@ -40,10 +42,11 @@ public struct Overview: Sendable, Equatable {
         planLimits = byId(snapshot.planLimits, \.agentId)
         services = byId(snapshot.services, \.id)
         standingAnswers = byId(snapshot.standingAnswers, \.id)
+        runningWork = byId(snapshot.runningWork, \.id)
         settings = snapshot.settings
     }
 
-    /// Items and their text belong to a `Timeline` instead.
+    /// Items and their text belong to a `Timeline`, apart from work that is running.
     public mutating func apply(_ change: Change) {
         switch change {
         case .chat(let chat): chats[chat.id] = chat
@@ -64,8 +67,14 @@ public struct Overview: Sendable, Equatable {
         case .settings(let settings): self.settings = settings
         case .standingAnswer(let answer): standingAnswers[answer.id] = answer
         case .standingAnswerRemoved(let gone): standingAnswers[gone.standingAnswerId] = nil
-        // The app does not show these yet, or a `Timeline` does.
-        case .item, .itemRemoved, .textAppended, .terminal, .webPage: break
+        case .item(let item): runningWork[item.id] = item.isRunningWork ? item : nil
+        case .itemRemoved(let gone): runningWork[gone.itemId] = nil
+        case .textAppended(let change):
+            if let item = runningWork[change.itemId] {
+                runningWork[change.itemId] = item.appending(change.text)
+            }
+        // The app does not show these yet.
+        case .terminal, .webPage: break
         }
     }
 
