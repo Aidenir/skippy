@@ -21,6 +21,7 @@ const MAX_ATTACHED: usize = 10;
 const MAX_NAME: usize = 80;
 const MAX_NOTE: usize = 200;
 const MAX_NOTES: usize = 2_000;
+const MAX_LAST_NOTE: usize = 1_500;
 const MAX_LINKS: usize = 5;
 const MAX_LINK: usize = 200;
 
@@ -103,6 +104,36 @@ fn note(text: &str) -> String {
         note.push_str(&format!("\n{link}"));
     }
     note
+}
+
+/// All that Skipper itself said in a message, such as where to push. It leaves out whole
+/// lines when that is too long, because names from others only stand apart in full ones.
+fn full_note(text: &str) -> String {
+    let own: String = pieces(text)
+        .into_iter()
+        .map(|(text, marks)| marks.map_or(text, |_| "(left out)"))
+        .collect();
+    let lines: Vec<&str> = own.lines().filter(|line| !line.trim().is_empty()).collect();
+    let mut left = MAX_LAST_NOTE;
+    let mut fits = |line: &&&str| {
+        let length = line.chars().count() + 1;
+        let fits = length <= left;
+        left = if fits { left - length } else { 0 };
+        fits
+    };
+    // The end says how to finish the work, so it matters more than the middle.
+    let end = lines.iter().rev().take(3).take_while(&mut fits).count();
+    let (before, end) = lines.split_at(lines.len() - end);
+    let start = before.iter().take_while(&mut fits).count();
+    let mut kept = before[..start].to_vec();
+    if start < before.len() {
+        kept.push("[…]");
+    }
+    kept.extend(end);
+    if start == 0 {
+        return note(text);
+    }
+    kept.join("\n")
 }
 
 /// So that a text with several lines still reads as one entry of a list.
@@ -220,7 +251,12 @@ impl Parts {
             let mut told = Vec::new();
             let mut left = MAX_NOTES;
             for (_, message) in notes.iter().rev() {
-                let note = note(message);
+                // The newest can be what the agent was still doing.
+                let note = if told.is_empty() {
+                    full_note(message)
+                } else {
+                    note(message)
+                };
                 let length = note.chars().count();
                 if length > left {
                     break;
@@ -365,8 +401,10 @@ mod tests {
              </comment>\n\nWhen it is done, push.",
             "word ".repeat(200)
         );
+        let older = fix.replace("pull/1", "pull/7");
         let mut parts = parts(&["Make it blue"]);
         parts.asked.insert(0, (Sender::Skipper, ticket));
+        parts.asked.push((Sender::Skipper, older));
         parts.asked.push((Sender::Skipper, fix));
         let text = parts.write("Claude", false);
 
@@ -382,9 +420,28 @@ mod tests {
         let (user, skipper) = rest.split_once("Skipper itself also gave").unwrap();
         assert_eq!(user.trim(), "- Make it blue");
         assert!(skipper.contains("- Pull request https://github.com/a/b/pull/1 needs more work."));
-        assert_eq!(skipper.matches(link).count(), 1);
+        let (older, newest) = skipper.split_once("pull/1 needs").unwrap();
+        assert_eq!(older.matches("pull/7#discussion_r1").count(), 1);
+        assert!(!older.contains("push"));
+        // What to do with the newest is still known.
+        assert!(newest.contains(link) && newest.contains("When it is done, push."));
         for theirs in ["that is fine", "Rename", "Me too"] {
             assert!(!text.contains(theirs), "{theirs}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_long_message_from_skipper_loses_whole_lines() {
+        let names: String = (0..99)
+            .map(|n| format!("- `{n} {}`\n", "x".repeat(90)))
+            .collect();
+        let text = full_note(&format!("Fix this.\n{names}\nDo not answer.\n\nPush it."));
+        assert!(text.chars().count() <= MAX_LAST_NOTE + 10);
+        assert!(text.starts_with("Fix this.\n- `0 "));
+        assert!(text.contains("`\n[…]\n- `98 "), "{text}");
+        assert!(text.ends_with("\nDo not answer.\nPush it."), "{text}");
+        for line in text.lines() {
+            assert!(line.matches('`').count() % 2 == 0, "{line}");
         }
     }
 

@@ -6,7 +6,8 @@ use crate::shell_words::{Simple, Word, plain_commands};
 
 pub const NOT_YET: &str = "You are planning, and the user has not approved a plan yet. Skipper \
     only allows what it knows to change nothing. Look at files and at the repository with simple \
-    commands, and leave the rest for after the approval.";
+    commands, joined with `&&`, `;` or `|` and without loops, conditions or variables of your \
+    own, and leave the rest for after the approval.";
 
 /// Programs that cannot write anywhere, whatever their arguments are.
 const ONLY_LOOK: &[&str] = &[
