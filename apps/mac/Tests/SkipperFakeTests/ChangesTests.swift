@@ -66,6 +66,19 @@ private struct TimedOut: Error {}
         #expect(changes.comments.count == 1)
         #expect(changes.draft == nil)
 
+        // Neither a cancelled change nor an emptied one loses the comment.
+        for text in ["Something else", " "] {
+            changes.edit(try #require(changes.comments.first))
+            #expect(changes.comments.isEmpty)
+            changes.draft?.text = text
+            if text == " " { changes.finishDraft() } else { changes.cancelDraft() }
+            #expect(changes.comments.map(\.text) == ["Why?"])
+        }
+        changes.edit(try #require(changes.comments.first))
+        changes.draft?.text = "Why this?"
+        changes.finishDraft()
+        #expect(changes.comments.map(\.text) == ["Why this?"])
+
         // A closed file has no line to show the comment at, but the comment is still there.
         let comment = try #require(changes.comments.first)
         #expect(changes.line(for: comment) == lines[4])

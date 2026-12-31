@@ -156,6 +156,8 @@ public final class CodeChanges {
     public private(set) var comments: [LineComment] = []
     /// The one that is being written.
     public var draft: LineComment?
+    /// The comment that the draft changes, as it was before.
+    @ObservationIgnored private var original: LineComment?
 
     /// An answer to an older question does not replace a newer one.
     @ObservationIgnored private var round = 0
@@ -254,15 +256,22 @@ public final class CodeChanges {
     /// Adds what was written to the comments. Without text, there is nothing to add.
     public func finishDraft() {
         guard var done = draft else { return }
-        draft = nil
         done.text = done.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !done.text.isEmpty { comments.append(done) }
+        guard !done.text.isEmpty else { return cancelDraft() }
+        (draft, original) = (nil, nil)
+        comments.append(done)
+    }
+
+    /// A comment that was there before stays as it was.
+    public func cancelDraft() {
+        if let original { comments.append(original) }
+        (draft, original) = (nil, nil)
     }
 
     public func edit(_ comment: LineComment) {
         finishDraft()
         comments.removeAll { $0.id == comment.id }
-        draft = comment
+        (draft, original) = (comment, comment)
     }
 
     public func remove(_ comment: LineComment) {

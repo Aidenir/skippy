@@ -362,7 +362,7 @@ private struct CommentEditor: View {
                     .buttonStyle(SecondaryButton())
                     .keyboardShortcut(.return)
                     .disabled(!draft.text.contains { !$0.isWhitespace })
-                Button("Cancel") { changes.draft = nil }
+                Button("Cancel") { changes.cancelDraft() }
                     .buttonStyle(SecondaryButton())
             }
         }
