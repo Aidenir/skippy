@@ -35,6 +35,9 @@ const QUIET: Duration = Duration::from_secs(3);
 /// whatever follows begins a new turn.
 const QUIET_BEFORE_WORDS: Duration = Duration::from_secs(60);
 
+/// How often to ask an agent that does not know its models yet to open the conversation.
+const TRIES_TO_OPEN: u8 = 5;
+
 /// What has to be remembered between lines.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -45,6 +48,11 @@ pub struct State {
     is_new: bool,
     open: bool,
     broken: bool,
+    /// The agent has to be started again once its turn is over.
+    is_outdated: bool,
+    /// The input that opens the conversation, until it is open.
+    opening: String,
+    tries_to_open: u8,
     can_join: bool,
     pub takes_pictures: bool,
     /// What the chat starts with, until the agent was told.
@@ -180,7 +188,7 @@ pub fn remembered(resume: &str) -> (&str, Option<Option<&str>>) {
 }
 
 impl State {
-    pub fn new(start: &Start) -> Self {
+    pub fn new(start: &Start, opening: &str) -> Self {
         let resume = start.resume.as_deref().unwrap_or_default();
         let (session, usual) = remembered(resume);
         // What Skipper 0.1.3 remembered does not tell whether the model was picked before.
@@ -193,6 +201,7 @@ impl State {
                 Settings::picked(model.map(str::to_owned))
             }),
             is_new: start.resume.is_none(),
+            opening: opening.to_owned(),
             wanted: start.settings.clone(),
             is_planning: start.settings.plan_first,
             ..Self::default()
@@ -217,7 +226,10 @@ impl State {
 
     pub fn phase(&self) -> Phase {
         let is_busy = self.turn.is_some() && !self.can_join || self.open_plan.is_some();
-        match (self.broken, self.open) {
+        if self.is_outdated && self.turn.is_some() {
+            return Phase::Starting;
+        }
+        match (self.broken || self.is_outdated, self.open) {
             (true, _) => Phase::Broken,
             (false, true) if self.changes.is_empty() && !is_busy => Phase::Ready,
             (false, _) => Phase::Starting,
@@ -394,7 +406,17 @@ impl Reader<'_> {
             OPEN if failed => self.not_opened(error),
             OPEN => self.opened(answer),
             MODEL | EFFORT | NO_USUAL_MODEL => {
-                self.state.changes.pop_front();
+                let change = self.state.changes.pop_front().unwrap_or_default();
+                if id == MODEL && failed && self.needs_restart_for(&change) {
+                    self.state.is_outdated = true;
+                    self.state.changes.clear();
+                    let text = format!(
+                        "{} has to be started again to use this model.",
+                        self.agent.name()
+                    );
+                    self.notice(NoticeLevel::Info, text);
+                    return;
+                }
                 if id == NO_USUAL_MODEL {
                     let text = format!(
                         "{} keeps the model it has here, because Skipper does not know which \
@@ -454,7 +476,18 @@ impl Reader<'_> {
                 self.agent.sign_in()
             );
         }
-        text.trim_start_matches("Internal error: ").to_owned()
+        let text = text.trim_start_matches("Internal error: ");
+        match self.agent.advice(error) {
+            Some(advice) => format!("{text}\n\n{advice}"),
+            None => text.to_owned(),
+        }
+    }
+
+    fn needs_restart_for(&self, change: &str) -> bool {
+        let change: Value = serde_json::from_str(change).unwrap_or_default();
+        let started_with = self.state.wanted.model.as_deref();
+        let model = text_of(&change["params"]["value"]);
+        self.agent.needs_restart_for(model, started_with)
     }
 
     /// Without this, the chat would wait for a turn that never comes.
@@ -482,6 +515,11 @@ impl Reader<'_> {
     }
 
     fn not_opened(&mut self, error: &Value) {
+        if self.agent.has_no_models_yet(error) && self.state.tries_to_open < TRIES_TO_OPEN {
+            self.state.tries_to_open += 1;
+            self.send(self.state.opening.clone());
+            return;
+        }
         let is_lost = text_of(&error["message"]).contains("not found");
         if self.state.is_new || !is_lost {
             self.give_up(error);
@@ -498,6 +536,7 @@ impl Reader<'_> {
 
     fn opened(&mut self, answer: &Value) {
         self.state.open = true;
+        self.state.opening.clear();
         if let Some(session) = answer["sessionId"].as_str() {
             self.state.session = session.to_owned();
         }

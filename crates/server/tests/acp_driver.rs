@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 use skipper_protocol::*;
 use skipper_server::acp_driver::AcpDriver;
-use skipper_server::driver::{AgentEvent, Driver, Message, Phase, Start};
+use skipper_server::driver::{AgentEvent, Driver, Message, Phase, ProjectStart, Start, ToolServer};
 use skipper_server::opencode::OpenCode;
 
 const DRIVER: AcpDriver<OpenCode> = AcpDriver(OpenCode { program: None });
@@ -516,4 +516,55 @@ fn a_model_picked_while_no_agent_ran_can_be_undone() {
     read(&mut state, &[json!({ "id": "model", "result": {} })]);
     let input = DRIVER.configure(&mut state, &choice(Some("other")), &choice(None));
     assert!(input.contains("no-usual-model"), "{input}");
+}
+
+#[test]
+fn a_conversation_is_asked_for_again_until_the_agent_knows_its_models() {
+    let mut state = DRIVER.begin(&Start::default()).state;
+    read(&mut state, &[greeting("2.7.0", true)]);
+    let not_yet = json!({ "id": "open", "error": {
+        "code": -32603,
+        "message": "Internal error: No models are available",
+        "data": { "errorName": "CatalogNotReady" },
+    }});
+    for _ in 0..5 {
+        let events = read(&mut state, &[not_yet.clone()]);
+        assert!(
+            matches!(&events[..], [AgentEvent::Send { input, .. }] if input.contains("session/new")),
+            "{events:?}"
+        );
+        assert_eq!(DRIVER.phase(&state), Phase::Starting);
+    }
+    let events = read(&mut state, &[not_yet]);
+    assert!(format!("{events:?}").contains("opencode auth login"));
+    assert_eq!(DRIVER.phase(&state), Phase::Broken);
+}
+
+#[test]
+fn free_online_models_are_off_unless_the_user_picked_one() {
+    let is_off = |project: bool, model: Option<&str>| {
+        let start = Start {
+            project: project.then(|| ProjectStart {
+                is_quick: true,
+                instructions: String::new(),
+                tools: ToolServer {
+                    file: String::new(),
+                    program: String::new(),
+                    arguments: Vec::new(),
+                    environment: Default::default(),
+                },
+            }),
+            settings: choice(model),
+            ..Start::default()
+        };
+        let launch = DRIVER.launch(&start);
+        launch
+            .environment
+            .contains_key("OPENCODE_DISABLE_FREE_MODELS")
+    };
+    assert!(is_off(true, None));
+    assert!(is_off(true, Some("anthropic/claude-haiku-5-5")));
+    assert!(!is_off(true, Some("opencode/big-pickle")));
+    // The list of models has them.
+    assert!(!is_off(false, None));
 }

@@ -58,6 +58,23 @@ pub trait AcpAgent: Send + Sync {
         None
     }
 
+    /// Whether it has to be started again before it can use this model. `started_with` is the
+    /// one that the user had picked when it was started.
+    fn needs_restart_for(&self, _model: &str, _started_with: Option<&str>) -> bool {
+        false
+    }
+
+    /// Whether it could not open a conversation because it does not know its models yet, or
+    /// has none.
+    fn has_no_models_yet(&self, _error: &Value) -> bool {
+        false
+    }
+
+    /// What the user can do about an error, if it does not say so.
+    fn advice(&self, _error: &Value) -> Option<&'static str> {
+        None
+    }
+
     /// How the user signs in to a model, as the end of a sentence.
     fn sign_in(&self) -> &'static str;
 
@@ -250,9 +267,10 @@ impl<A: AcpAgent> Driver for AcpDriver<A> {
             }
             None => "session/new",
         };
+        let open = call(OPEN, method, &open);
         Beginning {
-            state: State::new(start).save(),
-            input: Some(greeting() + &call(OPEN, method, &open)),
+            state: State::new(start, &open).save(),
+            input: Some(greeting() + &open),
         }
     }
 
