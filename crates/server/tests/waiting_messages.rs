@@ -79,6 +79,33 @@ async fn a_waiting_message_can_change_or_go_away() {
 }
 
 #[tokio::test]
+async fn the_latest_of_several_changes_counts() {
+    let server = TestServer::start(10);
+    let device = server.pair().await;
+    let mut client = server.connect(&device, App::default()).await;
+    let (chat, _) = busy(&server, &mut client, "fake").await;
+    let item_id = client.say(&chat, "one").await;
+    for number in 1..=20 {
+        client
+            .wire
+            .send(&ClientMessage::Command(CommandCall {
+                id: CommandId(format!("change-{number}")),
+                command: Command::EditMessage(EditMessage {
+                    item_id: item_id.clone(),
+                    text: format!("count {number}"),
+                    attachments: Vec::new(),
+                }),
+            }))
+            .await;
+    }
+    client.until(|app| app.results.len() >= 20).await;
+    client.until_idle(&chat).await;
+    let said = client.app.said();
+    let counted = |end: &str| said.iter().any(|text| text.trim_end().ends_with(end));
+    assert!(counted(" 20") && !counted(" 19"), "{said:?}");
+}
+
+#[tokio::test]
 async fn a_change_is_finished_although_the_app_hangs_up() {
     let server = TestServer::start(10);
     let device = server.pair().await;

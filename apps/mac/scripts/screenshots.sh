@@ -19,8 +19,10 @@ shoot() {
 }
 
 shoot chat --example
+shoot files --example "--draft=Put the button where @src"
+shoot commands --example --draft=/
 shoot terminal --example --run=newTerminal
-shoot files --example --run=showFiles
+shoot file-list --example --run=showFiles
 shoot file --example --run=showFiles --file=src/gift-cards/balance.ts:9
 shoot file-conflict --example --file=src/gift-cards/balance.ts --conflict
 shoot panels --example --run=newTerminal --run=showFiles --run=movePanelLeft --run=movePanelDown --run=widenPanel

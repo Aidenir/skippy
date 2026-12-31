@@ -52,7 +52,33 @@ struct MarkdownView: View {
                     Rectangle().fill(Theme.strongLine).frame(width: 2)
                 }
         case .code(_, let text): CodeView(text: text)
+        case .table(let header, let rows): table(header, rows)
         case .rule: Rectangle().fill(Theme.line).frame(height: 1)
+        }
+    }
+
+    private func table(_ header: [String], _ rows: [[String]]) -> some View {
+        ScrollView(.horizontal) {
+            Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 18, verticalSpacing: 8) {
+                GridRow { cells(header) }.fontWeight(.semibold)
+                ForEach(rows.indices, id: \.self) { index in
+                    Rectangle().fill(Theme.line).frame(height: 1)
+                        .gridCellUnsizedAxes(.horizontal)
+                    GridRow { cells(rows[index]) }
+                }
+            }
+            .font(.system(size: 13))
+            .padding(12)
+        }
+        .scrollIndicators(.automatic)
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
+    }
+
+    private func cells(_ texts: [String]) -> some View {
+        ForEach(texts.indices, id: \.self) { index in
+            Text(inline(texts[index]))
+                .frame(maxWidth: 320, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

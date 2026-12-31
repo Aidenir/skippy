@@ -50,7 +50,7 @@ jobs:
           pgrep -x Skipper
           sleep 5
           screencapture -x apps/mac/build/screenshots/installed.png
-      # Temporary, to look at the pictures while this is being built.
+      # Agents that work on Skipper can read the log, but not always download what is uploaded.
       - run: |
           for file in apps/mac/build/screenshots/*.png; do
             sips -Z 1500 -s format jpeg -s formatOptions 55 "$file" --out /tmp/picture.jpg > /dev/null

@@ -21,6 +21,8 @@ enum Sheet: Identifiable, Equatable {
     case renameProject(Project)
     case newTask(Project)
     case editTask(ProjectTask)
+    case editMessage(Item, UserMessage)
+    case renameServer(SavedServer)
 
     var id: String {
         switch self {
@@ -30,6 +32,8 @@ enum Sheet: Identifiable, Equatable {
         case .renameProject(let project): project.id
         case .newTask(let project): "newTask-\(project.id)"
         case .editTask(let task): task.id
+        case .editMessage(let item, _): item.id
+        case .renameServer(let server): server.id.uuidString
         }
     }
 }
@@ -68,7 +72,7 @@ final class AppModel {
     var wantsSettings = false
     var showsSidebar = true
     var showsChatSidebar = true
-    var drafts: [ChatId: String] = [:]
+    var drafts: [ChatId: Draft] = [:]
     /// Takes the keyboard as soon as it is on screen.
     var newTerminal: TerminalId?
     /// Kept while the app runs, so that nothing is lost when another chat is on screen.
@@ -130,6 +134,8 @@ final class AppModel {
     func start(arguments: [String]) async {
         guard !started else { return }
         started = true
+        // The settings window does not take this from its view.
+        NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
         reconnectOnWake()
         if arguments.contains("--example") {
             await openExample()
@@ -146,13 +152,23 @@ final class AppModel {
         if sessions.isEmpty, pairing == nil { pairing = PairingDraft() }
     }
 
-    /// Runs the actions named in `--run=name`, for taking pictures. The name is not a word of
-    /// its own, because macOS would take that for a file to open, and show no window.
+    /// Runs the actions named in `--run=name`, for taking pictures, and writes a message for
+    /// `--draft=text`. The name is not a word of its own, because macOS would take that for a
+    /// file to open, and show no window.
     private func runActions(in arguments: [String]) async {
         for _ in 0..<50 where session?.status != .online {
             try? await Task.sleep(for: .milliseconds(100))
         }
-        for argument in arguments where argument.hasPrefix("--run=") {
+        for argument in arguments {
+            if argument.hasPrefix("--draft="), let chat {
+                var file = DraftAttachment(
+                    name: "Card design.pdf", mimeType: "application/pdf", data: Data())
+                file.state = .ready
+                drafts[chat.id] = Draft()
+                drafts[chat.id]?.text = String(argument.dropFirst("--draft=".count))
+                drafts[chat.id]?.attachments = [file]
+            }
+            guard argument.hasPrefix("--run=") else { continue }
             let name = String(argument.dropFirst("--run=".count))
             AppAction(rawValue: name)?.run(in: self)
             if let page = SettingsPage(rawValue: name) { openSettings(page) }
@@ -206,10 +222,11 @@ final class AppModel {
 
     func pair(with link: PairingLink) async throws {
         let name = Host.current().localizedName ?? "Mac"
-        let server = try await SkipperCore.pair(
+        var server = try await SkipperCore.pair(
             with: link, deviceName: name, connect: Self.connect)
         // Pairing the same server again replaces the old key.
         for session in sessions where session.server.fingerprint == server.fingerprint {
+            server.name = session.server.name
             forget(session)
         }
         add(server, connect: Self.connect)
@@ -234,6 +251,13 @@ final class AppModel {
         } catch {
             alert = "The example could not be opened. \(error.localizedDescription)"
         }
+    }
+
+    func rename(_ session: ServerSession, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != session.server.name else { return }
+        session.rename(to: name)
+        save()
     }
 
     /// Asks the server to drop this Mac, and forgets the key either way.
@@ -289,6 +313,10 @@ final class AppModel {
                 alert = failure.message
             }
         }
+    }
+
+    func changeDraft(in chatId: ChatId, _ change: (inout Draft) -> Void) {
+        change(&drafts[chatId, default: Draft()])
     }
 
     /// Returns what went wrong, if anything.

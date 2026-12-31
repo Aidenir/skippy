@@ -103,6 +103,8 @@ public enum TimelineRow: Equatable, Identifiable, Sendable {
     case earlierSubagent(ItemId, [TimelineRow])
     case shell(Item, BackgroundShell)
     case notice(Item, Notice)
+    /// The user's lasting answer, given or taken back.
+    case standingAnswer(Item, StandingAnswerNote)
     case answered(Request, Answer)
     /// A turn that stopped before it was done.
     case stopped(Turn, TurnEnd)
@@ -110,7 +112,7 @@ public enum TimelineRow: Equatable, Identifiable, Sendable {
     public var id: String {
         switch self {
         case .userMessage(let item, _), .agentMessage(let item, _), .subagent(let item, _, _),
-            .shell(let item, _), .notice(let item, _):
+            .shell(let item, _), .notice(let item, _), .standingAnswer(let item, _):
             item.id
         case .activity(let items): items[0].id
         case .earlierSubagent(let id, _): id
@@ -192,13 +194,7 @@ extension Timeline {
             case .agentSwitch(let change):
                 let text = "\(change.to) took over from \(change.from)."
                 row = .notice(item, Notice(level: .info, text: text))
-            case .standingAnswer(let note):
-                let text =
-                    note.removed
-                    ? "A lasting answer was taken back."
-                    : note.answer.allowed
-                        ? "Skipper no longer asks about this first." : "Skipper asks about this first again."
-                row = .notice(item, Notice(level: .info, text: text))
+            case .standingAnswer(let note): row = .standingAnswer(item, note)
             case .subagent(let subagent):
                 row = .subagent(
                     item, subagent, Self.rows(under: item.id, in: children, followedBy: [:], depth: depth + 1))

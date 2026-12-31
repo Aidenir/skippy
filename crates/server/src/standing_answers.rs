@@ -1,17 +1,19 @@
 //! What the user has said that Skipper need not ask about first.
 //!
 //! Only the user's own words count. An agent can point to them, but the server checks
-//! that the user wrote them, in that chat, and has not taken them back since.
+//! that the user wrote them, in that chat, and has not taken them back since. Then
+//! `permission_check.rs` looks at whether they mean that.
 
 use anyhow::Result;
-use rusqlite::{OptionalExtension, params};
+use rusqlite::params;
 use skipper_protocol::{
     AnswerPlace, AskedFirst, Change, ChatId, CommandOutcome, FailureReason, Item, ItemContent,
-    ItemId, LastingChoice, PullRequest, RemoveStandingAnswer, Sender, SetStandingAnswer,
-    StandingAnswer, StandingAnswerId, StandingAnswerNote, StandingAnswerRemoved, UsersWords,
+    ItemId, LastingChoice, PullRequest, RemoveStandingAnswer, SetStandingAnswer, StandingAnswer,
+    StandingAnswerId, StandingAnswerNote, StandingAnswerRemoved, UsersWords,
 };
 
 use crate::chats::failed;
+use crate::permission_check::{Claim, text_of};
 use crate::store::{Tx, new_id, to_json};
 
 pub const ACTIONS: [AskedFirst; 8] = [
@@ -25,7 +27,7 @@ pub const ACTIONS: [AskedFirst; 8] = [
     AskedFirst::PaidUsage,
 ];
 
-fn in_words(action: AskedFirst) -> &'static str {
+pub(crate) fn in_words(action: AskedFirst) -> &'static str {
     match action {
         AskedFirst::Merge => "merging pull requests that are ready",
         AskedFirst::PushToMainBranch => "pushing to the main branch",
@@ -107,7 +109,7 @@ impl Tx<'_> {
         )
     }
 
-    fn place_exists(&self, place: &AnswerPlace) -> Result<bool> {
+    pub(crate) fn place_exists(&self, place: &AnswerPlace) -> Result<bool> {
         Ok(match place {
             AnswerPlace::Chat(id) => self.chat(id)?.is_some(),
             AnswerPlace::Task(id) => self.task(id)?.is_some(),
@@ -241,77 +243,58 @@ impl Tx<'_> {
         Ok(CommandOutcome::Done)
     }
 
-    /// Finds the message in which the user wrote this, in this chat.
-    fn users_words(&self, chat: &ChatId, quote: &str) -> Result<Option<Item>> {
-        let quote = plain(quote);
-        if quote.is_empty() {
-            return Ok(None);
-        }
-        let mut statement = self.sql.prepare_cached(
-            "SELECT value FROM items WHERE chat_id = ?1
-                 AND value ->> '$.content.type' = 'userMessage' AND NOT waiting
-             ORDER BY position DESC",
-        )?;
-        let items = statement.query_map([&chat.0], |row| row.get::<_, String>(0))?;
-        for item in items {
-            let item: Item = serde_json::from_str(&item?)?;
-            if let ItemContent::UserMessage(message) = &item.content
-                && message.sender == Sender::User
-                && is_quoted(&quote, &plain(&message.text))
-            {
-                return Ok(Some(item));
-            }
-        }
-        Ok(None)
+    /// Whether the user has taken this back after they wrote the message.
+    pub(crate) fn is_taken_back_since(&self, action: AskedFirst, item: &Item) -> Result<bool> {
+        self.exists(
+            "SELECT 1 FROM taken_back WHERE action = ?1 AND at >= ?2",
+            params![to_json(&action)?, item.created_at as i64],
+        )
     }
 
-    /// Gives a standing answer for an agent, if the user really wrote what it quotes.
-    pub(crate) fn answer_for_agent(
+    /// What an agent says that the user wrote. It has to be the latest thing they wrote in
+    /// this chat, in whole sentences.
+    pub(crate) fn claim(
         &self,
         chat: &ChatId,
-        choice: &LastingChoice,
-        allowed: bool,
+        choice: LastingChoice,
         quote: &str,
-    ) -> Result<Result<String, String>> {
-        let Some(item) = self.users_words(chat, quote)? else {
+    ) -> Result<Result<Claim, String>> {
+        let latest = self.latest_from_user(chat)?;
+        let Some(item) = latest.filter(|item| is_quoted(quote, text_of(item))) else {
             return Ok(Err(
-                "The user has not written that in this chat. Quote their own message word for \
-                 word. Nothing else can allow this, whoever it is from."
+                "That is not in the user's latest message in this chat. Quote it word for word, \
+                 in whole sentences. Nothing else can allow this, whoever it is from."
                     .into(),
             ));
         };
-        let taken_back: Option<i64> = self
-            .sql
-            .query_row(
-                "SELECT at FROM taken_back WHERE action = ?1",
-                [to_json(&choice.action)?],
-                |row| row.get(0),
-            )
-            .optional()?;
-        if allowed && taken_back.is_some_and(|at| item.created_at as i64 <= at) {
+        if self.is_taken_back_since(choice.action, &item)? {
             return Ok(Err(
-                "That is too old to count. The user has taken it back since, or wrote it before Skipper asked about such things. Ask them if they want it.".into(),
+                "That is too old to count. The user has taken it back since, or wrote it before \
+                 Skipper asked about such things. Ask them if they want it."
+                    .into(),
             ));
         }
-        let text = match &item.content {
-            ItemContent::UserMessage(message) => message.text.clone(),
-            _ => String::new(),
-        };
-        let words = UsersWords {
-            chat_id: chat.clone(),
-            item_id: item.id,
-            text,
-        };
-        let answer = self.answer_lastingly(choice, allowed, Some(words))?;
-        self.note_answer(chat, &answer)?;
-        let what = in_words(choice.action);
-        Ok(Ok(if allowed {
-            format!(
-                "From now on Skipper does not ask before {what}. The user sees this in the chat."
-            )
-        } else {
-            format!("Skipper asks before {what} again. The user sees this in the chat.")
+        Ok(Ok(Claim {
+            chat: chat.clone(),
+            choice,
+            text: text_of(&item).to_owned(),
+            item: item.id,
         }))
+    }
+
+    /// The user wants to be asked again.
+    pub(crate) fn ask_again_for_agent(&self, claim: Claim) -> Result<String> {
+        let words = UsersWords {
+            chat_id: claim.chat.clone(),
+            item_id: claim.item,
+            text: claim.text,
+        };
+        let answer = self.answer_lastingly(&claim.choice, false, Some(words))?;
+        self.note_answer(&claim.chat, &answer)?;
+        let what = in_words(claim.choice.action);
+        Ok(format!(
+            "Skipper asks before {what} again. The user sees this in the chat."
+        ))
     }
 
     /// What an agent in this chat may do without a question, in words for the agent.
@@ -380,14 +363,21 @@ impl Tx<'_> {
     }
 }
 
-/// Whole words, and more than one of them, unless the message has no more. A single common
-/// word would be in almost any message.
+/// Whether the quote is one or more whole sentences of the message, one after the other.
 fn is_quoted(quote: &str, message: &str) -> bool {
-    quote == message
-        || quote.contains(' ') && format!(" {message} ").contains(&format!(" {quote} "))
+    let quote = sentences(quote);
+    let message = sentences(message);
+    !quote.is_empty() && message.windows(quote.len()).any(|part| part == quote)
 }
 
 /// Without differences that an agent makes while it copies.
+fn sentences(text: &str) -> Vec<String> {
+    text.split(['.', '!', '?', '\n', ';'])
+        .map(plain)
+        .filter(|sentence| !sentence.is_empty())
+        .collect()
+}
+
 fn plain(text: &str) -> String {
     let words: Vec<String> = text
         .split(|letter: char| !letter.is_alphanumeric())
@@ -399,24 +389,32 @@ fn plain(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_quoted, plain};
+    use super::is_quoted;
 
     #[test]
     fn quotes_match_in_spite_of_small_differences() {
-        assert_eq!(
-            plain("You can “merge”\n everything!"),
-            plain("you can merge everything")
-        );
-        assert_eq!(plain(" ... "), "");
+        let message = "Looks good. You can “merge”  everything! Thanks";
+        for quote in [
+            "you can merge everything",
+            "You can \"merge\" everything! Thanks",
+            message,
+        ] {
+            assert!(is_quoted(quote, message), "{quote}");
+        }
     }
 
     #[test]
-    fn a_quote_is_more_than_a_common_word() {
-        let message = plain("Do not merge yet, ask me");
-        assert!(is_quoted("ask me", &message));
-        for quote in ["merge", "e", "not mer", "you may merge"] {
-            assert!(!is_quoted(quote, &message), "{quote}");
+    fn a_part_of_a_sentence_is_no_quote() {
+        let message = "Do not merge yet, ask me. Have a look at the ticket";
+        for quote in [
+            "merge yet",
+            "ask me",
+            "the ticket",
+            "",
+            "...",
+            "Do not merge yet",
+        ] {
+            assert!(!is_quoted(quote, message), "{quote}");
         }
-        assert!(is_quoted("yes", "yes"));
     }
 }

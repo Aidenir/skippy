@@ -125,17 +125,61 @@ private struct GeneralSettings: View {
                     ForEach(session.agents, id: \.id) { Text($0.name).tag($0.id) }
                 }
                 .fixedSize()
+                ForEach(session.agents, id: \.id) { AgentDefaultsRow(agent: $0, session: session, save: save) }
+            }
+            let answers = session.overview.otherStandingAnswers
+            if !answers.isEmpty {
+                CardBox {
+                    Text("What you allowed").font(.system(size: 14, weight: .semibold))
+                    StandingAnswerList(answers: answers, overview: session.overview) { answer in
+                        perform(
+                            .removeStandingAnswer(
+                                RemoveStandingAnswer(standingAnswerId: answer.id)))
+                    }
+                }
             }
         }
         .disabled(session.status != .online)
         .onAppear { folder = settings.startFolder ?? "" }
     }
 
-    private func save(_ edit: EditSettings) {
+    private func save(_ edit: EditSettings) { perform(.editSettings(edit)) }
+
+    private func perform(_ command: Command) {
         Task {
             failure = nil
-            if case .failed(let problem) = await session.perform(.editSettings(edit)) {
+            if case .failed(let problem) = await session.perform(command) {
                 failure = problem.message
+            }
+        }
+    }
+}
+
+/// The model and effort that new chats with an agent begin with.
+private struct AgentDefaultsRow: View {
+    let agent: Agent
+    let session: ServerSession
+    let save: (EditSettings) -> Void
+    @State private var options = AgentOptions(models: [], commands: [])
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Circle().fill(Theme.agent(agent.id)).frame(width: 7, height: 7)
+            Text(agent.name)
+            if options.models.isEmpty {
+                Text("Uses its own model").foregroundStyle(Theme.muted)
+            } else {
+                ModelMenu(agentId: agent.id, options: options, settings: session.defaults(for: agent.id)) { settings in
+                    let defaults = AgentDefaults(agentId: agent.id, settings: settings)
+                    save(EditSettings(startFolder: nil, defaultAgentId: nil, agentDefaults: defaults))
+                }
+            }
+        }
+        .font(.system(size: 13))
+        .task(id: session.status) {
+            guard session.status == .online else { return }
+            if case .success(let found) = await session.findOptions(for: agent.id) {
+                options = found
             }
         }
     }
@@ -146,6 +190,8 @@ private struct ServerSettingsView: View {
     let session: ServerSession
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
+    @State private var name = ""
+    @FocusState private var isNaming: Bool
     @State private var devices: [Device] = []
     @State private var failure: String?
     @State private var confirmation: Confirmation?
@@ -153,7 +199,14 @@ private struct ServerSettingsView: View {
     var body: some View {
         ListPage(isEmpty: false, emptyText: "") {
             CardBox {
-                Text(session.server.name).font(.system(size: 14, weight: .semibold))
+                FieldLabel(text: "Name, on this Mac only")
+                TextField("Name", text: $name)
+                    .modifier(FieldBox())
+                    .focused($isNaming)
+                    .onSubmit(rename)
+                    .onChange(of: isNaming) { if !isNaming { rename() } }
+                    .onAppear { name = session.server.name }
+                    .onChange(of: session.server.name) { name = session.server.name }
                 line("Address", session.server.address)
                 if let version = session.serverVersion { line("Version", version) }
                 HStack(spacing: 8) {
@@ -180,6 +233,12 @@ private struct ServerSettingsView: View {
         }
         .task(id: session.status) { await load() }
         .confirming($confirmation)
+    }
+
+    private func rename() {
+        model.rename(session, to: name)
+        // An empty name is not taken, so the field shows the old one again.
+        name = session.server.name
     }
 
     private func line(_ name: String, _ value: String) -> some View {

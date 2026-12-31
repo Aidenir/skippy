@@ -31,7 +31,8 @@ struct Edited {
 /// What the message becomes. Nothing means that it goes away.
 type Wish = Option<Edited>;
 
-enum Step {
+/// What came of a change right away.
+pub enum Step {
     Answered(CommandOutcome),
     /// The agent was asked for the message.
     Asked(ChatId),
@@ -61,13 +62,13 @@ fn waiting(item: Option<Item>) -> Option<(Item, UserMessage)> {
 }
 
 impl Server {
-    /// Runs `EditMessage` and `RemoveMessage`. Nothing means that the device was removed.
-    pub async fn change_waiting(
+    /// Runs `EditMessage` or `RemoveMessage`. Nothing means that the device was removed.
+    pub fn change_waiting(
         self: &Arc<Self>,
         device: &DeviceId,
         call: &CommandCall,
-    ) -> Result<Option<CommandOutcome>> {
-        let first = self.store.write(|tx| {
+    ) -> Result<Option<Step>> {
+        let step = self.store.write(|tx| {
             if !tx.is_paired(device)? {
                 return Ok(None);
             }
@@ -84,18 +85,25 @@ impl Server {
             }
             Ok(Some(step))
         })?;
-        let chat = match first {
-            None => return Ok(None),
-            Some(Step::Answered(outcome)) => return Ok(Some(outcome)),
-            Some(Step::Asked(chat)) => chat,
-        };
-        self.wake(&chat);
+        if let Some(Step::Asked(chat)) = &step {
+            self.wake(chat);
+        }
+        Ok(step)
+    }
+
+    /// Waits for what the agent does with a message that it was asked for. The change goes
+    /// on without this. Nothing means that the device was removed.
+    pub async fn waiting_changed(
+        &self,
+        device: &DeviceId,
+        id: &CommandId,
+    ) -> Result<Option<CommandOutcome>> {
         let since = Instant::now();
         loop {
             tokio::time::sleep(CHECK_EVERY).await;
             let (is_paired, outcome) = self
                 .store
-                .read(|tx| Ok((tx.is_paired(device)?, tx.earlier_outcome(device, &call.id)?)))?;
+                .read(|tx| Ok((tx.is_paired(device)?, tx.earlier_outcome(device, id)?)))?;
             if !is_paired || outcome.is_some() {
                 return Ok(outcome.filter(|_| is_paired));
             }

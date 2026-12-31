@@ -50,6 +50,19 @@ private let connect: TransportFactory = {
         }
     }
 
+    @Test func aServerKeepsItsNewName() async throws {
+        let (session, _) = try await pairedSession()
+        defer { session.stop(); listener.stop() }
+        session.rename(to: "Under the desk")
+
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = ServerFile(url: folder.appending(path: "servers.json"))
+        try file.save([session.server])
+        #expect(try file.load().map(\.name) == ["Under the desk"])
+        #expect(session.status == .online)
+    }
+
     @Test func aMessageGetsAnAnswer() async throws {
         let (session, chatId) = try await pairedSession()
         defer { session.stop(); listener.stop() }

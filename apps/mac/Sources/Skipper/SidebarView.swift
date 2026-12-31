@@ -33,12 +33,14 @@ struct SidebarView: View {
             }
             work
             if !session.usage.isEmpty { UsageMeters(usage: session.usage) }
-            RowButton(action: { model.openSettings(.general) }) {
-                symbol("gearshape")
-                Text("Settings")
-                Spacer()
-                Text("⌘,").font(.system(size: 12)).foregroundStyle(Theme.muted)
-            }
+            Button("Settings", systemImage: "gearshape") { model.openSettings(.general) }
+                .labelStyle(.iconOnly)
+                .buttonStyle(.plain)
+                .font(.system(size: 15))
+                .foregroundStyle(Theme.muted)
+                .frame(width: 28, height: 28)
+                .contentShape(.rect)
+                .help("Settings (⌘,)")
         }
         .font(.system(size: 13))
         .padding(.horizontal, 12)
@@ -225,8 +227,13 @@ private struct ServerSwitcher: View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(model.sessions, id: \.server.id) { other in
                 RowButton(action: { choose(other) }) { row(other) }
+                    .contextMenu { Button("Rename…") { rename(other) } }
             }
             Divider().padding(.vertical, 4)
+            RowButton(action: { rename(session) }) {
+                Image(systemName: "pencil").foregroundStyle(Theme.muted).frame(width: 16)
+                Text("Rename “\(session.server.name)”").lineLimit(1)
+            }
             RowButton(action: {
                 isOpen = false
                 AppAction.addServer.run(in: model)
@@ -246,6 +253,11 @@ private struct ServerSwitcher: View {
         .foregroundStyle(Theme.text)
         .padding(6)
         .frame(width: 290)
+    }
+
+    private func rename(_ other: ServerSession) {
+        isOpen = false
+        model.sheet = .renameServer(other.server)
     }
 
     private func choose(_ other: ServerSession) {

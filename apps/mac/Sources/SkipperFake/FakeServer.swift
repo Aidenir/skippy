@@ -55,10 +55,13 @@ public actor FakeServer {
     var tickets: [TicketId: Ticket] = [:]
     var pullRequests: [PullRequestId: PullRequest] = [:]
     var planLimits: [PlanLimits] = []
+    var decisions: [DecisionId: Decision] = [:]
     var services: [ServiceId: Service] = [:]
     var files = FakeFiles()
     var terminals: [TerminalId: FakeTerminal] = [:]
     var settings = ServerSettings(startFolder: nil, defaultAgentId: nil, agentDefaults: [])
+    var standingAnswers: [StandingAnswerId: StandingAnswer] = [:]
+    var uploads: [AttachmentId: (attachment: Attachment, data: Data)] = [:]
     /// What the fake Linear has. A ticket moves to `tickets` when a project uses it.
     var linear: [Ticket] = []
     private var work: [ChatId: Task<Void, Never>] = [:]
@@ -67,13 +70,13 @@ public actor FakeServer {
         Agent(
             id: "claude", name: "Claude",
             abilities: AgentAbilities(
-                interrupt: true, steer: false, resume: true, attachments: false,
-                editWaiting: false, planFirst: false)),
+                interrupt: true, steer: false, resume: true, attachments: true,
+                editWaiting: true, planFirst: true)),
         Agent(
             id: "codex", name: "Codex",
             abilities: AgentAbilities(
-                interrupt: true, steer: false, resume: true, attachments: false,
-                editWaiting: false, planFirst: false)),
+                interrupt: true, steer: false, resume: true, attachments: true,
+                editWaiting: true, planFirst: true)),
     ]
 
     public init(name: String, fingerprint: String, pace: Duration = .milliseconds(60)) {
@@ -206,13 +209,13 @@ public actor FakeServer {
                         cursor: Cursor(logId: logId, seq: seq), chats: Array(chats.values),
                         runningTurns: turns.values.filter { $0.end == nil },
                         openRequests: requests.values.filter { $0.state == .open },
-                        openDecisions: [], runningWork: [], projects: Array(projects.values),
+                        openDecisions: decisions.values.filter { $0.state == .open }, runningWork: [], projects: Array(projects.values),
                         repositories: Array(repositories.values), tasks: Array(tasks.values),
                         tickets: Array(tickets.values),
                         pullRequests: Array(pullRequests.values), worktrees: [],
                         terminals: terminals.values.map(\.terminal),
                         planLimits: planLimits, webPages: [], services: Array(services.values),
-                        standingAnswers: [], settings: settings)))
+                        standingAnswers: Array(standingAnswers.values), settings: settings)))
         }
         send(.caughtUp)
     }
@@ -247,6 +250,9 @@ public actor FakeServer {
         case .findFolders(let query): return findFolders(query)
         case .listFolder(let query): return listFolder(query)
         case .readFile(let query): return readFile(query)
+        case .findFiles(let query): return .files(Self.findFiles(query))
+        case .agentOptions(let query): return .agentOptions(Self.options(for: query.agentId))
+        case .attachment(let query): return answer(query)
         default: return .failed(Self.notYet)
         }
     }
@@ -270,9 +276,18 @@ public actor FakeServer {
             }
             let id = addChat(
                 title: create.title ?? "New chat", agentId: create.agentId,
-                folder: folder)
+                folder: folder, settings: create.settings)
             return .chatCreated(ChatCreated(chatId: id))
         case .editSettings(let edit): return editSettings(edit)
+        case .editChatSettings(let edit):
+            return change(edit.chatId) { $0.with(settings: edit.settings) }
+        case .uploadAttachment(let upload): return receive(upload)
+        case .editMessage(let edit): return self.edit(edit)
+        case .removeMessage(let remove): return self.remove(remove)
+        case .setStandingAnswer(let choice): return set(choice)
+        case .removeStandingAnswer(let remove): return self.remove(remove)
+        case .answerDecision(let answer): return self.answer(answer)
+        case .continueAutomaticWork(let choice): return goOn(choice)
         case .createProject(let create): return createProject(create)
         case .editProject(let edit): return editProject(edit)
         case .addRepository(let add): return addRepository(add)
@@ -300,7 +315,11 @@ public actor FakeServer {
             return change(archive.chatId) { $0.with(archived: archive.archived) }
         case .sendMessage(let message):
             guard chats[message.chatId] != nil else { return .failed(Self.noChat) }
-            let item = send(message.text, to: message.chatId)
+            let attachments = message.attachments.compactMap { uploads[$0]?.attachment }
+            guard attachments.count == message.attachments.count else {
+                return .failed(Failure(reason: .invalid, message: "A file was not uploaded."))
+            }
+            let item = send(message.text, attachments: attachments, to: message.chatId)
             return .messageSaved(MessageSaved(itemId: item.id))
         case .interrupt(let interrupt):
             let running = turns.values.first { $0.chatId == interrupt.chatId && $0.end == nil }
@@ -342,12 +361,30 @@ public actor FakeServer {
         requests.values.contains { $0.chatId == chatId && $0.state == .open }
     }
 
-    func send(_ text: String, to chatId: ChatId) -> Item {
+    func send(
+        _ text: String, attachments: [Attachment] = [], to chatId: ChatId
+    ) -> Item {
         let item = addItem(
             to: chatId, turnId: nil,
-            .userMessage(UserMessage(text: text, attachments: [], sender: .user, delivery: .waiting)))
+            .userMessage(
+                UserMessage(
+                    text: text, attachments: attachments, sender: .user, delivery: .waiting)))
         startWorking(in: chatId)
         return item
+    }
+
+    func waitingMessage(_ id: ItemId) -> (Item, UserMessage)? {
+        for item in items.values.joined() where item.id == id {
+            if case .userMessage(let message) = item.content, message.delivery == .waiting {
+                return (item, message)
+            }
+        }
+        return nil
+    }
+
+    func removeItem(_ item: Item) {
+        items[item.chatId]?.removeAll { $0.id == item.id }
+        publish(.itemRemoved(ItemRemoved(chatId: item.chatId, itemId: item.id)))
     }
 
     private func change(_ id: ChatId, _ edit: (Chat) -> Chat) -> CommandOutcome {
@@ -459,7 +496,7 @@ public actor FakeServer {
         if let taskId = chat.taskId { refresh(taskId) }
     }
 
-    private func set(_ item: Item) {
+    func set(_ item: Item) {
         items[item.chatId, default: []].removeAll { $0.id == item.id }
         items[item.chatId, default: []].append(item)
         publish(.item(item))
@@ -495,15 +532,17 @@ public actor FakeServer {
     @discardableResult
     func addChat(
         title: String, agentId: AgentId, folder: String, projectId: ProjectId? = nil,
-        taskId: TaskId? = nil, updatedAt: Timestamp? = nil, context: ContextUsage? = nil
+        taskId: TaskId? = nil, updatedAt: Timestamp? = nil, context: ContextUsage? = nil,
+        settings: ChatSettings? = nil
     ) -> ChatId {
         let id = UUID().uuidString
+        let usual = self.settings.agentDefaults.first { $0.agentId == agentId }?.settings
         items[id] = []
         set(
             Chat(
                 id: id, projectId: projectId, taskId: taskId, title: title, agentId: agentId,
-                nextAgentId: nil, settings: Self.chatSettings, folder: folder, status: .idle, archived: false, context: context,
-                createdAt: updatedAt ?? now,
+                nextAgentId: nil, settings: settings ?? usual ?? Self.chatSettings, folder: folder,
+                status: .idle, archived: false, context: context, createdAt: updatedAt ?? now,
                 updatedAt: updatedAt ?? now))
         return id
     }
@@ -544,11 +583,13 @@ public actor FakeServer {
 
 extension Chat {
     func with(
-        title: String? = nil, status: ChatStatus? = nil, archived: Bool? = nil
+        title: String? = nil, status: ChatStatus? = nil, archived: Bool? = nil,
+        settings: ChatSettings? = nil
     ) -> Chat {
         Chat(
             id: id, projectId: projectId, taskId: taskId, title: title ?? self.title,
-            agentId: agentId, nextAgentId: nextAgentId, settings: settings, folder: folder,
+            agentId: agentId, nextAgentId: nextAgentId,
+            settings: settings ?? self.settings, folder: folder,
             status: status ?? self.status,
             archived: archived ?? self.archived,
             context: context, createdAt: createdAt, updatedAt: updatedAt)

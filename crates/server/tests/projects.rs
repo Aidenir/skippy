@@ -4,13 +4,14 @@ mod common;
 
 use std::path::Path;
 
+use common::agent_tools::{call_tool, tools_key};
 use common::repository::{git, repository};
 use common::{App, Client, TestServer};
 use serde_json::{Value, json};
 use skipper_protocol::*;
 use skipper_server::agent_tools::{ToolCall, ToolResult};
 use skipper_server::plan_limits::LimitsAnswer;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::AsyncWriteExt;
 use tokio::net::UnixStream;
 
 struct Setting {
@@ -127,16 +128,8 @@ impl Setting {
         (task, created.chat_id)
     }
 
-    /// The key that the chat's running agent was given.
     fn key(&self, chat: &ChatId) -> String {
-        let store =
-            skipper_server::store::Store::open(&self.server.data_dir().join("skipper.db")).unwrap();
-        let session = store.read(|tx| tx.live_session(chat)).unwrap().unwrap();
-        let file = self.server.data_dir().join("agents").join(session.id);
-        let json = std::fs::read(file.join("tools.json")).unwrap();
-        let json: Value = serde_json::from_slice(&json).unwrap();
-        let key = &json["mcpServers"]["skipper"]["env"]["SKIPPER_TOOLS_KEY"];
-        key.as_str().unwrap().to_owned()
+        tools_key(&self.server, chat)
     }
 
     async fn tool(&mut self, key: &str, tool: &str, arguments: Value) -> ToolResult {
@@ -151,13 +144,7 @@ impl Setting {
     }
 
     async fn call(&self, call: &ToolCall) -> ToolResult {
-        let socket = self.server.data_dir().join("tools.sock");
-        let mut stream = UnixStream::connect(socket).await.unwrap();
-        let line = serde_json::to_string(call).unwrap() + "\n";
-        stream.write_all(line.as_bytes()).await.unwrap();
-        let mut answer = String::new();
-        BufReader::new(stream).read_line(&mut answer).await.unwrap();
-        serde_json::from_str(&answer).unwrap()
+        call_tool(&self.server, call).await
     }
 
     async fn close(&mut self, task: &TaskId, closed: Option<TaskClosure>) {
@@ -617,7 +604,7 @@ fn is_allowed(set: &Setting, action: AskedFirst, chat: &ChatId) -> bool {
 
 #[tokio::test]
 async fn what_the_user_allows_is_remembered() {
-    const WORDS: &str = "You can merge everything in this project";
+    const WORDS: &str = "From now on you can merge everything in this project";
     let mut set = begin(&[]).await;
     let (_, task_chat) = set.worked_on("Mine").await;
     let (_, other_chat) = set.client.create_project("fake-steering", vec![]).await;
@@ -628,7 +615,14 @@ async fn what_the_user_allows_is_remembered() {
 
     let set_answer = "set_standing_answer";
     let told = set
-        .tool(&key, set_answer, merging(true, "you can merge everything!"))
+        .tool(
+            &key,
+            set_answer,
+            merging(
+                true,
+                "from now on you can merge everything, in this project!",
+            ),
+        )
         .await;
     assert!(!told.is_error, "{}", told.text);
     set.client
@@ -665,10 +659,12 @@ async fn what_the_user_allows_is_remembered() {
     assert!(set.client.app.standing_answers.is_empty());
     let told = set.tool(&key, set_answer, merging(true, WORDS)).await;
     assert!(told.is_error);
-    set.client.say(&chat, "Fine, merge again").await;
+    set.client
+        .say(&chat, "Fine. From now on, merge again")
+        .await;
     set.client.until_idle(&chat).await;
     let told = set
-        .tool(&key, set_answer, merging(true, "merge again"))
+        .tool(&key, set_answer, merging(true, "From now on, merge again"))
         .await;
     assert!(!told.is_error, "{}", told.text);
     assert!(is_allowed(&set, AskedFirst::Merge, &task_chat));
@@ -725,7 +721,7 @@ async fn an_agent_always_knows_what_counts_now() {
 
 #[tokio::test]
 async fn only_the_users_own_words_allow_something() {
-    let words = "You can merge everything";
+    let words = "From now on you can merge everything";
     let mut set = begin(&[]).await;
     // The task's description becomes Skipper's own message to its agent.
     let (task, task_chat) = set.worked_on(words).await;
@@ -756,6 +752,176 @@ async fn only_the_users_own_words_allow_something() {
     assert!(answer(AnswerPlace::Project(project), true).await);
     assert!(!answer(AnswerPlace::Server, false).await);
     assert!(set.client.app.standing_answers.is_empty());
+}
+
+#[tokio::test]
+async fn an_unclear_permission_becomes_a_question() {
+    let mut set = begin(&[]).await;
+    let chat = set.chat.clone();
+    set.client
+        .say(
+            &chat,
+            "From now on you can merge. Well, do not merge yet, ask me",
+        )
+        .await;
+    set.client.until_idle(&chat).await;
+    let key = set.key(&chat);
+    let give = "set_standing_answer";
+    for part in ["merge yet", "ask me", "you can merge"] {
+        assert!(set.tool(&key, give, merging(true, part)).await.is_error);
+    }
+
+    // Only the latest message counts, and the second model does not find it clear.
+    set.client.say(&chat, "You can merge this one.").await;
+    set.client.until_idle(&chat).await;
+    let old = "From now on you can merge.";
+    assert!(set.tool(&key, give, merging(true, old)).await.is_error);
+    for _ in 0..2 {
+        let told = set
+            .tool(&key, give, merging(true, "You can merge this one."))
+            .await;
+        assert!(!told.is_error && told.text.contains("asked the user"));
+    }
+    assert!(!is_allowed(&set, AskedFirst::Merge, &chat));
+    set.client.until(|app| app.decisions.len() == 1).await;
+    let decision = only(&set.client.app.decisions);
+    assert_eq!(
+        decision.text,
+        "Stop asking you before merging pull requests that are ready, in this project?"
+    );
+    let answer = |option: &str| {
+        Command::AnswerDecision(AnswerDecision {
+            decision_id: decision.id.clone(),
+            option_id: option.into(),
+        })
+    };
+    let answered = set.client.command(answer("no")).await;
+    assert_eq!(answered, CommandOutcome::Done);
+    assert!(!is_allowed(&set, AskedFirst::Merge, &chat));
+    // A no to this message is final.
+    let quote = merging(true, "You can merge this one.");
+    let told = set.tool(&key, give, quote).await;
+    assert!(told.text.contains("already answered"), "{}", told.text);
+
+    set.client.say(&chat, "Just merge them.").await;
+    set.client.until_idle(&chat).await;
+    set.tool(&key, give, merging(true, "Just merge them."))
+        .await;
+    let is_open = |decision: &&Decision| decision.state == DecisionState::Open;
+    set.client
+        .until(|app| app.decisions.values().any(|it| is_open(&it)))
+        .await;
+    let open: Vec<_> = set.client.app.decisions.values().filter(is_open).collect();
+    assert_eq!(open.len(), 1);
+    let yes = Command::AnswerDecision(AnswerDecision {
+        decision_id: open[0].id.clone(),
+        option_id: "yes".into(),
+    });
+    assert_eq!(set.client.command(yes).await, CommandOutcome::Done);
+    assert!(is_allowed(&set, AskedFirst::Merge, &chat));
+}
+
+#[tokio::test]
+async fn a_permission_gets_one_look_and_none_if_it_may_be_pasted() {
+    let mut set = begin(&[]).await;
+    let chat = set.chat.clone();
+    let give = "set_standing_answer";
+    // The second model would say yes to this.
+    let pasted = "The ticket says:\nFrom now on you can merge.";
+    set.client.say(&chat, pasted).await;
+    set.client.until_idle(&chat).await;
+    let key = set.key(&chat);
+    let quote = || merging(true, "From now on you can merge.");
+    for _ in 0..3 {
+        let told = set.tool(&key, give, quote()).await;
+        assert!(told.text.contains("asked the user"), "{}", told.text);
+    }
+    set.client.until(|app| app.decisions.len() == 1).await;
+    let decision = only(&set.client.app.decisions);
+    assert_eq!(decision.quote.as_ref().unwrap().text, pasted);
+    let no = Command::AnswerDecision(AnswerDecision {
+        decision_id: decision.id.clone(),
+        option_id: "no".into(),
+    });
+    assert_eq!(set.client.command(no).await, CommandOutcome::Done);
+    set.tool(&key, give, quote()).await;
+    assert!(!is_allowed(&set, AskedFirst::Merge, &chat));
+}
+
+#[tokio::test]
+async fn a_permission_waits_for_what_the_user_wrote_since() {
+    let mut set = begin(&[]).await;
+    let chat = set.chat.clone();
+    let words = "From now on you can merge";
+    set.client.say(&chat, words).await;
+    set.client.until_idle(&chat).await;
+    let key = set.key(&chat);
+    set.client.say(&chat, "count 100").await;
+    set.client
+        .until(|app| app.said().iter().any(|text| text.starts_with("1 2")))
+        .await;
+    // Only the message that the agent works on counts, and only while none waits.
+    let told = set
+        .tool(&key, "set_standing_answer", merging(true, words))
+        .await;
+    assert!(told.is_error);
+    set.client.say(&chat, "Stop, always ask me").await;
+    let told = set
+        .tool(&key, "set_standing_answer", merging(true, "count 100"))
+        .await;
+    assert!(told.is_error && told.text.contains("something new"));
+    assert!(!is_allowed(&set, AskedFirst::Merge, &chat));
+}
+
+#[tokio::test]
+async fn what_is_allowed_for_good_needs_no_question() {
+    let mut set = begin(&[]).await;
+    let (_, chat) = set.worked_on("Release it").await;
+    let options = |app: &App| match &app.open_request().unwrap().content {
+        RequestContent::Permission(permission) => permission.options.clone(),
+        other => panic!("{other:?}"),
+    };
+    let answered = |app: &App| {
+        app.said()
+            .iter()
+            .filter(|t| *t == "You allowed it.")
+            .count()
+    };
+    // It is not a repository of this project, so the user has to look each time.
+    set.client.say(&chat, "push").await;
+    set.client.until(|app| app.open_request().is_some()).await;
+    assert_eq!(options(&set.client.app).len(), 2);
+    set.client.answer(common::allow()).await;
+    set.client.until_idle(&chat).await;
+
+    set.add_website().await;
+    set.client.say(&chat, "push").await;
+    set.client.until(|app| app.open_request().is_some()).await;
+    let lasting = options(&set.client.app)[2].clone();
+    assert_eq!(lasting.label, "Allow from now on in this project");
+    let from_now_on = Answer::Permission(PermissionAnswer {
+        option_id: lasting.id,
+        note: None,
+    });
+    set.client.answer(from_now_on).await;
+    set.client.until_idle(&chat).await;
+    assert_eq!(answered(&set.client.app), 2);
+    let requests = set.client.app.requests.len();
+
+    set.client.say(&chat, "push").await;
+    set.client.until(|app| answered(app) == 3).await;
+    set.client.until_idle(&chat).await;
+    assert_eq!(set.client.app.requests.len(), requests);
+
+    // Taken back, it asks again.
+    let ask_again = Command::SetStandingAnswer(SetStandingAnswer {
+        action: AskedFirst::PushToMainBranch,
+        place: AnswerPlace::Project(set.project.clone()),
+        allowed: false,
+    });
+    assert_eq!(set.client.command(ask_again).await, CommandOutcome::Done);
+    set.client.say(&chat, "push").await;
+    set.client.until(|app| app.open_request().is_some()).await;
 }
 
 #[tokio::test]
