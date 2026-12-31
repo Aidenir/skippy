@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use skipper_protocol::{
-    Agent, AgentAbilities, AgentId, AgentOptions, Answer, ItemId, Notice, NoticeLevel,
-    RequestContent,
+    Agent, AgentAbilities, AgentId, AgentOptions, Answer, ChatSettings, ItemId, Notice,
+    NoticeLevel, RequestContent,
 };
 
 use crate::driver::{AgentEvent, AskOptions, Driver, Judge, Launch, Message, Start};
@@ -20,7 +20,7 @@ pub enum FakeInput {
     Options,
     TakeBack { id: ItemId },
     Interrupt,
-    Continue,
+    Continue { text: String },
 }
 
 pub struct FakeDriver {
@@ -126,7 +126,7 @@ impl Driver for FakeDriver {
         })
     }
 
-    fn read_options(&self, line: &str) -> Option<AgentOptions> {
+    fn read_options(&self, _heard: &mut Value, line: &str) -> Option<AgentOptions> {
         serde_json::from_str(line).ok()
     }
 
@@ -138,7 +138,8 @@ impl Driver for FakeDriver {
         line(&FakeInput::Interrupt)
     }
 
-    fn recover(&self, _state: &Value) -> Option<String> {
-        self.steers.then(|| line(&FakeInput::Continue))
+    fn recover(&self, _state: &Value, text: &str, _settings: &ChatSettings) -> Option<String> {
+        let text = text.to_owned();
+        self.steers.then(|| line(&FakeInput::Continue { text }))
     }
 }

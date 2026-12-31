@@ -121,7 +121,8 @@ impl Server {
         {}
         let detail = ending(&files);
         info!("chat {}: the agent ended: {detail}", chat.0);
-        self.store.write(|tx| tx.session_ended(&session, &detail))?;
+        self.store
+            .write(|tx| tx.session_ended(&session, &detail, &self.drivers, &self.dir))?;
         let _ = std::fs::remove_dir_all(&files.0);
         Ok(())
     }
@@ -165,7 +166,8 @@ impl Server {
                 Ok((
                     tx.inputs_after(&session.id, sent)?,
                     driver.phase(&session.driver_state) == Phase::Broken
-                        || tx.is_done_with_agent(&session.chat_id)?,
+                        || tx.is_done_with_agent(&session.chat_id)?
+                        || tx.can_switch(&session.chat_id)?,
                 ))
             })?;
             for input in inputs {
@@ -218,7 +220,7 @@ impl Server {
             .collect::<Vec<_>>();
         self.store.write(|tx| {
             let events = tx.let_through(&next, driver, events)?;
-            tx.apply(&next, events)
+            tx.apply(&next, events, &self.dir)
         })?;
         *session = next;
         Ok(true)

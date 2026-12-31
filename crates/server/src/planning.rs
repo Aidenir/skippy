@@ -1,0 +1,222 @@
+//! Which commands only look, for agents that plan before they change anything.
+
+use std::collections::BTreeSet;
+
+use crate::shell_words::{Simple, Word, commands};
+
+pub const NOT_YET: &str = "You are planning, and the user has not approved a plan yet. Skipper \
+    only allows what it knows to change nothing. Look at files and at the repository with simple \
+    commands, and leave the rest for after the approval.";
+
+/// Programs that cannot write anywhere, whatever their arguments are.
+const ONLY_LOOK: &[&str] = &[
+    "cat", "head", "tail", "wc", "cut", "tr", "grep", "egrep", "fgrep", "ls", "stat", "diff",
+    "cmp", "jq", "basename", "dirname", "realpath", "readlink", "du", "df", "pwd", "echo",
+    "printf", "true", "false", "test", "[", "[[", ":", "which", "type", "uname", "cd",
+];
+
+/// The same for parts of git, apart from the options in `WRITES`.
+const GIT: &[&str] = &[
+    "status",
+    "log",
+    "diff",
+    "show",
+    "blame",
+    "grep",
+    "rev-parse",
+    "rev-list",
+    "ls-files",
+    "ls-tree",
+    "cat-file",
+    "describe",
+    "shortlog",
+    "merge-base",
+    "for-each-ref",
+    "name-rev",
+];
+
+const GH: &[(&str, &[&str])] = &[
+    ("pr", &["view", "list", "diff", "checks", "status"]),
+    ("issue", &["view", "list", "status"]),
+    ("run", &["view", "list"]),
+    ("release", &["view", "list"]),
+    ("repo", &["view", "list"]),
+];
+
+/// How options begin that write a file or start a program.
+const WRITES: &[&str] = &[
+    "--output",
+    "-O",
+    "--open-files",
+    "--ext-diff",
+    "--textconv",
+    "--pre",
+    "--hostname-bin",
+    "--compress-program",
+    "--filters",
+    "-delete",
+    "-exec",
+    "-ok",
+    "-fprint",
+    "-fls",
+    "--web",
+    "-w",
+];
+
+/// Whether this changes nothing. When in doubt, it does.
+pub fn only_looks(command: &str) -> bool {
+    commands(command).is_some_and(|found| found.iter().all(looks))
+}
+
+/// Whether a tool of a connected server changes nothing.
+pub fn tool_only_looks(tool: &str) -> bool {
+    let name = tool.rsplit("__").next().unwrap_or_default();
+    let first = name.split(['_', '-']).next().unwrap_or_default();
+    let looks = ["get", "list", "search", "read", "find", "view"];
+    // What the user allows has nothing to do with the plan.
+    looks.contains(&first.to_lowercase().as_str()) || tool == "mcp__skipper__set_standing_answer"
+}
+
+fn looks(simple: &Simple) -> bool {
+    let is_nothing = |file: &Word| file.text == "/dev/null" && !file.unsure;
+    let Some((first, arguments)) = simple.words.split_first() else {
+        return simple.files.iter().all(is_nothing);
+    };
+    if first.unsure || !simple.variables.is_empty() || !simple.files.iter().all(is_nothing) {
+        return false;
+    }
+    let texts: Vec<&str> = arguments.iter().map(|word| word.text.as_str()).collect();
+    if ONLY_LOOK.contains(&first.text.as_str()) {
+        // Bash runs what stands in an index, as in `[[ 'a[$(touch b)]' -eq 1 ]]`.
+        let evaluates = ["test", "[", "[[", "printf"].contains(&first.text.as_str());
+        let has_command = |text: &&str| text.contains("$(") || text.contains('`');
+        return !evaluates || !texts.iter().any(has_command);
+    }
+    if arguments.iter().any(|word| word.unsure) || texts.iter().any(|text| could_write(text)) {
+        return false;
+    }
+    match first.text.as_str() {
+        "find" | "rg" => true,
+        "sort" => !texts.iter().any(|text| is_short(text, 'o')),
+        "sed" => prints_lines(&texts),
+        "git" => git_looks(&texts),
+        "gh" => GH.iter().any(|(area, parts)| {
+            texts.first() == Some(area) && texts.get(1).is_some_and(|part| parts.contains(part))
+        }),
+        _ => false,
+    }
+}
+
+fn could_write(text: &str) -> bool {
+    // `--out=a` is enough for `--output=a`.
+    let name = text.split('=').next().unwrap_or_default();
+    let is_long = name.starts_with("--") && name.len() > 2;
+    let begins = |option: &&str| text.starts_with(option) || is_long && option.starts_with(name);
+    WRITES.iter().any(begins)
+}
+
+/// Whether this has the short option in it, also together with others as in `-uo`.
+fn is_short(text: &str, option: char) -> bool {
+    text.starts_with('-') && !text.starts_with("--") && text.contains(option)
+}
+
+/// As in `sed -n 1,20p file`. Other scripts can write files and start programs.
+fn prints_lines(texts: &[&str]) -> bool {
+    let ["-n", script, files @ ..] = texts else {
+        return false;
+    };
+    let is_line = |sign: char| sign.is_ascii_digit() || [',', ';', '$', 'p'].contains(&sign);
+    script.chars().all(is_line) && !files.iter().any(|file| file.starts_with('-'))
+}
+
+fn git_looks(texts: &[&str]) -> bool {
+    let mut rest = texts;
+    let (action, arguments) = loop {
+        match rest {
+            ["-C", _, after @ ..] | ["--no-pager", after @ ..] => rest = after,
+            [action, arguments @ ..] => break (*action, arguments),
+            [] => return false,
+        }
+    };
+    let known: BTreeSet<&str> = match action {
+        "branch" => ["-a", "-r", "-v", "-vv", "--list", "--show-current"].into(),
+        "remote" => ["-v"].into(),
+        "stash" | "worktree" => return arguments == ["list"],
+        action => return GIT.contains(&action),
+    };
+    arguments.iter().all(|argument| known.contains(argument))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn looking_around_is_fine() {
+        for command in [
+            "cat a.txt",
+            "ls -la src && git status",
+            "git log --oneline -5 | head -3",
+            "git -C other diff main...HEAD 2>/dev/null",
+            "rg -n 'fn main' src 2>&1 | wc -l",
+            "find . -name '*.rs' | sort | head",
+            "sed -n '1,40p' src/main.rs",
+            "cd src; pwd",
+            "ls a &>/dev/null; echo $?",
+            "ls a >/dev/null 2>&1 && echo yes 1>&2",
+            "gh pr view 12",
+            "git branch --show-current",
+            "for f in a b; do cat $f; done",
+        ] {
+            assert!(only_looks(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn everything_else_has_to_wait() {
+        for command in [
+            "touch a",
+            "echo a > b",
+            "cat a >> b",
+            "echo a &> b",
+            "echo a &>> b",
+            "echo a >& b",
+            "echo a >| b",
+            "echo a > 1",
+            "echo a &>1",
+            "echo a >&1b",
+            "sort --o=a b",
+            "git diff --out=a",
+            "echo $(touch a)",
+            "ls; rm a",
+            "find . -delete",
+            "find . -exec rm {} +",
+            "sort -uo a b",
+            "sort --compress-program=./a b",
+            "rg --hostname-bin=./a b",
+            "rg --pre ./a b",
+            "git cat-file --filters HEAD:a",
+            "[[ 'a[$(touch b)]' -eq 1 ]]",
+            "sed -i s/a/b/ c",
+            "sed -n 'w b' a",
+            "git commit -m a",
+            "git branch new",
+            "git diff --output=a",
+            "git -c core.pager=touch log",
+            "GIT_PAGER=touch git log",
+            "git $X",
+            "$X a",
+            "gh pr create",
+            "gh api -X POST a",
+            "npm test",
+            "bash -c 'cat a'",
+            "xargs touch < a",
+            "echo 'oops",
+        ] {
+            assert!(!only_looks(command), "{command}");
+        }
+        assert!(tool_only_looks("mcp__skipper__list_tasks"));
+        assert!(!tool_only_looks("mcp__skipper__create_task"));
+        assert!(!tool_only_looks("mcp__files__write_file"));
+    }
+}

@@ -108,8 +108,9 @@ async fn ask(driver: &dyn Driver, folder: &std::path::Path) -> Result<AgentOptio
     input.write_all(ask.input.as_bytes()).await?;
     let output = agent.stdout.take().context("the agent has no output")?;
     let mut lines = BufReader::new(output).lines();
+    let mut heard = serde_json::Value::Null;
     while let Some(line) = lines.next_line().await? {
-        if let Some(options) = driver.read_options(&line) {
+        if let Some(options) = driver.read_options(&mut heard, &line) {
             // It ends by itself when its input does.
             drop(input);
             let _ = tokio::time::timeout(Duration::from_secs(2), agent.wait()).await;
