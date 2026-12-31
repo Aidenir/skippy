@@ -351,6 +351,13 @@ async fn a_key_only_opens_its_own_project() {
     let url = json!({ "url": "https://github.com/example/website/pull/12" });
     let linked = set.tool(&mine, "register_pull_request", url.clone()).await;
     assert!(!linked.is_error);
+    // Or from another task, where the user may have allowed less.
+    let (_, neighbour) = set.worked_on("Neighbour").await;
+    let neighbour = set.key(&neighbour);
+    let taken = set
+        .tool(&neighbour, "register_pull_request", url.clone())
+        .await;
+    assert!(taken.text.contains("another task"), "{}", taken.text);
     let create = CreateTask {
         project_id: other_project.clone(),
         parent_id: None,
@@ -373,7 +380,7 @@ async fn a_key_only_opens_its_own_project() {
     };
     set.client.command(Command::AddRepository(add)).await;
     let taken = set.tool(&their_task, "register_pull_request", url).await;
-    assert!(taken.text.contains("another project"), "{}", taken.text);
+    assert!(taken.text.contains("another task"), "{}", taken.text);
     set.client
         .until(|app| app.tasks[&task].status == TaskStatus::InReview)
         .await;
@@ -863,6 +870,39 @@ async fn what_is_allowed_for_good_needs_no_question() {
 }
 
 #[tokio::test]
+async fn an_allowed_merge_is_left_to_skipper() {
+    let mut set = begin(&[]).await;
+    let (_, chat) = set.worked_on("Release it").await;
+    set.add_website().await;
+    set.client.say(&chat, "land").await;
+    set.client.until(|app| app.open_request().is_some()).await;
+    let lasting = match &set.client.app.open_request().unwrap().content {
+        RequestContent::Permission(permission) => permission.options[2].clone(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(lasting.lasting.unwrap().action, AskedFirst::Merge);
+    let from_now_on = Answer::Permission(PermissionAnswer {
+        option_id: lasting.id,
+        note: None,
+    });
+    set.client.answer(from_now_on).await;
+    set.client.until_idle(&chat).await;
+    let requests = set.client.app.requests.len();
+
+    // From then on, the agent need not do it, and the user is not asked.
+    set.client.say(&chat, "land").await;
+    let refused = |app: &App| app.said().iter().any(|text| *text == "You rejected it.");
+    set.client.until(refused).await;
+    set.client.until_idle(&chat).await;
+    assert_eq!(set.client.app.requests.len(), requests);
+
+    // Skipper does not merge by itself for the project's own chat, so that still asks.
+    let own = set.chat.clone();
+    set.client.say(&own, "land").await;
+    set.client.until(|app| app.open_request().is_some()).await;
+}
+
+#[tokio::test]
 async fn a_pull_request_follows_the_answer_for_its_task() {
     let mut set = begin(&[]).await;
     let (task, chat) = set.worked_on("Add a form").await;
@@ -898,6 +938,35 @@ async fn a_pull_request_follows_the_answer_for_its_task() {
         let both = (may_merge(&with_task), may_merge(&without));
         assert_eq!(both, expected, "{place:?}");
     }
+
+    // Another chat of the task where the user wants to be asked counts too.
+    let place = |place| SetStandingAnswer {
+        action: AskedFirst::Merge,
+        place,
+        allowed: true,
+    };
+    let in_project = place(AnswerPlace::Project(set.project.clone()));
+    set.client
+        .command(Command::SetStandingAnswer(in_project))
+        .await;
+    let more = Command::CreateChat(CreateChat {
+        settings: None,
+        agent_id: AgentId("fake".into()),
+        folder: None,
+        title: None,
+        project_id: Some(set.project.clone()),
+        task_id: with_task.task_id.clone(),
+    });
+    let CommandOutcome::ChatCreated(more) = set.client.command(more).await else {
+        panic!("no second chat");
+    };
+    assert!(store.read(|tx| tx.may_merge(&with_task)).unwrap());
+    let ask = SetStandingAnswer {
+        allowed: false,
+        ..place(AnswerPlace::Chat(more.chat_id))
+    };
+    set.client.command(Command::SetStandingAnswer(ask)).await;
+    assert!(!store.read(|tx| tx.may_merge(&with_task)).unwrap());
 }
 
 #[tokio::test]
