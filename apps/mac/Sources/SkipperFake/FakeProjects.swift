@@ -56,6 +56,17 @@ extension FakeServer {
         return .repositoryAdded(RepositoryAdded(repositoryId: id))
     }
 
+    /// Only pretends, and is done right away.
+    func cloneRepository(_ clone: CloneRepository) -> CommandOutcome {
+        let name = clone.address.split(separator: "/").last.map(String.init) ?? "repository"
+        guard name != "missing" else {
+            return Self.failed(.invalid, "Repository not found.")
+        }
+        let folder = clone.parent ?? settings.startFolder ?? "/home"
+        let clean = name.hasSuffix(".git") ? String(name.dropLast(4)) : name
+        return .repositoryCloned(RepositoryCloned(folder: "\(folder)/\(clean)"))
+    }
+
     func removeRepository(_ remove: RemoveRepository) -> CommandOutcome {
         guard let project = projects[remove.projectId] else { return Self.noProject }
         set(

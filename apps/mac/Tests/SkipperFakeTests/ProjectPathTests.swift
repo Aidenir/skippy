@@ -135,3 +135,16 @@ private func wait(for what: String, until condition: () -> Bool) async throws {
     #expect(await session.perform(.continueAutomaticWork(goOn)) == .done)
     try await wait(for: "the end of the pause") { pause() == nil }
 }
+
+@Test @MainActor func aRepositoryIsCopiedAndThenAdded() async throws {
+    let example = try await ExampleServer.make()
+    let session = ServerSession(server: example.saved, connect: example.connect)
+    session.start()
+    defer { session.stop() }
+    try await wait(for: "the connection") { session.status == .online }
+
+    #expect(await session.clone(" example/parcels.git ") == .success("/work/parcels"))
+    #expect(
+        await session.clone("example/missing")
+            == .failure(SearchFailure(message: "Repository not found.")))
+}

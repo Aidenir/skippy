@@ -363,8 +363,9 @@ final class AppModel {
     // MARK: Projects
 
     /// Returns what went wrong, if anything.
-    func createProject(_ create: CreateProject, message: String) async -> String? {
-        guard let session else { return nil }
+    func createProject(
+        _ create: CreateProject, on session: ServerSession, message: String
+    ) async -> String? {
         switch await session.perform(.createProject(create)) {
         case .projectCreated(let created):
             destinations[session.server.id] = .chat(created.chatId)

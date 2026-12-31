@@ -183,3 +183,15 @@ import Testing
             == ChatSettings(model: "small", effort: nil, planFirst: true, fast: false))
     #expect(options.summary(of: settings.with(small)) == "Small")
 }
+
+@Test func addressesOfRepositoriesAreNotFolders() {
+    for address in [
+        "https://github.com/example/shop.git", "ssh://git@host/shop", "git@github.com:example/shop",
+        "example/shop", " example/shop.js ",
+    ] {
+        #expect(isRepositoryAddress(address), "\(address)")
+    }
+    for other in ["", "shop", "/work/shop", "~/shop", "work/", "./shop", "a/b/c", "https://", "my shop/x"] {
+        #expect(!isRepositoryAddress(other), "\(other)")
+    }
+}

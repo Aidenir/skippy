@@ -182,6 +182,27 @@ private struct AgentDefaultsRow: View {
     @State private var options = AgentOptions(models: [], commands: [])
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            defaults
+            if let version { Text(version).font(.system(size: 12)).foregroundStyle(Theme.muted) }
+        }
+        .task(id: session.status) {
+            guard session.status == .online else { return }
+            if case .success(let found) = await session.findOptions(for: agent.id) {
+                options = found
+            }
+        }
+    }
+
+    private var version: String? {
+        agent.version.map {
+            $0.installed == $0.tested
+                ? "Version \($0.installed)"
+                : "Version \($0.installed). Skipper was tested with \($0.tested), and others usually work too."
+        }
+    }
+
+    private var defaults: some View {
         HStack(spacing: 8) {
             Circle().fill(Theme.agent(agent.id)).frame(width: 7, height: 7)
             Text(agent.name)
@@ -195,12 +216,6 @@ private struct AgentDefaultsRow: View {
             }
         }
         .font(.system(size: 13))
-        .task(id: session.status) {
-            guard session.status == .online else { return }
-            if case .success(let found) = await session.findOptions(for: agent.id) {
-                options = found
-            }
-        }
     }
 }
 
