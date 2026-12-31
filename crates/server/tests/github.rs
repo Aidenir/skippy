@@ -9,7 +9,9 @@ use serde_json::json;
 use skipper_protocol::{
     CheckStatus, MainBranchRule, MergeBlocker, MergeMethod, PullRequestDetails, PullRequestState,
 };
-use skipper_server::github::{Followed, Follower, Gh, Merge, Problem, main_branch_rule, merge};
+use skipper_server::github::{
+    Followed, Follower, Gh, Merge, Problem, main_branch_rule, merge, merge_if,
+};
 use stand_in::{CheckRun, Failure, Pull, StandIn, Thread, address, gh_with, repository};
 
 const MINUTE: u64 = 60 * 1000;
@@ -377,8 +379,13 @@ async fn notices_a_push_while_it_reads() {
     github.change(1, |_| {});
     github.state().late_push = Some("commit-2");
     let mut follower = Follower::new(github.gh.clone());
+    let followed = [Followed::PullRequest(address(1))];
     for minute in 0..2 {
-        let pushed = look(&mut follower, LATER + minute * MINUTE).await;
+        let now = LATER + minute * MINUTE;
+        let round = follower.round(&followed, now).await;
+        let seen = &round.pull_requests[0];
+        assert_eq!(seen.commit_since, now);
+        let pushed = seen.details.as_ref().unwrap();
         assert_eq!(pushed.commit, "commit-2");
         assert_eq!(pushed.blockers, [MergeBlocker::ChecksNotStarted]);
     }
@@ -664,6 +671,19 @@ async fn does_not_merge_anything_else() {
     github.state().pulls.clear();
     assert_eq!(try_merge().await, Err(Problem::NotFound));
     assert!(github.state().merges.is_empty());
+}
+
+#[tokio::test]
+async fn does_not_merge_when_the_user_changed_their_mind() {
+    let github = StandIn::start();
+    github.change(1, |_| {});
+    let method = MergeMethod::Squash;
+    for (is_wanted, expected) in [(false, Merge::Unwanted), (true, Merge::Merged)] {
+        let asked = || is_wanted;
+        let result = merge_if(&github.gh, &address(1), &[], "commit-1", method, asked).await;
+        assert_eq!(result, Ok(expected));
+        assert_eq!(github.state().merges.len(), usize::from(is_wanted));
+    }
 }
 
 #[tokio::test]

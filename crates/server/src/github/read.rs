@@ -18,6 +18,8 @@ pub(super) struct Reading {
     pub details: PullRequestDetails,
     /// By whom and when, once it is.
     pub merged: Option<OutsideMerge>,
+    /// Whether the account that was used to read it opened it.
+    pub opened_by_user: bool,
     /// It can change without any sign of it in the requests that cost nothing.
     pub is_unsettled: bool,
 }
@@ -286,6 +288,7 @@ impl RepositoryNode {
         // GitHub's own name for people who deleted their account.
         let author = node.author.as_ref();
         let author = author.map_or("ghost", |author| &author.login);
+        let opened_by_user = node.viewer_did_author;
         let outsider = node.is_from_outside().then(|| author.to_owned());
         let contexts = node
             .status_check_rollup
@@ -361,6 +364,7 @@ impl RepositoryNode {
                 default_merge_method: merge_methods.first().copied(),
                 merge_methods,
             },
+            opened_by_user,
             is_unsettled,
         }
     }

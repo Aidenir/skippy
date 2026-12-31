@@ -279,10 +279,13 @@ impl<'a> Looked<'a> {
         let skip = format!("--skip-to={}", file.path);
         arguments.extend(["--patch", &skip, &self.base, "--", &file.path]);
         arguments.extend(file.old_path.as_deref());
-        Ok(match self.run(&arguments, MAX_CHANGE_BYTES).await? {
-            Some(patch) => read_patch(first_file(&String::from_utf8_lossy(&patch))),
-            None => FileChangeContent::TooLarge,
-        })
+        let (patch, is_cut) = self.run(&arguments, MAX_CHANGE_BYTES).await?;
+        let patch = String::from_utf8_lossy(&patch);
+        let own = first_file(&patch);
+        if is_cut && own.len() == patch.len() {
+            return Ok(FileChangeContent::TooLarge);
+        }
+        Ok(read_patch(own))
     }
 
     async fn text(&self, arguments: &[&str]) -> Result<String> {
@@ -291,12 +294,15 @@ impl<'a> Looked<'a> {
     }
 
     async fn whole(&self, arguments: &[&str]) -> Result<Vec<u8>> {
-        let output = self.run(arguments, MAX_LIST_BYTES).await?;
-        output.context("there are too many changes to list")
+        let (output, is_cut) = self.run(arguments, MAX_LIST_BYTES).await?;
+        if is_cut {
+            bail!("there are too many changes to list");
+        }
+        Ok(output)
     }
 
-    /// Returns nothing when git has more to say than `limit`.
-    async fn run(&self, arguments: &[&str], limit: usize) -> Result<Option<Vec<u8>>> {
+    /// Stops after `limit`, and returns whether git had more to say.
+    async fn run(&self, arguments: &[&str], limit: usize) -> Result<(Vec<u8>, bool)> {
         let mut command = tokio::process::Command::from(self.place.command(arguments));
         let mut child = command
             .env("GIT_INDEX_FILE", self.index())
@@ -320,8 +326,8 @@ impl<'a> Looked<'a> {
             .await
             .context("git took too long")??;
         match status {
-            None => Ok(None),
-            Some(status) if status.success() => Ok(Some(output)),
+            None => Ok((output, true)),
+            Some(status) if status.success() => Ok((output, false)),
             Some(_) => bail!("git could not read the changes"),
         }
     }

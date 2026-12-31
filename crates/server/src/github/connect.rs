@@ -7,16 +7,17 @@ use std::time::Duration;
 use anyhow::{Result, bail};
 use skipper_protocol::{
     GitHubRepository, LimitReached, MergeBlocker, MergeFailure, MergeProgress, MergePullRequest,
-    OutsideMerge, PullRequest, PullRequestState, Service, ServiceId, ServiceState, TaskStatus,
-    Timestamp, WorktreeState,
+    OutsideMerge, PullRequest, PullRequestId, PullRequestState, Service, ServiceId, ServiceState,
+    TaskStatus, Timestamp, WorktreeState,
 };
-use tokio::time::{Instant, sleep, timeout_at};
+use tokio::time::{Instant, sleep, timeout, timeout_at};
 use tracing::error;
 
+use super::automatic::can_wait;
 use super::follow::{Address, Followed, Follower, Round};
 use super::gh::{Gh, Login, Problem};
 use super::main_branch::main_branch_rule;
-use super::merge::{Merge, merge};
+use super::merge::{Merge, merge_if};
 use crate::runner::Server;
 use crate::store::{Store, Tx, now};
 
@@ -38,6 +39,14 @@ pub struct Settings {
     /// The GitHub that the state of the connection is about.
     pub host: String,
     pub interval: Duration,
+}
+
+impl Settings {
+    /// How long after a new commit all of its checks have appeared: two minutes, unless a
+    /// test looks more often.
+    fn checks_start(&self) -> Duration {
+        self.interval * 2
+    }
 }
 
 /// Follows and merges pull requests for as long as the server runs.
@@ -264,63 +273,158 @@ async fn look_at_main_branches(
 
 async fn carry_out_merges(server: &Server, settings: &Settings) {
     let mut changes = server.store.watch();
+    // What Skipper wanted to merge by itself and could not, and when to look again.
+    let mut later: HashMap<PullRequestId, Timestamp> = HashMap::new();
     loop {
         changes.mark_unchanged();
-        if let Err(error) = merge_all(server, settings).await {
+        let result = match start_allowed_merges(server, settings, &mut later) {
+            Ok(()) => merge_all(server, settings, &mut later).await,
+            error => error,
+        };
+        if let Err(error) = result {
             error!("merging: {error:#}");
             sleep(Duration::from_secs(5)).await;
             continue;
         }
-        if changes.changed().await.is_err() {
+        // Also without a change, because time alone can make one ready.
+        if let Ok(Err(_)) = timeout(settings.interval, changes.changed()).await {
             return;
         }
     }
 }
 
-async fn merge_all(server: &Server, settings: &Settings) -> Result<()> {
+/// Asks for the merges that the user has allowed for good and that are ready.
+fn start_allowed_merges(
+    server: &Server,
+    settings: &Settings,
+    later: &mut HashMap<PullRequestId, Timestamp>,
+) -> Result<()> {
+    later.retain(|_, at| now() < *at);
+    let is_due = |merge: &MergePullRequest| !later.contains_key(&merge.pull_request_id);
+    // Agents change the database all the time, so writing waits until there is a reason.
+    if !server
+        .store
+        .read(|tx| tx.allowed_merges(settings.checks_start()))?
+        .iter()
+        .any(is_due)
+    {
+        return Ok(());
+    }
+    server.store.write(|tx| {
+        for merge in tx
+            .allowed_merges(settings.checks_start())?
+            .into_iter()
+            .filter(is_due)
+        {
+            if let Some(pull) = tx.pull_request(&merge.pull_request_id)? {
+                tx.request_merge(pull, &merge, true)?;
+            }
+        }
+        Ok(())
+    })
+}
+
+/// A merge that was asked for.
+struct Asked {
+    at: Timestamp,
+    merge: MergePullRequest,
+    /// By Skipper itself, because the user has allowed that for good.
+    is_automatic: bool,
+}
+
+async fn merge_all(
+    server: &Server,
+    settings: &Settings,
+    later: &mut HashMap<PullRequestId, Timestamp>,
+) -> Result<()> {
     let merges = server.store.read(|tx| tx.merges())?;
     if merges.is_empty() {
         return Ok(());
     }
     let gh = with_account(server, settings).await?;
-    for (at, command) in merges {
-        let Some(pull) = server
-            .store
-            .read(|tx| tx.pull_request(&command.pull_request_id))?
-        else {
-            continue;
-        };
-        let address = Address {
-            repository: pull.repository,
-            number: pull.number,
-        };
-        let known = pull.details.map(|details| details.blockers);
-        let known = known.unwrap_or_default();
-        let failure = if now() > at + MERGE_PATIENCE_MS {
-            Some("The server was stopped before it could merge. Try again.".to_owned())
-        } else {
-            // Saved first, because it can go through without Skipper hearing of it.
-            let id = &command.pull_request_id;
-            let earlier = server.store.write(|tx| {
-                let earlier = tx.tried_commit(id)?;
-                tx.set_tried_commit(id, Some(&command.commit))?;
-                Ok(earlier)
-            })?;
-            let result = merge(&gh, &address, &known, &command.commit, command.method).await;
-            let tried = match &result {
-                Ok(Merge::Merged | Merge::Unconfirmed(_)) => Some(command.commit.clone()),
-                // This try changed nothing, but an earlier one can still have worked.
-                Err(_) => earlier,
-                Ok(_) => None,
-            };
-            server
-                .store
-                .write(|tx| tx.set_tried_commit(id, tried.as_deref()))?;
-            why_not(result, account_for(&gh, &address.repository.host))
-        };
-        server.store.write(|tx| tx.merge_ended(&command, failure))?;
+    for asked in merges {
+        merge_one(server, settings, &gh, &asked, later).await?;
     }
     Ok(())
+}
+
+async fn merge_one(
+    server: &Server,
+    settings: &Settings,
+    gh: &Gh,
+    asked: &Asked,
+    later: &mut HashMap<PullRequestId, Timestamp>,
+) -> Result<()> {
+    let command = &asked.merge;
+    let id = &command.pull_request_id;
+    let is_late = now() > asked.at + MERGE_PATIENCE_MS;
+    if is_late && !asked.is_automatic {
+        let message = "The server was stopped before it could merge. Try again.";
+        return server
+            .store
+            .write(|tx| tx.merge_ended(command, Some(message.into())));
+    }
+    let started = server.store.write(|tx| {
+        // The user can have taken it back, or given the agent more to do.
+        if asked.is_automatic
+            && (is_late || !tx.is_still_allowed(command, settings.checks_start())?)
+        {
+            tx.drop_merge(id)?;
+            return Ok(None);
+        }
+        let Some(pull) = tx.pull_request(id)? else {
+            return Ok(None);
+        };
+        // Saved first, because it can go through without Skipper hearing of it.
+        let earlier = tx.tried_commit(id)?;
+        tx.set_tried_commit(id, Some(&command.commit))?;
+        Ok(Some((pull, earlier)))
+    })?;
+    let Some((pull, earlier)) = started else {
+        return Ok(());
+    };
+    let address = Address {
+        repository: pull.repository,
+        number: pull.number,
+    };
+    let known = pull.details.map(|details| details.blockers);
+    let known = known.unwrap_or_default();
+    // GitHub can take a while to say whether it is ready.
+    let is_wanted = || {
+        let allowed = || {
+            server
+                .store
+                .read(|tx| tx.is_still_allowed(command, settings.checks_start()))
+        };
+        !asked.is_automatic || allowed().unwrap_or(false)
+    };
+    let (commit, method) = (&command.commit, command.method);
+    let result = merge_if(gh, &address, &known, commit, method, is_wanted).await;
+    let tried = match &result {
+        Ok(Merge::Merged | Merge::Unconfirmed(_)) => Some(command.commit.clone()),
+        // This try changed nothing, but an earlier one can still have worked.
+        Err(_) => earlier,
+        Ok(_) => None,
+    };
+    let waits = asked.is_automatic && can_wait(&result);
+    if waits {
+        let mut next = now() + settings.interval.as_millis() as Timestamp;
+        if let Err(Problem::Limited { until }) = &result {
+            next = next.max(*until);
+        }
+        later.insert(id.clone(), next);
+    }
+    let failure = why_not(result, account_for(gh, &address.repository.host));
+    server.store.write(|tx| {
+        tx.set_tried_commit(id, tried.as_deref())?;
+        if waits {
+            return tx.drop_merge(id);
+        }
+        if asked.is_automatic && failure.is_some() {
+            tx.set_refused_commit(command)?;
+        }
+        tx.merge_ended(command, failure)
+    })
 }
 
 /// Returns nothing when it was merged.
@@ -328,6 +432,7 @@ fn why_not(result: Result<Merge, Problem>, account: Option<&str>) -> Option<Stri
     let message = match result {
         Ok(Merge::Merged) => return None,
         Ok(Merge::Closed) => "It was closed on GitHub.".into(),
+        Ok(Merge::Unwanted) => "Merging is no longer allowed.".into(),
         Ok(Merge::Outdated) => "There are newer commits than the one you saw.".into(),
         Ok(Merge::NotReady(blockers)) => {
             let reasons: Vec<&str> = blockers.into_iter().map(describe).collect();
@@ -401,12 +506,12 @@ impl Tx<'_> {
         Ok(followed)
     }
 
-    fn is_finished(&self, task: &skipper_protocol::TaskId) -> Result<bool> {
+    pub(super) fn is_finished(&self, task: &skipper_protocol::TaskId) -> Result<bool> {
         let task = self.task(task)?;
         Ok(task.is_none_or(|task| matches!(task.status, TaskStatus::Done | TaskStatus::Canceled)))
     }
 
-    fn is_archived(&self, project: &skipper_protocol::ProjectId) -> Result<bool> {
+    pub(super) fn is_archived(&self, project: &skipper_protocol::ProjectId) -> Result<bool> {
         Ok(self
             .project(project)?
             .is_none_or(|project| project.archived))
@@ -444,6 +549,7 @@ impl Tx<'_> {
             let mut new = old.clone();
             if let Some(details) = &seen.details {
                 new.details = Some(details.clone());
+                self.save_for_merging(&old, seen)?;
                 let is_same = (old.details.as_ref()).is_some_and(|it| it.commit == details.commit);
                 let has_failed = matches!(old.merge, Some(MergeProgress::Failed(_)));
                 if details.state == PullRequestState::Merged || (has_failed && !is_same) {
@@ -487,18 +593,33 @@ impl Tx<'_> {
         Ok(old.details.is_some() || !is_old)
     }
 
-    fn merges(&self) -> Result<Vec<(Timestamp, MergePullRequest)>> {
+    fn merges(&self) -> Result<Vec<Asked>> {
         let mut statement = self
             .sql
-            .prepare_cached("SELECT at, command FROM merges ORDER BY at")?;
+            .prepare_cached("SELECT at, command, automatic FROM merges ORDER BY at")?;
         let rows = statement.query_map([], |row| {
-            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get(2)?))
         })?;
         rows.map(|row| {
-            let (at, command) = row?;
-            Ok((at as Timestamp, serde_json::from_str(&command)?))
+            let (at, command, is_automatic) = row?;
+            Ok(Asked {
+                at: at as Timestamp,
+                merge: serde_json::from_str(&command)?,
+                is_automatic,
+            })
         })
         .collect()
+    }
+
+    /// Forgets a merge that Skipper wanted to do by itself, as if it had not begun.
+    fn drop_merge(&self, id: &PullRequestId) -> Result<()> {
+        self.run("DELETE FROM merges WHERE pull_request_id = ?1", [&id.0])?;
+        if let Some(mut pull) = self.pull_request(id)? {
+            pull.merge = None;
+            pull.updated_at = self.now;
+            self.put_pull_request(&pull)?;
+        }
+        Ok(())
     }
 
     fn merge_ended(&self, command: &MergePullRequest, failure: Option<String>) -> Result<()> {

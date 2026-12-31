@@ -13,12 +13,16 @@ use crate::store::Tx;
 
 const ALLOW_FROM_NOW_ON: &str = "allow-from-now-on";
 
-/// Nothing for merging. An allowed merge is Skipper's own to make, once nothing blocks it.
-fn action(act: &Act) -> Option<AskedFirst> {
+/// An allowed merge is Skipper's own to make, once nothing blocks it.
+const SKIPPER_MERGES: &str = "merging is allowed, but Skipper does it by itself, as soon as \
+    nothing blocks the pull request and you have ended your turn. So end your turn instead of \
+    waiting for it. The user merges what does not come from a worktree of this task. Run anything else in this command separately.";
+
+fn action(act: &Act) -> AskedFirst {
     match act.kind {
-        ActKind::Merge => None,
-        ActKind::PushToDefaultBranch => Some(AskedFirst::PushToMainBranch),
-        ActKind::ChangeBranchRules => Some(AskedFirst::ChangeBranchRules),
+        ActKind::Merge => AskedFirst::Merge,
+        ActKind::PushToDefaultBranch => AskedFirst::PushToMainBranch,
+        ActKind::ChangeBranchRules => AskedFirst::ChangeBranchRules,
     }
 }
 
@@ -46,19 +50,28 @@ impl Tx<'_> {
             let Some(actions) = self.can_be_allowed(acts, &chat)? else {
                 continue;
             };
+            let merges = actions.contains(&AskedFirst::Merge);
             let mut needs_yes = Vec::new();
             for action in actions {
                 if !self.is_allowed(action, &chat.id)? && !needs_yes.contains(&action) {
                     needs_yes.push(action);
                 }
             }
+            // Skipper only merges by itself what belongs to a task.
+            if merges && needs_yes.is_empty() && chat.task_id.is_none() {
+                continue;
+            }
+            let (kind, note) = match merges && needs_yes.is_empty() {
+                true => (PermissionKind::RejectOnce, Some(SKIPPER_MERGES.to_owned())),
+                false => (PermissionKind::AllowOnce, None),
+            };
             let mut options = permission.options.iter();
-            let once = options.find(|option| option.kind == PermissionKind::AllowOnce);
+            let once = options.find(|option| option.kind == kind);
             match (needs_yes.as_slice(), once, &chat.project_id) {
                 ([], Some(once), _) => {
                     let answer = Answer::Permission(PermissionAnswer {
                         option_id: once.id.clone(),
-                        note: None,
+                        note,
                     });
                     let input = driver.answer(&session.driver_state, key, content, &answer);
                     *event = AgentEvent::Send { input };
@@ -103,6 +116,6 @@ impl Tx<'_> {
         if !acts.iter().all(|act| !act.always_asks && is_own(act)) {
             return Ok(None);
         }
-        Ok(acts.iter().map(action).collect())
+        Ok(Some(acts.iter().map(action).collect()))
     }
 }
