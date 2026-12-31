@@ -122,6 +122,19 @@ class RealServerTest {
         assertEquals(timeline.items, fresh.chat(chatId).first { it.timeline != null }.timeline?.items)
     }
 
+    @Test fun aMessageSurvivesAPauseAndIsNotSentTwice() = test {
+        val session = session()
+        val chatId = session.newChat()
+        session.sendMessage(chatId, "count 1")
+        // Nothing can have confirmed it yet.
+        session.stop()
+        assertEquals(null, session.state.value.outgoing.single().failure)
+        session.start()
+        val chat = session.chat(chatId).first { "messages." in it.timeline.said() }
+        assertEquals(1, chat.timeline!!.rows.filterIsInstance<TimelineRow.UserMessage>().size)
+        session.wait { it.outgoing.isEmpty() }
+    }
+
     @Test fun aSubagentAsksAndStaysInTheHistory() = test {
         val session = session()
         val news = mutableListOf<News>()

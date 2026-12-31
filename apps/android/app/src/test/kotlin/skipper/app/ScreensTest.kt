@@ -143,6 +143,16 @@ class ScreensTest {
         assertEquals("abc", assertIs<Command.MergePullRequest>(example.commands.single()).data.commit)
     }
 
+    /** Android can have ended the app since, so that nothing is known about the chat yet. */
+    @Test fun aNotificationThatStartsTheAppOpensTheTask() {
+        model = AppModel(scope, storage, TestKeys(), example::connect)
+        model.openFromOutside("home", "task-1-chat")
+        app.setContent { Root(model) }
+        app.runOnUiThread { model.start() }
+        waitFor("Each card now has its own balance")
+        waitFor("Ready to merge")
+    }
+
     @Test fun aMessageShowsUpInTheChat() {
         start()
         tap("Chats")
