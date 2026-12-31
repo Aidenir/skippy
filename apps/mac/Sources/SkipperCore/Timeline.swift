@@ -105,6 +105,7 @@ public enum TimelineRow: Equatable, Identifiable, Sendable {
     case notice(Item, Notice)
     /// The user's lasting answer, given or taken back.
     case standingAnswer(Item, StandingAnswerNote)
+    case agentSwitch(Item, AgentSwitch)
     case answered(Request, Answer)
     /// A turn that stopped before it was done.
     case stopped(Turn, TurnEnd)
@@ -112,7 +113,8 @@ public enum TimelineRow: Equatable, Identifiable, Sendable {
     public var id: String {
         switch self {
         case .userMessage(let item, _), .agentMessage(let item, _), .subagent(let item, _, _),
-            .shell(let item, _), .notice(let item, _), .standingAnswer(let item, _):
+            .shell(let item, _), .notice(let item, _), .standingAnswer(let item, _),
+            .agentSwitch(let item, _):
             item.id
         case .activity(let items): items[0].id
         case .earlierSubagent(let id, _): id
@@ -191,9 +193,7 @@ extension Timeline {
             case .userMessage(let message): row = .userMessage(item, message)
             case .shell(let shell): row = .shell(item, shell)
             case .notice(let notice): row = .notice(item, notice)
-            case .agentSwitch(let change):
-                let text = "\(change.to) took over from \(change.from)."
-                row = .notice(item, Notice(level: .info, text: text))
+            case .agentSwitch(let change): row = .agentSwitch(item, change)
             case .standingAnswer(let note): row = .standingAnswer(item, note)
             case .subagent(let subagent):
                 row = .subagent(
@@ -226,17 +226,6 @@ extension Timeline {
             if case .plan(let plan) = item.content { return plan }
         }
         return nil
-    }
-
-    /// Subagents and shells that are running now.
-    public var running: [Item] {
-        items.filter { item in
-            switch item.content {
-            case .subagent(let subagent): subagent.status == .running
-            case .shell(let shell): shell.status == .running
-            default: false
-            }
-        }
     }
 }
 

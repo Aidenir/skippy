@@ -35,7 +35,7 @@ extension FakeServer {
         set(
             project.with(
                 title: edit.title, agentId: edit.agentId, pinned: edit.pinned,
-                archived: edit.archived))
+                archived: edit.archived, automaticFixes: edit.automaticFixes))
         if let archived = edit.archived {
             for chat in chats.values where chat.projectId == project.id {
                 set(chat.with(archived: archived))
@@ -211,7 +211,7 @@ extension FakeServer {
             Project(
                 id: id, title: title, chatId: chatId, agentId: agentId,
                 repositoryIds: repositoryIds, ticketId: ticketId, pinned: pinned,
-                archived: false, automaticFixes: false, createdAt: updatedAt ?? now,
+                archived: false, automaticFixes: true, createdAt: updatedAt ?? now,
                 updatedAt: updatedAt ?? now))
         return id
     }
@@ -233,7 +233,8 @@ extension FakeServer {
 
     func addPullRequest(
         number: UInt32, for task: ProjectTask, in repository: Repository, checks: [Check],
-        blockers: [MergeBlocker], state: PullRequestState = .open
+        blockers: [MergeBlocker], state: PullRequestState = .open,
+        fix: AutomaticFix? = nil
     ) {
         let place =
             repository.github
@@ -248,7 +249,7 @@ extension FakeServer {
                     branch: "task-\(number)",
                     targetBranch: "main", commit: "abc\(number)", checks: checks,
                     openComments: [], blockers: blockers, mergeMethods: [.squash, .merge],
-                    defaultMergeMethod: .squash), problem: nil, merge: nil, fix: nil, outsideMerge: nil,
+                    defaultMergeMethod: .squash), problem: nil, merge: nil, fix: fix, outsideMerge: nil,
                 updatedAt: now))
     }
 
@@ -301,13 +302,14 @@ extension FakeServer {
 extension Project {
     fileprivate func with(
         title: String? = nil, agentId: AgentId? = nil, repositoryIds: [RepositoryId]? = nil,
-        pinned: Bool? = nil, archived: Bool? = nil
+        pinned: Bool? = nil, archived: Bool? = nil, automaticFixes: Bool? = nil
     ) -> Project {
         Project(
             id: id, title: title ?? self.title, chatId: chatId,
             agentId: agentId ?? self.agentId, repositoryIds: repositoryIds ?? self.repositoryIds,
             ticketId: ticketId, pinned: pinned ?? self.pinned,
-            archived: archived ?? self.archived, automaticFixes: automaticFixes,
+            archived: archived ?? self.archived,
+            automaticFixes: automaticFixes ?? self.automaticFixes,
             createdAt: createdAt, updatedAt: updatedAt)
     }
 }

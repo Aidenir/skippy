@@ -48,7 +48,9 @@ extension Overview {
         case .inReview:
             let open = pullRequests(of: task.id).filter(\.isOpen)
             // The one that is furthest from being merged holds up the task.
-            return open.first { !$0.isReady }?.reason ?? progress
+            let slowest = open.first { !$0.isReady }
+            if let fix = slowest?.fix { return fix.summary }
+            return slowest?.reason ?? progress
         case .paused: return progress.map { "Paused. Last: \($0)" } ?? "Paused"
         case .canceled: return "Canceled"
         case .notStarted, .done: return nil

@@ -84,8 +84,7 @@ struct ComposerView: View {
                     .foregroundStyle(Theme.muted)
                     .help("Attach files. You can also paste them or drop them here.")
             }
-            Circle().fill(Theme.agent(chat.agentId)).frame(width: 7, height: 7)
-            Text(agentName).font(.system(size: 13)).foregroundStyle(Theme.muted)
+            AgentMenu(session: session, chat: chat).font(.system(size: 13))
             ModelMenu(agentId: chat.agentId, options: options, settings: chat.settings) { save($0) }
             if abilities?.planFirst == true {
                 Toggle(
@@ -120,7 +119,6 @@ struct ComposerView: View {
     }
 
     private var agent: Agent? { session.agents.first { $0.id == chat.agentId } }
-    private var agentName: String { agent?.name ?? chat.agentId }
     private var abilities: AgentAbilities? { agent?.abilities }
     private var draft: Draft { model.drafts[chat.id] ?? Draft() }
 

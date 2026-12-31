@@ -139,3 +139,56 @@ private func pullRequest(
     overview.apply(.worktree(worktree(.removed)))
     #expect(overview.worktrees.isEmpty)
 }
+
+@Test func aFixSaysWhatItIsAbout() {
+    func fix(_ state: FixState, _ problems: [FixProblem]) -> String {
+        AutomaticFix(state: state, problems: problems, attempt: 2, maxAttempts: 3, chatId: nil)
+            .summary
+    }
+    let check = FixProblem.check(FailedCheck(name: "Tests", url: nil))
+    let comment = FixProblem.comment(FixedComment(author: "sam", url: ""))
+    #expect(fix(.working, [check]) == "Fixing 1 failed check, attempt 2 of 3")
+    #expect(
+        fix(.needsYou, [comment, check, .conflicts])
+            == "Asks you about 1 failed check, 1 comment by sam, conflicts")
+}
+
+@Test func aProjectKnowsWhatRunsInItsTasks() {
+    func shell(_ status: WorkStatus) -> Item {
+        Item(
+            id: "shell", chatId: "task-chat", turnId: nil, parentId: nil, position: 1,
+            createdAt: 0,
+            content: .shell(
+                BackgroundShell(command: "serve", status: status, output: "", exitCode: nil)))
+    }
+    var overview = Overview()
+    let project = project()
+    overview.apply(.project(project))
+    overview.apply(
+        .chat(
+            Chat(
+                id: "task-chat", projectId: project.id, taskId: "a", title: "", agentId: "fake",
+                nextAgentId: nil,
+                settings: ChatSettings(model: nil, effort: nil, planFirst: false, fast: false),
+                folder: "/", status: .idle, archived: false, context: nil, createdAt: 0,
+                updatedAt: 0)))
+    overview.apply(.item(shell(.running)))
+    #expect(overview.work(inProject: project.id).map(\.id) == ["shell"])
+    overview.apply(.item(shell(.succeeded)))
+    #expect(overview.work(inProject: project.id).isEmpty)
+}
+
+@Test func finishedWorkThatWasNotPushedNeedsTheUser() {
+    func worktree(_ state: WorktreeState) -> Worktree {
+        Worktree(
+            id: "worktree", projectId: "project", taskId: "a", repositoryId: "repository",
+            folder: "/work/a", branch: "a", state: state, setup: nil, createdAt: 0)
+    }
+    var overview = Overview()
+    overview.apply(.worktree(worktree(.ready)))
+    #expect(overview.needsYou.isEmpty)
+    overview.apply(.worktree(worktree(.kept(KeptWorktree(message: "1 commit is not pushed.")))))
+    #expect(overview.needsYou.map(\.id) == ["kept-worktree"])
+    overview.apply(.worktree(worktree(.removed)))
+    #expect(overview.needsYou.isEmpty)
+}

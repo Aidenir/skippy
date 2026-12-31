@@ -47,7 +47,7 @@ extension SettingsPage {
     /// What is on the page.
     var searchWords: [String] {
         switch self {
-        case .general: ["Preferences", "Start Folder", "Default Agent"]
+        case .general: ["Preferences", "Start Folder", "Default Agent", "Notifications", "Sound"]
         case .connections: ["Preferences", "API Key", "Account", "Tickets", "Pull Requests"]
         case .server: ["Preferences", "Paired Devices", "Address", "Version"]
         }

@@ -17,6 +17,8 @@ public struct Overview: Sendable, Equatable {
     public private(set) var planLimits: [AgentId: PlanLimits] = [:]
     public private(set) var services: [ServiceId: Service] = [:]
     public private(set) var standingAnswers: [StandingAnswerId: StandingAnswer] = [:]
+    /// Subagents and shells, in every chat.
+    public private(set) var runningWork: [ItemId: Item] = [:]
     public private(set) var settings = ServerSettings(
         startFolder: nil, defaultAgentId: nil, agentDefaults: [])
 
@@ -42,10 +44,11 @@ public struct Overview: Sendable, Equatable {
         planLimits = byId(snapshot.planLimits, \.agentId)
         services = byId(snapshot.services, \.id)
         standingAnswers = byId(snapshot.standingAnswers, \.id)
+        runningWork = byId(snapshot.runningWork, \.id)
         settings = snapshot.settings
     }
 
-    /// Items and their text belong to a `Timeline` instead.
+    /// Items and their text belong to a `Timeline`, apart from work that is running.
     public mutating func apply(_ change: Change) {
         switch change {
         case .chat(let chat): chats[chat.id] = chat
@@ -68,8 +71,14 @@ public struct Overview: Sendable, Equatable {
         case .settings(let settings): self.settings = settings
         case .standingAnswer(let answer): standingAnswers[answer.id] = answer
         case .standingAnswerRemoved(let gone): standingAnswers[gone.standingAnswerId] = nil
-        // The app does not show these yet, or a `Timeline` does.
-        case .item, .itemRemoved, .textAppended, .webPage: break
+        case .item(let item): runningWork[item.id] = item.isRunningWork ? item : nil
+        case .itemRemoved(let gone): runningWork[gone.itemId] = nil
+        case .textAppended(let change):
+            if let item = runningWork[change.itemId] {
+                runningWork[change.itemId] = item.appending(change.text)
+            }
+        // The app does not show this yet.
+        case .webPage: break
         }
     }
 
@@ -166,7 +175,8 @@ public struct Overview: Sendable, Equatable {
 
     // MARK: What needs the user
 
-    /// Repositories to decide on, then questions, then decisions, then what can be merged.
+    /// Repositories to decide on, then questions, then decisions, then what can be merged,
+    /// then finished work that is only on the server.
     public var needsYou: [Attention] {
         let projects = projectsByActivity
         let undecided = projects.flatMap(repositories(of:)).filter { $0.trust == .undecided }
@@ -183,6 +193,10 @@ public struct Overview: Sendable, Equatable {
         all += openDecisions.values.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
             .map { .decision($0) }
         all += ready.map { .merge($0) }
+        all += worktrees.values.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+            .compactMap { worktree in
+                if case .kept(let kept) = worktree.state { .kept(worktree, kept) } else { nil }
+            }
         return all
     }
 }
@@ -202,6 +216,8 @@ public enum Attention: Sendable, Equatable, Identifiable {
     /// Something that Skipper leaves to the user.
     case decision(Decision)
     case merge(PullRequest)
+    /// A task is over, but some of its work was never pushed.
+    case kept(Worktree, KeptWorktree)
 
     public var id: String {
         switch self {
@@ -209,6 +225,7 @@ public enum Attention: Sendable, Equatable, Identifiable {
         case .request(let request): "request-\(request.id)"
         case .decision(let decision): "decision-\(decision.id)"
         case .merge(let pullRequest): "merge-\(pullRequest.id)"
+        case .kept(let worktree, _): "kept-\(worktree.id)"
         }
     }
 }
