@@ -550,3 +550,21 @@ fn the_limits_of_the_plan_are_read() {
     let other = json!({ "id": "initialize", "result": {} });
     assert_eq!(DRIVER.read_limits(&other.to_string()), None);
 }
+
+#[test]
+fn going_on_by_itself_keeps_to_the_settings_of_the_chat() {
+    let settings = ChatSettings {
+        model: Some("small".into()),
+        effort: Some("high".into()),
+        ..ChatSettings::default()
+    };
+    let input = DRIVER.recover(&json!({}), "Go on.", &settings).unwrap();
+    let call: Value = serde_json::from_str(input.lines().last().unwrap()).unwrap();
+    let params = &call["params"];
+    assert_eq!(
+        (&params["model"], &params["effort"]),
+        (&json!("small"), &json!("high"))
+    );
+    // Without this, the user's own Codex settings could make it a fast turn.
+    assert_eq!(params["serviceTierForTurn"], "default");
+}
