@@ -34,6 +34,7 @@ use skipper_server::listener::{check_address, listen};
 use skipper_server::opencode::{self, OpenCode};
 use skipper_server::options::KnownOptions;
 use skipper_server::paths::DataDir;
+use skipper_server::pi_driver::{self, PiDriver};
 use skipper_server::plan_limits;
 use skipper_server::runner::{Runners, Server};
 use skipper_server::setup::look_after_setups;
@@ -62,6 +63,8 @@ struct Arguments {
 }
 
 #[derive(Subcommand)]
+// There is only ever one of these.
+#[expect(clippy::large_enum_variant)]
 enum Action {
     /// Run the server until it is stopped. Agents keep running after that.
     Run {
@@ -80,6 +83,9 @@ enum Action {
         /// Where OpenCode is, if it is not in one of the usual places.
         #[arg(long)]
         opencode: Option<PathBuf>,
+        /// Where Pi is, if it is not in one of the usual places.
+        #[arg(long)]
+        pi: Option<PathBuf>,
         /// Offer fake agents, for development. Give the path of skipper-fake-agent.
         #[arg(long)]
         fake_agent: Option<PathBuf>,
@@ -222,6 +228,7 @@ fn main() -> Result<()> {
             claude,
             codex,
             opencode,
+            pi,
             fake_agent,
             linear_url,
             releases,
@@ -234,6 +241,7 @@ fn main() -> Result<()> {
                 host: github_host,
                 interval: Duration::from_secs(github_seconds),
             };
+            let pi = PiDriver::new(pi, dir.path())?;
             tokio::runtime::Runtime::new()?.block_on(run(
                 dir,
                 listen,
@@ -242,6 +250,7 @@ fn main() -> Result<()> {
                     claude: ClaudeDriver { program: claude },
                     codex: CodexDriver { program: codex },
                     opencode: opencode::driver(opencode),
+                    pi,
                     fake: fake_agent,
                     reads_plan_limits: !without_plan_limits,
                 },
@@ -358,6 +367,7 @@ struct Agents {
     claude: ClaudeDriver,
     codex: CodexDriver,
     opencode: AcpDriver<OpenCode>,
+    pi: PiDriver,
     fake: Option<PathBuf>,
     reads_plan_limits: bool,
 }
@@ -461,12 +471,14 @@ async fn prepare(
         claude,
         codex,
         opencode,
+        pi,
         fake,
         ..
     } = agents;
     drivers.add(claude.clone());
     drivers.add(codex.clone());
     drivers.add(opencode.clone());
+    drivers.add(pi.clone());
     let versions = Arc::new(AgentVersions::default());
     let found = versions.clone();
     tokio::spawn(async move {
@@ -482,6 +494,7 @@ async fn prepare(
             found.found("codex", "Codex", version, codex_driver::TESTED_VERSION);
             let version = opencode.0.version().await;
             found.found("opencode", "OpenCode", version, opencode::TESTED_VERSION);
+            found.found("pi", "Pi", pi.version().await, pi_driver::TESTED_VERSION);
             tokio::time::sleep(versions::LOOK_EVERY).await;
         }
     });

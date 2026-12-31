@@ -1,4 +1,4 @@
-//! A stand-in for the models behind Claude Code, Codex and OpenCode. What it does is in the user's message:
+//! A stand-in for the models behind Claude Code, Codex, OpenCode and Pi. What it does is in the user's message:
 //! a JSON list of tool calls to make one by one, `count <n>`, or anything else.
 
 use std::sync::{Arc, Mutex};
@@ -386,6 +386,8 @@ fn latest(request: &Value) -> (String, usize) {
         };
         for text in texts {
             // Claude Code adds notes of its own.
+            // So does Skipper while an agent plans.
+            let text = text.rsplit("</system-reminder>").next().unwrap_or(text);
             let text = text.trim();
             if !text.is_empty() && !text.starts_with("<system-reminder>") {
                 asked = text.to_owned();

@@ -13,19 +13,21 @@ use serde_json::{Value, json};
 use skipper_protocol::{
     ChatSettings, ContextUsage, Cost, ItemContent, ItemId, Notice, NoticeLevel, OtherContent,
     Permission, PermissionKind, PermissionOption, Plan, PlanEntry, PlanPriority, PlanStatus,
-    Question, QuestionOption, Questions, RequestContent, Subagent, ToolCall, ToolKind, ToolStatus,
-    TurnEndReason, TurnStart, WorkStatus,
+    ProposedPlan, Question, QuestionOption, Questions, RequestContent, Subagent, ToolCall,
+    ToolKind, ToolStatus, TurnEndReason, TurnStart, WorkStatus,
 };
 
 use crate::acp_driver::{
-    ALLOWED, ANSWERED, AcpAgent, Action, BEGAN, DENIED, EFFORT, GO_ON, INITIALIZE, INTERRUPTED,
-    JOIN, MODEL, OPEN, OWN_WORDS, PROMPT, RECOVER, RECOVERY, SubagentChange, deny, pick, refuse,
-    say, words,
+    ALLOWED, ANSWERED, APPROVED, AcpAgent, Action, BEGAN, DENIED, EFFORT, GO_ON, INITIALIZE,
+    INTERRUPTED, JOIN, MODEL, OPEN, OWN_WORDS, PROMPT, RECOVER, RECOVERY, SubagentChange, deny,
+    pick, refuse, say, words,
 };
 use crate::acp_options::Settings;
 use crate::acp_tools::{self as tools, list, text_of};
 use crate::asks_first::{Verdict, check_command, check_file, check_script, check_tool};
 use crate::driver::{AgentEvent, Phase, Start};
+use crate::plan_in_words::{PlanReader, RULES};
+use crate::planning;
 
 /// How long an agent that works by itself is quiet after its last words.
 const QUIET: Duration = Duration::from_secs(3);
@@ -66,6 +68,11 @@ pub struct State {
     pub requests: BTreeMap<String, Asked>,
     /// Why something was denied, if the agent has not been told.
     denied: Option<String>,
+    /// Nothing may change until the user has approved a plan.
+    is_planning: bool,
+    plan: PlanReader,
+    /// The request with the plan that the turn waits for.
+    open_plan: Option<String>,
     told_trouble: bool,
     next_text: u64,
 }
@@ -179,6 +186,7 @@ impl State {
             settings: Settings::resumed(model.map(str::to_owned)),
             is_new: start.resume.is_none(),
             wanted: start.settings.clone(),
+            is_planning: start.settings.plan_first,
             ..Self::default()
         }
     }
@@ -199,7 +207,7 @@ impl State {
     }
 
     pub fn phase(&self) -> Phase {
-        let is_busy = self.turn.is_some() && !self.can_join;
+        let is_busy = self.turn.is_some() && !self.can_join || self.open_plan.is_some();
         match (self.broken, self.open) {
             (true, _) => Phase::Broken,
             (false, true) if self.changes.is_empty() && !is_busy => Phase::Ready,
@@ -215,6 +223,7 @@ impl State {
 
     /// The input to send now, if there is any.
     pub fn configure(&mut self, old: &ChatSettings, new: &ChatSettings) -> Option<String> {
+        self.is_planning = new.plan_first;
         let was_waiting = !self.changes.is_empty();
         let input = self.settings.change(&self.session, old, new);
         self.changes
@@ -237,7 +246,7 @@ impl State {
 
     pub fn settle(&mut self) -> Vec<AgentEvent> {
         let mut events = Vec::new();
-        if self.settles_after().is_some() {
+        if self.settles_after().is_some() && !self.propose_plan(&mut events) {
             self.end_turn(TurnEndReason::Finished, None, &mut events);
         }
         events
@@ -251,6 +260,7 @@ impl State {
             is_talking: false,
         });
         self.denied = None;
+        self.plan = PlanReader::default();
         self.told_trouble = false;
         events.push(AgentEvent::TurnStarted { by });
     }
@@ -262,6 +272,18 @@ impl State {
         events: &mut Vec<AgentEvent>,
     ) {
         self.close_text("", events);
+        // The user should still see what there is of it.
+        if let Some(text) = self.plan.take_plan() {
+            self.next_text += 1;
+            let key = format!("text-{}", self.next_text);
+            events.push(AgentEvent::Text {
+                key: key.clone(),
+                parent: None,
+                thought: false,
+                text,
+            });
+            events.push(AgentEvent::TextDone { key });
+        }
         let is_finished = reason == TurnEndReason::Finished;
         // After a normal end, the model has seen everything. Otherwise it may not have.
         let joined = std::mem::take(&mut self.joined).into_iter().map(ItemId);
@@ -277,8 +299,44 @@ impl State {
         self.denied = None;
     }
 
+    /// Lets the turn wait for the user if the answer had a plan in it.
+    fn propose_plan(&mut self, events: &mut Vec<AgentEvent>) -> bool {
+        self.close_text("", events);
+        let plan = self.plan.take_plan().filter(|_| self.is_planning);
+        let (Some(text), Some(turn)) = (plan, &mut self.turn) else {
+            return false;
+        };
+        // It goes on with this once the user has answered.
+        turn.prompt = Some(GO_ON.to_owned());
+        let joined = std::mem::take(&mut self.joined).into_iter().map(ItemId);
+        events.extend(joined.map(|id| AgentEvent::MessageTaken { id }));
+        self.next_text += 1;
+        let key = format!("plan-request-{}", self.next_text);
+        self.open_plan = Some(key.clone());
+        self.requests.insert(key.clone(), Asked::default());
+        events.push(AgentEvent::Asked {
+            key,
+            parent: None,
+            tool_call: None,
+            content: RequestContent::Plan(ProposedPlan { text }),
+            acts: Vec::new(),
+        });
+        true
+    }
+
     fn close_text(&mut self, subagent: &str, events: &mut Vec<AgentEvent>) {
         if let Some(open) = self.texts.remove(subagent) {
+            if subagent.is_empty() && !open.thought {
+                let text = self.plan.finish();
+                if !text.is_empty() {
+                    events.push(AgentEvent::Text {
+                        key: open.key.clone(),
+                        parent: None,
+                        thought: false,
+                        text,
+                    });
+                }
+            }
             events.push(AgentEvent::TextDone { key: open.key });
         }
     }
@@ -352,6 +410,9 @@ impl Reader<'_> {
                     self.state.recovery = Some(text.to_owned());
                     self.recover();
                 } else if let Some(key) = id.strip_prefix(ALLOWED) {
+                    self.answered(key, true);
+                } else if let Some(key) = id.strip_prefix(APPROVED) {
+                    self.state.is_planning = false;
                     self.answered(key, true);
                 } else if let Some(key) = id.strip_prefix(ANSWERED) {
                     self.answered(key, false);
@@ -441,7 +502,11 @@ impl Reader<'_> {
             return;
         }
         if let Some(text) = self.state.recovery.take() {
-            let input = say(RECOVER, &self.state.session, &[words(&text)]);
+            let mut prompt = vec![words(&text)];
+            if self.state.is_planning {
+                prompt.insert(0, words(RULES));
+            }
+            let input = say(RECOVER, &self.state.session, &prompt);
             self.send(input);
         }
     }
@@ -532,6 +597,9 @@ impl Reader<'_> {
             let text = format!("{} stopped, because {why}.", self.agent.name());
             self.notice(NoticeLevel::Warning, text);
         }
+        if self.state.propose_plan(self.events) {
+            return;
+        }
         self.state
             .end_turn(TurnEndReason::Finished, None, self.events);
     }
@@ -551,7 +619,13 @@ impl Reader<'_> {
             subagent.stopped = true;
         }
         self.state.requests.clear();
+        let had_plan = self.state.open_plan.take().is_some();
         match &mut self.state.turn {
+            // The agent has nothing to stop.
+            Some(_) if had_plan => {
+                self.state
+                    .end_turn(TurnEndReason::Interrupted, None, self.events);
+            }
             Some(turn) if turn.prompt.is_some() => turn.interrupted = true,
             Some(_) => self
                 .state
@@ -664,7 +738,7 @@ impl Reader<'_> {
 
     fn text(&mut self, subagent: &str, thought: bool, update: &Value) {
         let content = &update["content"];
-        let text = text_of(&content["text"]).to_owned();
+        let mut text = text_of(&content["text"]).to_owned();
         let is_own = subagent.is_empty();
         if content["type"] != "text" {
             self.events.push(AgentEvent::Item {
@@ -682,6 +756,12 @@ impl Reader<'_> {
         }
         if is_own {
             self.works(!thought);
+        }
+        if is_own && !thought && self.state.is_planning {
+            text = self.state.plan.read(&text);
+            if text.is_empty() {
+                return;
+            }
         }
         let open = self.state.texts.get(subagent);
         let open = open.filter(|open| open.thought == thought);
@@ -899,7 +979,12 @@ impl Reader<'_> {
         let verdict = match tool.allowed {
             Some(true) => Verdict::Go,
             Some(false) => Verdict::Refuse("The answer was no already."),
-            None => self.check(tool),
+            None => match self.check(tool) {
+                Verdict::Go if self.state.is_planning && !self.only_looks(tool) => {
+                    Verdict::Refuse(planning::NOT_YET)
+                }
+                verdict => verdict,
+            },
         };
         let acts = match verdict {
             Verdict::Go => {
@@ -964,6 +1049,7 @@ impl Reader<'_> {
     }
 
     fn answered(&mut self, key: &str, is_yes: bool) {
+        self.state.open_plan.take_if(|plan| *plan == key);
         let asked = self.state.requests.remove(key);
         let Some(key) = asked.and_then(|asked| asked.tool) else {
             return;
@@ -972,6 +1058,22 @@ impl Reader<'_> {
             tool.allowed = Some(is_yes);
             tool.call.status = ToolStatus::Running;
             self.show_tool(&key);
+        }
+    }
+
+    fn only_looks(&self, tool: &OpenTool) -> bool {
+        match self.action(tool) {
+            Action::Run { command, .. } => planning::only_looks(&command),
+            Action::Script(code) => planning::script_only_looks(&code),
+            // What a subagent does is asked about too.
+            Action::Subagent | Action::Question => true,
+            Action::Other(_) => tool.call.kind != ToolKind::Edit,
+            Action::Unknown => {
+                let name = tool.call.name.as_deref().unwrap_or(&tool.title);
+                // The name of the server comes first.
+                name.split_once('_')
+                    .is_some_and(|(_, name)| planning::tool_only_looks(name))
+            }
         }
     }
 

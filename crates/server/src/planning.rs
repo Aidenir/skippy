@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+use crate::asks_first::script_tools;
 use crate::shell_words::{Simple, Word, plain_commands};
 
 pub const NOT_YET: &str = "You are planning, and the user has not approved a plan yet. Skipper \
@@ -76,6 +77,12 @@ pub fn tool_only_looks(tool: &str) -> bool {
     let looks = ["get", "list", "search", "read", "find", "view"];
     // What the user allows has nothing to do with the plan.
     looks.contains(&first.to_lowercase().as_str()) || tool == "mcp__skipper__set_standing_answer"
+}
+
+/// Whether a script only calls such tools. It has to name each of them.
+pub fn script_only_looks(code: &str) -> bool {
+    let named: Vec<&str> = script_tools(code).map(|(_, tool)| tool).collect();
+    code.matches("tools").count() == named.len() && named.into_iter().all(tool_only_looks)
 }
 
 fn looks(simple: &Simple) -> bool {
@@ -188,6 +195,19 @@ mod tests {
             "rg '\\$\\(' src",
         ] {
             assert!(only_looks(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn a_script_only_looks_if_all_its_tools_do() {
+        assert!(script_only_looks("return await tools.github.get_me()"));
+        assert!(script_only_looks("return 1 + 1"));
+        for code in [
+            "await tools.github.get_me(); await tools.github.create_issue({})",
+            "const all = tools; await all.github.create_issue({})",
+            "await tools.github['create' + '_issue']({})",
+        ] {
+            assert!(!script_only_looks(code), "{code}");
         }
     }
 

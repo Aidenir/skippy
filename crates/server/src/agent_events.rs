@@ -276,11 +276,11 @@ impl Tx<'_> {
         let input = driver.configure(&mut session.driver_state, &told, settings);
         if !input.is_empty() {
             self.add_input(&session.id, &input)?;
-            self.run(
-                "UPDATE sessions SET driver_state = ?2 WHERE id = ?1",
-                [&session.id, &session.driver_state.to_string()],
-            )?;
         }
+        self.run(
+            "UPDATE sessions SET driver_state = ?2 WHERE id = ?1",
+            [&session.id, &session.driver_state.to_string()],
+        )?;
         self.told(session, settings)?;
         Ok(driver.phase(&session.driver_state) == Phase::Ready)
     }

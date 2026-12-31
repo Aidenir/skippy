@@ -280,3 +280,72 @@ fn what_skipper_cannot_show_is_refused_at_once() {
         (&json!(9), true)
     );
 }
+
+fn planning() -> Value {
+    let mut state = ready(true);
+    let old = ChatSettings::default();
+    let new = ChatSettings {
+        plan_first: true,
+        ..ChatSettings::default()
+    };
+    assert_eq!(DRIVER.configure(&mut state, &old, &new), "");
+    state
+}
+
+fn texts(events: &[AgentEvent]) -> String {
+    let texts = events.iter().filter_map(|event| match event {
+        AgentEvent::Text { text, .. } => Some(text.as_str()),
+        _ => None,
+    });
+    texts.collect()
+}
+
+/// For example after a subagent has ended.
+#[test]
+fn a_plan_from_work_without_a_prompt_waits_for_a_yes() {
+    let mut state = planning();
+    let said = "Look: <proposed_plan>One</proposed_plan>";
+    assert_eq!(texts(&read(&mut state, &[says("a", said)])), "Look: ");
+    let events = DRIVER.settle(&mut state);
+    let Some(AgentEvent::Asked { key, content, .. }) = events.last() else {
+        panic!("expected a request, got {events:?}");
+    };
+    let RequestContent::Plan(plan) = content else {
+        panic!("expected a plan, got {content:?}");
+    };
+    assert_eq!(plan.text, "One");
+    assert_eq!(end(&events), None);
+    assert_eq!(DRIVER.phase(&state), Phase::Starting);
+    assert_eq!(DRIVER.settles_after(&state), None);
+
+    let answer = Answer::Plan(PlanAnswer {
+        approved: true,
+        note: None,
+    });
+    let input = DRIVER.answer(&state, key, content, &answer);
+    assert!(input.contains("The user approved the plan"));
+    let approved = mark(&format!("approved:{key}"));
+    let events = read(
+        &mut state,
+        &[approved, mark("began:go-on"), says("b", "Ok")],
+    );
+    let is_start = |event: &AgentEvent| matches!(event, AgentEvent::TurnStarted { .. });
+    assert!(!events.iter().any(is_start));
+    assert_eq!(DRIVER.phase(&state), Phase::Ready);
+    let events = read(&mut state, &[ended("go-on", "end_turn")]);
+    assert_eq!(end(&events), Some(TurnEndReason::Finished));
+}
+
+#[test]
+fn what_there_is_of_a_plan_stays_after_an_interrupt() {
+    let mut state = planning();
+    read(&mut state, &[mark("began:prompt-one")]);
+    let begun = says("a", "<proposed_plan>First, I");
+    assert_eq!(texts(&read(&mut state, &[begun])), "");
+    let events = read(
+        &mut state,
+        &[mark("interrupted:"), ended("prompt-one", "cancelled")],
+    );
+    assert_eq!(texts(&events), "First, I");
+    assert_eq!(end(&events), Some(TurnEndReason::Interrupted));
+}
