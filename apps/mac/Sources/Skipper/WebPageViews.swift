@@ -13,21 +13,26 @@ struct WebPageRow: View {
     private var canOpen: Bool { session.server.url(of: page) != nil }
 
     var body: some View {
-        Button { model.open(page, on: session) } label: {
-            SideRow(title: session.server.name(of: page), isMuted: !canOpen) {
-                Image(systemName: "globe").foregroundStyle(Theme.muted)
-            } detail: {
-                if let note {
-                    Text(note).font(.system(size: 12)).foregroundStyle(Theme.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+        if canOpen {
+            Button { model.open(page, on: session) } label: {
+                row.frame(maxWidth: .infinity, alignment: .leading).contentShape(.rect)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
+            .buttonStyle(.plain)
+            .help("Open in your browser")
+        } else {
+            row
         }
-        .buttonStyle(.plain)
-        .disabled(!canOpen)
-        .help(canOpen ? "Open in your browser" : "")
+    }
+
+    private var row: some View {
+        SideRow(title: session.server.name(of: page), isMuted: !canOpen) {
+            Image(systemName: "globe").foregroundStyle(Theme.muted)
+        } detail: {
+            if let note {
+                Text(note).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     private var note: String? {
@@ -46,16 +51,15 @@ struct WebPageLine: View {
         ScrollView(.horizontal) {
             HStack(spacing: 14) {
                 ForEach(pages, id: \.id) { page in
-                    let canOpen = session.server.url(of: page) != nil
-                    Button { model.open(page, on: session) } label: {
-                        Label(session.server.name(of: page), systemImage: "globe")
-                            .foregroundStyle(canOpen ? Theme.text : Theme.muted)
+                    let label = Label(session.server.name(of: page), systemImage: "globe")
+                    if session.server.url(of: page) != nil {
+                        Button { model.open(page, on: session) } label: { label }
+                            .buttonStyle(.plain)
+                            .help("Open in your browser")
+                    } else {
+                        label.foregroundStyle(Theme.muted)
+                            .help("Only opens on \(session.server.name) itself")
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!canOpen)
-                    .help(
-                        canOpen
-                            ? "Open in your browser" : "Only opens on \(session.server.name) itself")
                 }
             }
             .font(.system(size: 12))
