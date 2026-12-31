@@ -221,6 +221,7 @@ impl TestServer {
         server.github = Some(GitHub {
             config: github.to_owned(),
             options: &["--github-host", "github.localhost", "--github-seconds", "1"],
+            is_real: false,
         });
         server.linear_url = Some(linear.to_owned());
         server.restart();
