@@ -36,10 +36,11 @@ jobs:
           name: skipper-server-${{ matrix.target }}
           path: skipper-server-${{ matrix.target }}
 
-  mac:
-    name: Mac app
+  # Beside the build, because together they took most of an hour.
+  test:
+    name: Tests on a Mac
     runs-on: macos-26-intel
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,6 +51,15 @@ jobs:
       - run: swift test --package-path apps/mac
         env:
           SKIPPER_SERVER: ${{ github.workspace }}/target/debug/skipper-server
+
+  mac:
+    name: Mac app
+    runs-on: macos-26-intel
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: apps/mac/scripts/build-app.sh
         env:
           ARCHS: arm64 x86_64
@@ -62,7 +72,7 @@ jobs:
 
   publish:
     name: Sign and publish
-    needs: [linux, mac]
+    needs: [linux, test, mac]
     # Holds the keys, and waits for the owner's approval.
     environment: release
     runs-on: macos-26-intel
