@@ -92,15 +92,24 @@ async fn a_failure_says_what_was_printed() {
 
 #[tokio::test]
 async fn a_command_that_is_not_needed_any_more_is_stopped() {
-    let set = setting();
-    let started = set.worktree().join("started");
-    let command = "touch started; sleep 60; touch ended";
-    let failure = set
-        .run_until(command, until(|| started.exists()))
-        .await
-        .unwrap_err();
-    assert_eq!(failure.message, "it was not needed any more");
-    assert!(!set.worktree().join("ended").exists());
+    // Many at the same time, because going on with the next step was a matter of luck.
+    let mut stopping = tokio::task::JoinSet::new();
+    for _ in 0..40 {
+        stopping.spawn(async {
+            let set = setting();
+            let started = set.worktree().join("started");
+            let command = "touch started; sleep 60; echo > ended";
+            let failure = set
+                .run_until(command, until(|| started.exists()))
+                .await
+                .unwrap_err();
+            assert_eq!(failure.message, "it was not needed any more");
+            assert!(!set.worktree().join("ended").exists());
+        });
+    }
+    while let Some(stopped) = stopping.join_next().await {
+        stopped.unwrap();
+    }
 }
 
 #[tokio::test]
@@ -143,7 +152,7 @@ async fn finds_what_a_holder_started() {
     }
     let link = skipper_server::link::Link::connect(&set.files, None).await;
     let mut link = link.unwrap().unwrap();
-    link.send(&skipper_server::holder::ToHolder::Stop)
+    link.send(&skipper_server::holder::ToHolder::Stop { at_once: false })
         .await
         .unwrap();
     while link.next().await.is_some() {}

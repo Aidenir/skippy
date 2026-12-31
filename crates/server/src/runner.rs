@@ -189,7 +189,7 @@ impl Server {
             }
             if done && !stopping {
                 stopping = true;
-                if link.send(&ToHolder::Stop).await.is_err() {
+                if link.send(&ToHolder::Stop { at_once: false }).await.is_err() {
                     return Ok(());
                 }
             }
