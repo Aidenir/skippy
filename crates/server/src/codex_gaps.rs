@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::asks_first::{Verdict, check_command, check_tool};
+use crate::codex_judge::own_folder;
 
 /// A rule for any of these beginnings also covers something that waits for the user.
 const WAITING: &[&[&str]] = &[
@@ -23,8 +24,7 @@ const WAITING: &[&[&str]] = &[
 /// The rules that let such a command through, with their files. "Always allow" in Codex saves
 /// them.
 pub fn rules(folder: &Path) -> Vec<String> {
-    let own = std::env::var_os("CODEX_HOME").map(PathBuf::from);
-    let own = own.or_else(|| Some(std::env::home_dir()?.join(".codex")));
+    let own = own_folder();
     let mut found = Vec::new();
     for place in own.into_iter().chain([folder.join(".codex")]) {
         let files = std::fs::read_dir(place.join("rules"));

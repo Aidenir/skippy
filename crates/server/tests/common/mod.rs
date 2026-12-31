@@ -74,18 +74,19 @@ impl TestServer {
     /// With the Claude Code from `SKIPPER_TEST_CLAUDE` or `PATH`, cut off from the
     /// user's own settings and login, and with a stand-in for the model.
     pub fn start_with_claude(model: &str) -> Self {
+        let mut environment = Self::claude_environment(model);
+        environment.push(("PATH".into(), std::env::var("PATH").unwrap()));
+        environment.push(("NO_PROXY".into(), "127.0.0.1".into()));
+        Self::start_in(0, Some(environment))
+    }
+
+    fn claude_environment(model: &str) -> Vec<(String, String)> {
         let variable = |name: &str, value: &str| (name.to_owned(), value.to_owned());
-        let path = std::env::var("PATH").unwrap();
-        Self::start_in(
-            0,
-            Some(vec![
-                variable("PATH", &path),
-                variable("ANTHROPIC_BASE_URL", model),
-                variable("CLAUDE_CODE_OAUTH_TOKEN", "not-a-real-token"),
-                variable("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
-                variable("NO_PROXY", "127.0.0.1"),
-            ]),
-        )
+        vec![
+            variable("ANTHROPIC_BASE_URL", model),
+            variable("CLAUDE_CODE_OAUTH_TOKEN", "not-a-real-token"),
+            variable("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+        ]
     }
 
     /// With the Codex from `SKIPPER_TEST_CODEX` or `PATH`, in the same way.
@@ -112,6 +113,15 @@ impl TestServer {
         );
         std::fs::create_dir_all(server.codex_home()).unwrap();
         std::fs::write(server.codex_home().join("config.toml"), settings).unwrap();
+        server.restart();
+        server
+    }
+
+    /// With both of them, and the same stand-in.
+    pub fn start_with_both(model: &str) -> Self {
+        let mut server = Self::start_with_codex(model, "");
+        let claude = Self::claude_environment(model);
+        server.environment.as_mut().unwrap().extend(claude);
         server.restart();
         server
     }
@@ -225,6 +235,9 @@ impl TestServer {
         let mut program = Program::new(env!("CARGO_BIN_EXE_skipper-server"));
         if let Some(environment) = &self.environment {
             program.env_clear().envs(environment.iter().cloned());
+        } else {
+            // The same everywhere, and without anyone's own settings.
+            program.env("SHELL", "/bin/sh");
         }
         program.arg("run");
         for agent in ["claude", "codex"] {
@@ -399,10 +412,16 @@ impl TestServer {
 impl Drop for TestServer {
     fn drop(&mut self) {
         self.kill();
-        let agents = std::fs::read_dir(self.data_dir().join("agents"));
-        for agent in agents.into_iter().flatten().flatten() {
-            if let Ok(mut socket) = UnixStream::connect(agent.path().join("socket")) {
-                let _ = socket.write_all(b"{\"type\":\"stop\"}\n");
+        let stop = "{\"type\":\"stop\"}\n";
+        let close = "{\"type\":\"close\"}\n{\"type\":\"watch\"}\n";
+        let holders = [("agents", stop), ("terminals", close)].map(|(folder, message)| {
+            let holders = std::fs::read_dir(self.data_dir().join(folder));
+            let holders = holders.into_iter().flatten().flatten();
+            holders.map(move |holder| (holder, message))
+        });
+        for (holder, message) in holders.into_iter().flatten() {
+            if let Ok(mut socket) = UnixStream::connect(holder.path().join("socket")) {
+                let _ = socket.write_all(message.as_bytes());
                 // Until the holder has read it and hung up.
                 let _ = socket.set_read_timeout(Some(Duration::from_secs(3)));
                 let _ = std::io::copy(&mut socket, &mut std::io::sink());
@@ -514,6 +533,11 @@ pub async fn open_tls(address: &str) -> (TlsStream<TcpStream>, String) {
     (stream, seen)
 }
 
+pub enum Received {
+    Message(Box<ServerMessage>),
+    Output(TerminalOutput),
+}
+
 /// A bare connection.
 pub struct Wire(pub WebSocketStream<TlsStream<TcpStream>>);
 
@@ -536,24 +560,46 @@ impl Wire {
         let _ = self.0.send(message).await;
     }
 
-    pub async fn receive_text(&mut self) -> Option<String> {
+    /// The next frame that says something, or nothing when the connection has ended.
+    async fn receive_frame(&mut self) -> Option<Message> {
         loop {
             let message = tokio::time::timeout(PATIENCE, self.0.next())
                 .await
                 .expect("the server went quiet");
             match message {
-                Some(Ok(Message::Text(text))) => return Some(text.to_string()),
                 Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
                 Some(Ok(Message::Close(_)) | Err(_)) | None => return None,
-                Some(Ok(other)) => panic!("unexpected {other:?}"),
+                Some(Ok(message)) => return Some(message),
             }
         }
     }
 
-    /// Nothing when the connection has ended.
+    pub async fn receive_text(&mut self) -> Option<String> {
+        match self.receive_frame().await? {
+            Message::Text(text) => Some(text.to_string()),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    pub async fn receive_any(&mut self) -> Option<Received> {
+        Some(match self.receive_frame().await? {
+            Message::Text(text) => {
+                Received::Message(Box::new(serde_json::from_str(&text).unwrap()))
+            }
+            Message::Binary(frame) => match TerminalFrame::decode(&frame) {
+                Some(TerminalFrame::Output(output)) => Received::Output(output),
+                other => panic!("unexpected {other:?}"),
+            },
+            other => panic!("unexpected {other:?}"),
+        })
+    }
+
+    /// For connections that look at no terminal.
     pub async fn receive(&mut self) -> Option<ServerMessage> {
-        let text = self.receive_text().await?;
-        Some(serde_json::from_str(&text).unwrap())
+        match self.receive_any().await? {
+            Received::Message(message) => Some(*message),
+            Received::Output(output) => panic!("unexpected {output:?}"),
+        }
     }
 
     pub async fn hello(&mut self) -> Hello {
@@ -577,6 +623,9 @@ pub struct App {
     pub results: BTreeMap<CommandId, CommandOutcome>,
     pub answers: Vec<QueryOutcome>,
     pub detached: Vec<TerminalDetached>,
+    pub terminals: BTreeMap<TerminalId, Terminal>,
+    /// What each channel sent since it was last looked at.
+    pub output: Vec<TerminalOutput>,
     pub plan_limits: BTreeMap<AgentId, PlanLimits>,
     pub decisions: BTreeMap<DecisionId, Decision>,
     pub projects: BTreeMap<ProjectId, Project>,
@@ -605,6 +654,7 @@ impl App {
                 self.chats = by_id(snapshot.chats, |chat| chat.id.clone());
                 self.turns = by_id(snapshot.running_turns, |turn| turn.id.clone());
                 self.requests = by_id(snapshot.open_requests, |request| request.id.clone());
+                self.terminals = by_id(snapshot.terminals, |terminal| terminal.id.clone());
                 self.plan_limits = by_id(snapshot.plan_limits, |limits| limits.agent_id.clone());
                 self.decisions = by_id(snapshot.open_decisions, |one| one.id.clone());
                 self.projects = by_id(snapshot.projects, |project| project.id.clone());
@@ -668,6 +718,9 @@ impl App {
                     None => {}
                 }
             }
+            Change::Terminal(terminal) => {
+                self.terminals.insert(terminal.id.clone(), terminal);
+            }
             Change::Project(project) => {
                 self.projects.insert(project.id.clone(), project);
             }
@@ -705,8 +758,6 @@ impl App {
             Change::WebPage(page) => {
                 self.web_pages.remove(&page.id);
             }
-            // No test looks at these yet.
-            _ => {}
         }
     }
 
@@ -774,8 +825,15 @@ pub struct Client {
 impl Client {
     pub async fn until(&mut self, done: impl Fn(&App) -> bool) {
         while !done(&self.app) {
-            let message = self.wire.receive().await.expect("the server hung up");
-            self.app.apply(message);
+            self.next().await;
+        }
+    }
+
+    /// Takes in one message from the server.
+    pub async fn next(&mut self) {
+        match self.wire.receive_any().await.expect("the server hung up") {
+            Received::Message(message) => self.app.apply(*message),
+            Received::Output(output) => self.app.output.push(output),
         }
     }
 
@@ -854,6 +912,41 @@ impl Client {
             CommandOutcome::MessageSaved(saved) => saved.item_id,
             other => panic!("could not send: {other:?}"),
         }
+    }
+
+    /// Sends "Look" with a picture and a text in which "remember" stands.
+    pub async fn send_files(&mut self, chat: &ChatId) {
+        use base64::Engine;
+        // The smallest picture there is.
+        let picture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        let coded = base64::prelude::BASE64_STANDARD;
+        let files = [
+            ("Dot.png", "image/png", coded.decode(picture).unwrap()),
+            ("notes.txt", "text/plain", b"remember".to_vec()),
+        ];
+        let mut attachments = Vec::new();
+        for (index, (name, mime_type, bytes)) in files.into_iter().enumerate() {
+            let id = AttachmentId(format!("{index}b9f2f0e-7f0e-4c7e-9a52-3f0f5a1c2d3e"));
+            let upload = Command::UploadAttachment(UploadAttachment {
+                attachment: Attachment {
+                    id: id.clone(),
+                    name: name.into(),
+                    mime_type: mime_type.into(),
+                    size_bytes: bytes.len() as u64,
+                },
+                offset: 0,
+                data: coded.encode(bytes),
+            });
+            assert_eq!(self.command(upload).await, CommandOutcome::Done);
+            attachments.push(id);
+        }
+        let send = Command::SendMessage(SendMessage {
+            chat_id: chat.clone(),
+            text: "Look".into(),
+            attachments,
+        });
+        let outcome = self.command(send).await;
+        assert!(matches!(outcome, CommandOutcome::MessageSaved(_)));
     }
 
     pub async fn answer(&mut self, answer: Answer) -> CommandOutcome {

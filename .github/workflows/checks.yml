@@ -41,6 +41,8 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: cargo test -p skipper-server --test codex --locked -- --ignored
+      # Both in one chat.
+      - run: cargo test -p skipper-server --test switching --locked -- --ignored
 
   generated:
     name: Generated Swift is current
@@ -70,3 +72,5 @@ jobs:
         with:
           persist-credentials: false
       - run: swift test --package-path swift/SkipperProtocol
+      # The logic of the Mac app. Its views only build on a Mac.
+      - run: swift test --package-path apps/mac -Xswiftc -warnings-as-errors

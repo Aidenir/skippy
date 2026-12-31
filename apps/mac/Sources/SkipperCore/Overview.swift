@@ -13,6 +13,7 @@ public struct Overview: Sendable, Equatable {
     public private(set) var tickets: [TicketId: Ticket] = [:]
     public private(set) var pullRequests: [PullRequestId: PullRequest] = [:]
     public private(set) var worktrees: [WorktreeId: Worktree] = [:]
+    public private(set) var terminals: [TerminalId: Terminal] = [:]
     public private(set) var planLimits: [AgentId: PlanLimits] = [:]
     public private(set) var services: [ServiceId: Service] = [:]
     public private(set) var standingAnswers: [StandingAnswerId: StandingAnswer] = [:]
@@ -39,6 +40,7 @@ public struct Overview: Sendable, Equatable {
         tickets = byId(snapshot.tickets, \.id)
         pullRequests = byId(snapshot.pullRequests, \.id)
         worktrees = byId(snapshot.worktrees, \.id)
+        terminals = byId(snapshot.terminals, \.id)
         planLimits = byId(snapshot.planLimits, \.agentId)
         services = byId(snapshot.services, \.id)
         standingAnswers = byId(snapshot.standingAnswers, \.id)
@@ -62,6 +64,8 @@ public struct Overview: Sendable, Equatable {
         case .pullRequest(let pullRequest): pullRequests[pullRequest.id] = pullRequest
         case .worktree(let worktree):
             worktrees[worktree.id] = worktree.state == .removed ? nil : worktree
+        case .terminal(let terminal):
+            terminals[terminal.id] = terminal.state == .closed ? nil : terminal
         case .planLimits(let limits): planLimits[limits.agentId] = limits
         case .service(let service): services[service.id] = service
         case .settings(let settings): self.settings = settings
@@ -73,8 +77,8 @@ public struct Overview: Sendable, Equatable {
             if let item = runningWork[change.itemId] {
                 runningWork[change.itemId] = item.appending(change.text)
             }
-        // The app does not show these yet.
-        case .terminal, .webPage: break
+        // The app does not show this yet.
+        case .webPage: break
         }
     }
 

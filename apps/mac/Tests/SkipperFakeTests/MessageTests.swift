@@ -49,7 +49,7 @@ private func connect() async throws -> (ExampleServer, ServerSession) {
             }
         } ?? false
     }
-    // The server confirms it right after the message shows up in the chat.
+    // The message can be in the chat just before the server says that it was saved.
     try await wait { session.outgoing.isEmpty }
 }
 

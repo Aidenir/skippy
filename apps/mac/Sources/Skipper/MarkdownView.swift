@@ -3,6 +3,7 @@ import SwiftUI
 
 struct MarkdownView: View {
     let text: String
+    @Environment(AppModel.self) private var model
 
     var body: some View {
         let blocks = markdownBlocks(text)
@@ -14,8 +15,23 @@ struct MarkdownView: View {
         .textSelection(.enabled)
         .frame(maxWidth: .infinity, alignment: .leading)
         .environment(
-            \.openURL, OpenURLAction { isWebLink($0) ? .systemAction : .discarded })
+            \.openURL,
+            OpenURLAction { url in
+                if isWebLink(url) { return .systemAction }
+                switch url.scheme {
+                case Self.fileScheme:
+                    let parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
+                    model.openFile(named: parts?.queryItems?.first?.value ?? "")
+                case nil: model.openFile(named: url.relativeString.removingPercentEncoding ?? "")
+                case "file": model.openFile(named: url.absoluteString)
+                default: return .discarded
+                }
+                return .handled
+            })
     }
+
+    /// For the names of files, which open in a panel.
+    private static let fileScheme = "skipper-file"
 
     @ViewBuilder private func view(for block: MarkdownBlock) -> some View {
         switch block {
@@ -70,6 +86,21 @@ struct MarkdownView: View {
         let options = AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .inlineOnlyPreservingWhitespace,
             failurePolicy: .returnPartiallyParsedIfPossible)
-        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        guard var result = try? AttributedString(markdown: text, options: options) else {
+            return AttributedString(text)
+        }
+        let names = result.runs.filter {
+            $0.inlinePresentationIntent?.contains(.code) == true && $0.link == nil
+        }
+        for range in names.map(\.range) {
+            let name = String(result[range].characters)
+            guard FileMention.looksLikeFile(name) else { continue }
+            var link = URLComponents()
+            link.scheme = Self.fileScheme
+            link.host = "open"
+            link.queryItems = [URLQueryItem(name: "name", value: name)]
+            result[range].link = link.url
+        }
+        return result
     }
 }
