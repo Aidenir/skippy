@@ -176,10 +176,18 @@ struct FilePanel: View {
 private struct KeepsUp: ViewModifier {
     let chat: Chat
     let reload: @MainActor () async -> Void
+    @Environment(AppModel.self) private var model
+
+    private struct Moment: Equatable {
+        let chat: ChatStatus
+        let isOnline: Bool
+    }
 
     func body(content: Content) -> some View {
         content
-            .task(id: chat.status) { await reload() }
+            .task(id: Moment(chat: chat.status, isOnline: model.session?.status == .online)) {
+                await reload()
+            }
             .onReceive(
                 NotificationCenter.default.publisher(
                     for: NSApplication.didBecomeActiveNotification)
@@ -295,7 +303,8 @@ extension AppModel {
 
     /// The file in front of the chat on screen.
     var frontDocument: OpenFile? {
-        guard let chat, let path = layout(of: chat).frontFile else { return nil }
+        guard let chat, let path = layout(of: chat).frontFile(focused: focusedPanels[chat.id])
+        else { return nil }
         return files(of: chat)?.document(path)
     }
 

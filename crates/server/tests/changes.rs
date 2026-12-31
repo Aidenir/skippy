@@ -233,6 +233,10 @@ async fn unusual_changes_are_shown_for_what_they_are() {
     assert_eq!(set.lines("a/b").await, ["+inside"]);
     assert_eq!(set.lines("link").await, ["-text", "+a/b"]);
     assert_eq!(set.lines("both.txt").await[1], "+<<<<<<< HEAD");
+
+    // What is in the folder does not make the file too large.
+    write(&set.folder, "a/large", "long line\n".repeat(100_000));
+    assert_eq!(set.lines("a").await, ["-file"]);
 }
 
 #[tokio::test]

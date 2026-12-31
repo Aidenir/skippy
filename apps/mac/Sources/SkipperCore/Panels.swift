@@ -109,9 +109,12 @@ extension PanelNode {
         front.lazy.compactMap { if case .terminal(let id) = $0 { id } else { nil } }.first
     }
 
-    /// The file whose tab is in front.
-    public var frontFile: String? {
-        front.lazy.compactMap { if case .file(let path) = $0 { path } else { nil } }.first
+    /// The file that the keyboard works in. When it works in something else, that is the only
+    /// file in front, because with two of them nobody can tell which one is meant.
+    public func frontFile(focused: PanelContent?) -> String? {
+        if let focused, case .file(let path) = panel(with: focused)?.front { return path }
+        let files = front.compactMap { if case .file(let path) = $0 { path } else { nil } }
+        return files.count == 1 ? files.first : nil
     }
 
     /// Brings a tab to the front.

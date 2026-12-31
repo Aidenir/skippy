@@ -67,6 +67,8 @@ pub struct Pull {
     pub state: &'static str,
     /// Whose account merged it, and when.
     pub merged: Option<(&'static str, &'static str)>,
+    /// Opened by someone else in the same repository.
+    pub by_teammate: bool,
     pub is_draft: bool,
     /// Whether the user opened it, and what they may do in the copy it comes from.
     pub copy: Option<(bool, Option<&'static str>)>,
@@ -138,6 +140,7 @@ impl Default for Pull {
         Self {
             state: "OPEN",
             merged: None,
+            by_teammate: false,
             is_draft: false,
             copy: None,
             branch: "topic".into(),
@@ -598,7 +601,7 @@ impl Pull {
             "isDraft": self.is_draft,
             "author": { "login": "stranger" },
             "isCrossRepository": self.copy.is_some(),
-            "viewerDidAuthor": self.copy.is_none_or(|(is_own, _)| is_own),
+            "viewerDidAuthor": !self.by_teammate && self.copy.is_none_or(|(is_own, _)| is_own),
             "headRepository": match self.copy {
                 Some((_, None)) => Value::Null,
                 Some((_, permission)) => json!({ "viewerPermission": permission }),

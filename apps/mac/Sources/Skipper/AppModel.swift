@@ -200,11 +200,13 @@ final class AppModel {
         try WebSocketTransport(address: $0, fingerprint: $1)
     }
 
-    private func add(_ server: SavedServer, connect: @escaping TransportFactory) {
+    @discardableResult
+    private func add(_ server: SavedServer, connect: @escaping TransportFactory) -> ServerSession {
         let session = ServerSession(server: server, connect: connect)
         sessions.append(session)
         if selectedServerId == nil { selectedServerId = server.id }
         session.start()
+        return session
     }
 
     func openSettings(_ page: SettingsPage) {
@@ -230,12 +232,17 @@ final class AppModel {
         let name = Host.current().localizedName ?? "Mac"
         var server = try await SkipperCore.pair(
             with: link, deviceName: name, connect: Self.connect)
-        // Pairing the same server again replaces the old key.
+        // Pairing the same server again replaces the old key. Its open files stay open.
+        let open = files.filter { $0.value.session.server.fingerprint == server.fingerprint }
         for session in sessions where session.server.fingerprint == server.fingerprint {
             server.name = session.server.name
             forget(session)
         }
-        add(server, connect: Self.connect)
+        let session = add(server, connect: Self.connect)
+        for (chatId, files) in open {
+            files.move(to: session)
+            self.files[chatId] = files
+        }
         selectedServerId = server.id
         pairing = nil
         save()
