@@ -72,7 +72,7 @@ fun NewWorkPage(startsWithProject: Boolean) {
             Arrangement.spacedBy(12.dp),
         ) {
             val inset = Modifier.padding(horizontal = 20.dp)
-            Box(inset) { Choices(listOf("Project", "Quick chat"), if (isProject) 0 else 1) { isProject = it == 0 } }
+            Box(inset) { Choices(listOf("Trip", "Quick chat"), if (isProject) 0 else 1) { isProject = it == 0 } }
             Field(
                 message, { message = it }, if (isProject && ticket != null) "Anything to add to the ticket?" else "What should be done?",
                 inset.fillMaxWidth(), minLines = 3, maxLines = 8,

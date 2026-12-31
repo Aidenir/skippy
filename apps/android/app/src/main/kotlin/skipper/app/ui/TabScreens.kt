@@ -57,7 +57,7 @@ fun NeedsYouTab() {
             if (isLoaded || here.state.status != Status.Connecting) {
                 Note(
                     if (here.overview.chats.isEmpty() && isLoaded)
-                        "Nothing yet. Start a project or a chat, and what your agents ask shows up here."
+                        "Nothing yet. Start a trip or a chat, and what your agents ask shows up here."
                     else "Nothing needs you right now.")
             }
         }
@@ -95,7 +95,7 @@ fun ProjectsTab() {
         val limits = here.state.agents.mapNotNull { here.overview.planLimits[it.id] }
         items(limits, { "limits-${it.agentId}" }) { UsageMeter(it) }
         if (projects.isEmpty()) item("empty") {
-            Note("A project splits a goal or a Linear ticket into tasks, and keeps track of them and their pull requests.")
+            Note("A trip splits a goal or a Linear ticket into tasks, and keeps track of them and their pull requests.")
         }
         items(projects, { it.id }) { ProjectRow(it) }
         if (archived.isNotEmpty()) {
@@ -131,7 +131,7 @@ fun ChatsTab() {
     val archived = here.overview.quickChats(archived = true)
     var showsArchived by rememberSaveable { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-        if (chats.isEmpty()) item("empty") { Note("Chats outside a project show up here. They are good for quick work.") }
+        if (chats.isEmpty()) item("empty") { Note("Chats outside a trip show up here. They are good for quick work.") }
         items(chats, { it.id }) { ChatRow(it) }
         if (archived.isNotEmpty()) {
             item("archived") { ArchivedLink(archived.size, showsArchived) { showsArchived = !showsArchived } }

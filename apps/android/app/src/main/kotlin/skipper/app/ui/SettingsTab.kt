@@ -66,7 +66,7 @@ private fun ServerRow(server: SavedServer) {
             LinkText("Remove", palette.red) {
                 model.confirmation = Confirmation(
                     "Remove ${server.name}?",
-                    "This phone forgets the server. Its projects and chats stay as they are. To come back, pair it again.",
+                    "This phone forgets the server. Its trips and chats stay as they are. To come back, pair it again.",
                     "Remove",
                 ) { model.forget(server) }
             }

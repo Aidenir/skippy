@@ -104,13 +104,13 @@ class ScreensTest {
 
     @Test fun aProjectShowsItsChatAndTasks() {
         start()
-        tap("Projects")
+        tap("Trips")
         waitFor("Size guide")
-        picture("projects")
+        picture("trips")
         tap("Gift cards")
         waitFor("Ask, or give it new work")
         waitFor("I split the work")
-        picture("project-chat")
+        picture("trip-chat")
         tap("Tasks")
         waitFor("Email the card to the recipient")
         picture("tasks")
@@ -161,10 +161,10 @@ class ScreensTest {
         waitFor("npm install qrcode")
         app.runOnUiThread { model.open(Screen.NewWork(isProject = true)) }
         waitFor("Let people follow a product")
-        picture("new-project")
+        picture("new-trip")
         app.onNodeWithText("Let people follow a product").performScrollTo().performClick()
         waitFor("SHOP-60  Let people")
-        picture("new-project-ticket")
+        picture("new-trip-ticket")
         app.onNodeWithText("Start").performClick()
         waitUntil { example.commands.any { it is Command.SendMessage } }
         assertEquals("ticket-60", example.commands.filterIsInstance<Command.CreateProject>().single().data.ticketId)

@@ -177,7 +177,7 @@ sealed interface Attention {
 
 /** A chat has no title until its first message. */
 val Chat.name get() = title.ifEmpty { "New chat" }
-val Project.name get() = title.ifEmpty { "New project" }
+val Project.name get() = title.ifEmpty { "New trip" }
 
 /** A subagent or shell that is running now. */
 val Item.isRunningWork get() = when (val content = content) {

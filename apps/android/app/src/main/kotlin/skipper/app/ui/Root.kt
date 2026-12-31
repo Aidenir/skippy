@@ -143,7 +143,7 @@ private fun TabTitle(model: AppModel) = Row(
     ServerMenu(model)
     if (model.tab == Tab.Projects || model.tab == Tab.Chats) {
         val isProject = model.tab == Tab.Projects
-        IconAction(Icons.plus, if (isProject) "New project" else "New chat") { model.open(Screen.NewWork(isProject)) }
+        IconAction(Icons.plus, if (isProject) "New trip" else "New chat") { model.open(Screen.NewWork(isProject)) }
     }
 }
 

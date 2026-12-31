@@ -88,7 +88,7 @@ fun TrustCard(repository: Repository) = Card {
     Question("May agents work in “${repository.name}”?")
     Small(
         "Its scripts and hooks can run on the server without asking. Say yes only if you trust what is in it. " +
-            "Until you decide, no agent starts in this project.")
+            "Until you decide, no agent starts on this trip.")
     Words(repository.folder, color = palette.muted, size = 13.sp, mono = true)
     Buttons(listOf("Trust it", "Don’t trust it")) {
         model.perform(Command.TrustRepository(TrustRepository(repository.id, it == 0)))

@@ -14,8 +14,9 @@ import skipper.core.describe
 import skipper.core.pair
 import skipper.protocol.*
 
+/** What the code and the server call a project is a trip to the user. */
 enum class Tab(val title: String) {
-    NeedsYou("Needs you"), Projects("Projects"), Chats("Chats"), Settings("Settings")
+    NeedsYou("Needs you"), Projects("Trips"), Chats("Chats"), Settings("Settings")
 }
 
 /** What is on screen above the tabs. */

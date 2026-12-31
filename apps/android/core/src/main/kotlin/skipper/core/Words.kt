@@ -140,7 +140,7 @@ val StandingAnswer.summary: String get() {
         AskedFirst.PushToMainBranch -> "Push to the main branch"
         AskedFirst.ChangeBranchRules -> "Change the rules that protect a branch"
         AskedFirst.RelatedTickets -> "Start related tickets"
-        AskedFirst.WiderScope -> "Widen the project, such as with another repository"
+        AskedFirst.WiderScope -> "Widen the trip, such as with another repository"
         AskedFirst.MoreFixAttempts -> "Go on after the usual number of failed fixes"
         AskedFirst.ReplyToReviewers -> "Reply to reviewers"
         AskedFirst.PaidUsage -> "Work past the plan’s limit, which can cost extra"
