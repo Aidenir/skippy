@@ -39,6 +39,7 @@ shoot needs-you --example --run=showNeedsYou
 shoot new-project --example --run=newProject
 shoot new-chat --example --run=newChat
 shoot settings --example --run=general
+shoot agent-settings --example --run=agents
 shoot shortcuts --example --run=shortcuts
 shoot light --example --light
 shoot light-changes --example --light --changes

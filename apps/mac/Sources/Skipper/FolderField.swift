@@ -12,6 +12,8 @@ struct FolderField: View {
     var repositoriesOnly = false
     /// True while Return would choose from the list, so that a sheet can leave the key alone.
     var isChoosing: Binding<Bool> = .constant(false)
+    /// Looks like other fields of macOS, for the settings window.
+    var isNative = false
     let choose: (String) -> Void
 
     @FocusState private var isFocused: Bool
@@ -23,9 +25,8 @@ struct FolderField: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            TextField(prompt, text: $text)
+            field
                 .focused($isFocused)
-                .modifier(FieldBox())
                 .onSubmit { submit() }
                 .onKeyPress(.downArrow) { move(1) }
                 .onKeyPress(.upArrow) { move(-1) }
@@ -40,6 +41,16 @@ struct FolderField: View {
         .onChange(of: isFocused) { if !isFocused { highlighted = nil } }
         .task(id: Search(text: text, isFocused: isFocused, repositoriesOnly: repositoriesOnly)) {
             await find()
+        }
+    }
+
+    @ViewBuilder private var field: some View {
+        // A form would show the title beside the field.
+        let field = TextField(prompt, text: $text, prompt: Text(prompt)).labelsHidden()
+        if isNative {
+            field.textFieldStyle(.roundedBorder)
+        } else {
+            field.modifier(FieldBox())
         }
     }
 
