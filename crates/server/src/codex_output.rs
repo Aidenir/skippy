@@ -17,10 +17,11 @@ use skipper_protocol::{
 use crate::asks_first::{Verdict, check_command, check_file, check_tool, opens_shell};
 use crate::claude_tools::on_one_line;
 use crate::codex_driver::{
-    ACCESS, COMMAND, FILES, INITIALIZE, MESSAGE, OPEN, QUESTIONS, RECOVER, SETTINGS, TOOL_SERVER,
-    allow, deny, refuse,
+    ACCESS, COMMAND, FILES, INITIALIZE, MESSAGE, MODELS, OPEN, QUESTIONS, RECOVER, SETTINGS,
+    SKILLS, TOOL_SERVER, allow, deny, refuse,
 };
 use crate::codex_gaps;
+use crate::codex_options::Offers;
 use crate::codex_tools as tools;
 use crate::driver::{AgentEvent, Phase};
 
@@ -59,6 +60,10 @@ pub struct State {
     told: BTreeSet<String>,
     told_trouble: bool,
     paid_extra: bool,
+    is_new: bool,
+    /// The questions about what Codex offers that it has not answered.
+    unanswered: BTreeSet<String>,
+    pub offers: Offers,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -147,6 +152,8 @@ impl State {
         Self {
             folder: folder.to_owned(),
             thread: resume.unwrap_or_default().to_owned(),
+            is_new: resume.is_none(),
+            unanswered: [SETTINGS, MODELS, SKILLS].map(str::to_owned).into(),
             ..Self::default()
         }
     }
@@ -162,8 +169,8 @@ impl State {
     pub fn phase(&self) -> Phase {
         match (self.broken, self.open) {
             (true, _) => Phase::Broken,
-            (false, true) => Phase::Ready,
-            (false, false) => Phase::Starting,
+            (false, true) if self.unanswered.is_empty() => Phase::Ready,
+            (false, _) => Phase::Starting,
         }
     }
 
@@ -194,6 +201,7 @@ impl State {
     fn response(&mut self, id: &str, message: &Value, events: &mut Vec<AgentEvent>) {
         let failed = !message["error"].is_null();
         let turn = text_of(&message["result"]["turn"]["id"]);
+        self.unanswered.remove(id);
         match id {
             INITIALIZE if failed => self.give_up(&message["error"], events),
             OPEN if failed => {
@@ -211,12 +219,22 @@ impl State {
             }
             OPEN => {
                 self.open = true;
+                if self.is_new {
+                    self.offers.began_with(&message["result"]);
+                }
                 self.thread = text_of(&message["result"]["thread"]["id"]);
                 if let Some(folder) = message["result"]["cwd"].as_str() {
                     self.folder = folder.to_owned();
                 }
             }
+            MODELS => self.offers.hear_models(&message["result"]),
+            SKILLS => self.offers.hear_skills(&message["result"]),
             SETTINGS => {
+                self.offers.hear_settings(&message["result"]["config"]);
+                // Once per chat is enough for what follows.
+                if !self.is_new {
+                    return;
+                }
                 let folder = Path::new(&self.folder);
                 let mut gaps = codex_gaps::rules(folder);
                 gaps.extend(codex_gaps::tools(&message["result"]["config"], folder));

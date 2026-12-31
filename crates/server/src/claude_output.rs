@@ -12,10 +12,13 @@ use skipper_protocol::{
     RequestContent, Subagent, ToolCall, ToolStatus, TurnEndReason, TurnStart, WorkStatus,
 };
 
-use crate::asks_first::{Verdict, check_command, check_file, check_tool, folder_after};
+use crate::asks_first::{
+    Verdict, check_command, check_file, check_tool, folder_after, missing_folder,
+};
 use crate::claude_driver::{ALLOW, DENY, SETTING, TAKE_BACK, allow, is_recovery, refuse};
 use crate::claude_tools as tools;
 use crate::driver::AgentEvent;
+use crate::planning;
 
 /// How much of a background shell's output is kept, counted from its end.
 const MAX_SHELL_OUTPUT: u64 = 64 * 1024;
@@ -24,6 +27,8 @@ const MAX_SHELL_OUTPUT: u64 = 64 * 1024;
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
+    /// Nothing may change until the user has approved a plan.
+    is_planning: bool,
     folder: String,
     /// Where Claude's shell is, if a command has moved it since the turn began.
     shell_folder: Option<String>,
@@ -70,6 +75,17 @@ pub struct Asked {
     tool_call: String,
 }
 
+/// Whether what Claude asks for changes nothing. It does not ask about its own plan.
+fn leaves_things_alone(tool: &str, input: &Value) -> bool {
+    if let Some(command) = input["command"].as_str() {
+        return planning::only_looks(command);
+    }
+    if tool.starts_with("mcp__") {
+        return planning::tool_only_looks(tool);
+    }
+    !["Write", "Edit", "MultiEdit", "NotebookEdit"].contains(&tool)
+}
+
 impl State {
     pub fn load(value: &Value) -> Self {
         Self::deserialize(value).unwrap_or_default()
@@ -110,7 +126,12 @@ impl State {
     fn message(&mut self, message: &Value, events: &mut Vec<AgentEvent>) {
         let parent = message["parent_tool_use_id"].as_str();
         match message["type"].as_str().unwrap_or_default() {
-            "system" => self.system(message, events),
+            "system" => {
+                if let Some(mode) = message["permissionMode"].as_str() {
+                    self.is_planning = mode == "plan";
+                }
+                self.system(message, events);
+            }
             "command_lifecycle" => {
                 let id = text_of(&message["command_uuid"]);
                 match message["state"].as_str() {
@@ -503,8 +524,16 @@ impl State {
         let input = request["input"].clone();
         let tool_call = text_of(&request["tool_use_id"]);
         // Claude asks about more than the user wants to be asked about.
-        let answer = match self.check(&tool, &input, &tool_call, request["agent_id"].is_string()) {
-            Verdict::Ask(acts) => Err(acts),
+        let mut verdict = self.check(&tool, &input, &tool_call, request["agent_id"].is_string());
+        if self.is_planning && verdict == Verdict::Go && !leaves_things_alone(&tool, &input) {
+            verdict = Verdict::Refuse(planning::NOT_YET);
+        }
+        let answer = match verdict {
+            Verdict::Ask(acts) => match self.is_lost(&input, request["agent_id"].is_string()) {
+                // Nothing would happen, so the user should not have to look at it.
+                Some(reason) => Ok(refuse(&key, &reason)),
+                None => Err(acts),
+            },
             Verdict::Go => Ok(allow(&key, &input)),
             Verdict::Refuse(reason) => Ok(refuse(&key, reason)),
         };
@@ -539,15 +568,34 @@ impl State {
         self.requests.insert(key, Asked { input, tool_call });
     }
 
+    /// What to tell an agent whose command begins with going to a folder that is not there.
+    fn is_lost(&self, input: &Value, is_subagent: bool) -> Option<String> {
+        let folder = self.shell_folder(is_subagent);
+        let missing = missing_folder(input["command"].as_str()?, folder)?;
+        let folder = folder.to_string_lossy();
+        // Then Skipper does not know where the shell is.
+        if folder.starts_with("/dev/null") {
+            return None;
+        }
+        Some(format!(
+            "Nothing was run, because there is no folder `{missing}` here. You are in {folder} \
+             already. Try again from there, or with a full path."
+        ))
+    }
+
+    fn shell_folder(&self, is_subagent: bool) -> &Path {
+        // A subagent's shell always begins in the chat's folder.
+        let moved = self.shell_folder.as_deref().filter(|_| !is_subagent);
+        Path::new(moved.unwrap_or(&self.folder))
+    }
+
     fn check(&mut self, tool: &str, input: &Value, call: &str, is_subagent: bool) -> Verdict {
         if ["AskUserQuestion", "ExitPlanMode"].contains(&tool) {
             return Verdict::Ask(Vec::new());
         }
         let start = Path::new(&self.folder);
         if let Some(command) = input["command"].as_str() {
-            // A subagent's shell always begins in the chat's folder.
-            let moved = self.shell_folder.as_deref().filter(|_| !is_subagent);
-            let folder = moved.map_or(start, Path::new);
+            let folder = self.shell_folder(is_subagent);
             let verdict = check_command(command, folder);
             let stays = is_subagent || input["run_in_background"] == true;
             if !stays && command.contains("cd") {

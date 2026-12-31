@@ -226,7 +226,7 @@ impl World {
                 by: TurnStart::Message,
             }];
             events.extend(waiting.map(|item| AgentEvent::MessageTaken { id: item.id }));
-            tx.apply(&session, events)
+            tx.apply(&session, events, &self.dir)
         });
         assert_eq!(self.look().unwrap().state, FixState::Working);
         self.write(|tx| {
@@ -238,6 +238,7 @@ impl World {
                     reason,
                     message: None,
                 }],
+                &self.dir,
             )
         });
         assert_eq!(self.look().unwrap().state, FixState::Checking);

@@ -13,7 +13,11 @@ pub struct Model {
     pub delay: Duration,
     /// The texts of the last request, for checks on what the model got to see.
     pub seen: Arc<Mutex<String>>,
+    /// Tool calls to make for messages with this text, which Skipper wrote itself.
+    pub plans: Plans,
 }
+
+type Plans = Arc<Mutex<Vec<(String, Value)>>>;
 
 impl Model {
     pub async fn start(delay_ms: u64) -> Self {
@@ -22,14 +26,21 @@ impl Model {
         let seen = Arc::new(Mutex::new(String::new()));
         let delay = Duration::from_millis(delay_ms);
         let memory = seen.clone();
+        let plans = Plans::default();
+        let known = plans.clone();
         tokio::spawn(async move {
             let mut number = 0;
             while let Ok((stream, _)) = listener.accept().await {
                 number += 1;
-                tokio::spawn(answer(stream, number, delay, memory.clone()));
+                tokio::spawn(answer(stream, number, delay, memory.clone(), known.clone()));
             }
         });
-        Self { url, delay, seen }
+        Self {
+            url,
+            delay,
+            seen,
+            plans,
+        }
     }
 }
 
@@ -39,6 +50,7 @@ async fn answer(
     number: u32,
     delay: Duration,
     seen: Arc<Mutex<String>>,
+    plans: Plans,
 ) -> Option<()> {
     let mut stream = BufReader::new(stream);
     let mut first = String::new();
@@ -105,6 +117,12 @@ async fn answer(
         Some(path) => list.replace("PLAN_FILE", &path),
         None => list.to_owned(),
     };
+    let planned = {
+        let plans = plans.lock().unwrap();
+        let plan = plans.iter().find(|(text, _)| asked.contains(text));
+        plan.map(|(_, calls)| calls.to_string())
+    };
+    let list = planned.unwrap_or(list);
     let calls: Vec<Value> = serde_json::from_str(&list).unwrap_or_default();
     let stop = if let Some(call) = calls.get(results) {
         events
@@ -153,6 +171,11 @@ fn words(asked: &str) -> Vec<String> {
     if let Some(verdict) = asked.strip_prefix("verdict ") {
         return vec![verdict.to_owned()];
     }
+    // An answer that repeats what happened before would be told to the next agent again.
+    let asked = match asked.rsplit_once(")\n\n") {
+        Some((news, message)) if news.contains("in this chat") => message,
+        _ => asked,
+    };
     let to = asked.strip_prefix("count ");
     match to.and_then(|to| to.parse::<u32>().ok()) {
         Some(to) => (1..=to).map(|number| format!("{number} ")).collect(),
@@ -168,8 +191,16 @@ async fn answer_codex(
     delay: Duration,
     seen: &Mutex<String>,
 ) -> Option<()> {
-    let (asked, results) = latest_codex(request);
-    *seen.lock().unwrap() = request["input"].to_string();
+    let (mut asked, results) = latest_codex(request);
+    if request.to_string().contains("one word: YES or NO") {
+        asked = if asked.contains("From now on") {
+            "verdict YES"
+        } else {
+            "verdict NO"
+        }
+        .into();
+    }
+    *seen.lock().unwrap() = request.to_string();
     if asked == "fail" {
         let error = json!({ "error": { "message": "The model said no", "type": "invalid" } });
         let error = error.to_string();
