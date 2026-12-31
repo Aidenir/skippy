@@ -182,9 +182,8 @@ mod tests {
             "ls a >/dev/null 2>&1 && echo yes 1>&2",
             "gh pr view 12",
             "git branch --show-current",
-            "for f in a b; do cat $f; done",
-            "for f in a b; do echo \"${f}: ${f%.rs} ${#f} ${f:-none}\"; done",
-            "[ -f a.txt ] && [[ 3 -gt 2 ]] && echo $((1 + 2))",
+            "[ -f a.txt ] && [[ 3 -gt 2 ]] && echo \"$HOME ${USER}\" $?",
+            "cat $(git ls-files)",
             "printf '%s\\n' a b",
             "rg '\\$\\(' src",
         ] {
