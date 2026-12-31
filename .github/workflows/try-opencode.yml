@@ -1,0 +1,50 @@
+# Only for finding out what OpenCode does on a Mac. Not to be merged.
+name: Try OpenCode on a Mac
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26-intel, macos-26]
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm install --global @opencode/cli@2.7.0
+      - name: By itself
+        run: |
+          time opencode --version
+          time opencode --version
+          for home in empty keychain; do
+            mkdir -p /tmp/$home/work
+            if [ $home = keychain ]; then
+              mkdir -p /tmp/$home/Library/Keychains /tmp/$home/Library/Preferences
+              for step in "create-keychain -p test" "default-keychain -s" "unlock-keychain -p test"; do
+                HOME=/tmp/$home security $step /tmp/$home/Library/Keychains/test.keychain-db || true
+              done
+            fi
+            {
+              echo '{"jsonrpc":"2.0","id":"a","method":"initialize","params":{"protocolVersion":1,"clientCapabilities":{}}}'
+              echo '{"jsonrpc":"2.0","id":"b","method":"session/new","params":{"cwd":"/tmp/'$home'/work","mcpServers":[]}}'
+              sleep 40
+            } | (cd /tmp/$home/work; HOME=/tmp/$home OPENCODE_DISABLE_MODELS_FETCH=1 opencode acp 2>&1) | while IFS= read -r line; do echo "$(date +%T) $home ${line:0:300}"; done &
+            sleep 25
+            ps -axo pid,etime,command | grep -i -E 'opencode|security' | grep -v grep | cut -c1-200 || true
+            pid=$(pgrep -f 'opencode.* acp' | tail -1)
+            [ $home = empty ] && [ -n "$pid" ] && sample $pid 2 2>/dev/null | head -120 || true
+            find /tmp/$home -name '*.log' | xargs tail -n 60 || true
+            wait
+          done
+      - name: The tests
+        run: |
+          cargo test -p skipper-server --test opencode --locked --no-run
+          cargo test -p skipper-server --test opencode --locked -- --ignored --nocapture --test-threads 2 > /tmp/tests.log 2>&1 &
+          for i in $(seq 1 36); do sleep 5; kill -0 $! 2>/dev/null || break; done
+          ps -axo pid,etime,command | grep -i -E 'opencode|security' | grep -v grep | cut -c1-200 || true
+          grep -v '^$' /tmp/tests.log | cut -c1-600 | tail -n 150
