@@ -12,7 +12,8 @@ use anyhow::Result;
 use semver::Version;
 use serde_json::{Value, json};
 use skipper_protocol::{
-    Agent, AgentAbilities, AgentId, AgentOptions, Answer, ChatSettings, RequestContent,
+    Agent, AgentAbilities, AgentId, AgentOptions, Answer, ChatSettings, Permission, PermissionKind,
+    RequestContent,
 };
 
 use crate::driver::{AgentEvent, AskOptions, Beginning, Driver, Launch, Message, Phase, Start};
@@ -80,6 +81,14 @@ pub(crate) fn respond(key: &str, answer: Value) -> String {
 
 fn cancel(key: &str) -> String {
     respond(key, json!({ "cancelled": true }))
+}
+
+/// Some options also count from now on.
+fn is_yes(permission: &Permission, option: &str) -> bool {
+    use PermissionKind::{AllowAlways, AllowOnce};
+    let mut options = permission.options.iter();
+    let option = options.find(|known| known.id == option);
+    option.is_some_and(|option| matches!(option.kind, AllowOnce | AllowAlways))
 }
 
 impl PiDriver {
@@ -204,8 +213,8 @@ impl Driver for PiDriver {
         answer: &Answer,
     ) -> String {
         let (told, input) = match (content, answer) {
-            (RequestContent::Permission(_), Answer::Permission(answer))
-                if answer.option_id == "allow" =>
+            (RequestContent::Permission(permission), Answer::Permission(answer))
+                if is_yes(permission, &answer.option_id) =>
             {
                 (ALLOWED, respond(key, json!({ "value": YES })))
             }

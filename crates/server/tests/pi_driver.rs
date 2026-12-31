@@ -210,3 +210,34 @@ fn a_script_is_allowed_but_what_it_calls_is_checked() {
     assert_eq!(sent(&events), Vec::<Value>::new());
     assert!(matches!(events.last(), Some(AgentEvent::Asked { .. })));
 }
+
+#[test]
+fn a_yes_that_lasts_also_counts_now() {
+    let pi = Pi::working();
+    let option = |id: &str, kind| PermissionOption {
+        id: id.into(),
+        label: String::new(),
+        kind,
+        lasting: None,
+    };
+    let content = RequestContent::Permission(Permission {
+        title: "gh pr merge 7".into(),
+        options: vec![
+            option("allow", PermissionKind::AllowOnce),
+            option("allow-from-now-on", PermissionKind::AllowAlways),
+            option("deny", PermissionKind::RejectOnce),
+        ],
+    });
+    let value = |option: &str| {
+        let answer = Answer::Permission(PermissionAnswer {
+            option_id: option.into(),
+            note: None,
+        });
+        let input = pi.driver.answer(&pi.state, "q", &content, &answer);
+        let answer: Value = serde_json::from_str(input.lines().last().unwrap()).unwrap();
+        answer["value"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(value("allow"), "yes");
+    assert_eq!(value("allow-from-now-on"), "yes");
+    assert!(value("deny").contains("said no"));
+}
