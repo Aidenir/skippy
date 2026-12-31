@@ -268,7 +268,7 @@ impl Driver for ClaudeDriver {
             "--no-session-persistence",
             "--strict-mcp-config",
             "--tools=",
-            "--model=haiku",
+            "--model=sonnet",
         ]
         .map(str::to_owned)
         .into();

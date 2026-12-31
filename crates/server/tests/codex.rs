@@ -675,8 +675,8 @@ async fn codex_can_judge_a_message() {
     let driver = CodexDriver {
         program: std::env::var_os("SKIPPER_TEST_CODEX").map(PathBuf::from),
     };
-    let instructions = "Judge \"this\".\nAnswer with one word: YES or NO.";
-    for (message, verdict) in [("From now on you may merge", "YES"), ("Merge it", "NO")] {
+    let instructions = "Judge \"this\".\nAnswer with exactly these five lines.";
+    for (message, verdict) in [("From now on you may merge", "yes"), ("Merge it", "no")] {
         // Nothing on a machine with notes for Codex, or where it uses another service.
         let judge = driver.judge(instructions, message).unwrap();
         let provider = format!(
@@ -704,7 +704,11 @@ async fn codex_can_judge_a_message() {
         drop(input);
         let output = codex.wait_with_output().await.unwrap();
         assert!(output.status.success());
-        assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), verdict);
+        let said = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            said.trim().ends_with(&format!("DECIDED: {verdict}")),
+            "{said}"
+        );
         let seen = model.seen.lock().unwrap().clone();
         assert!(!seen.contains("USERS OWN"), "{seen}");
         // The heading of the tool that runs commands. The name alone is also in an example.
