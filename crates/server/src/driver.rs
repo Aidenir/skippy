@@ -95,8 +95,8 @@ pub trait Driver: Send + Sync {
 
     /// The input that makes a resumed agent pick up the turn it was cut off in, for
     /// agents that do not do so by themselves. Either way a turn has to start, because
-    /// the chat counts as working until then.
-    fn recover(&self, state: &Value, text: &str) -> Option<String>;
+    /// the chat counts as working until then. The settings are the chat's.
+    fn recover(&self, state: &Value, text: &str, settings: &ChatSettings) -> Option<String>;
 
     /// How to ask for the limits of the user's plan, for agents that have them. `folder`
     /// is one where nothing of the user's is.

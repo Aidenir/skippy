@@ -205,6 +205,7 @@ async fn folders_come_first_and_odd_files_are_only_named() {
     std::fs::write(folder.join("large.txt"), "a".repeat(1024 * 1024 + 1)).unwrap();
     symlink("src", folder.join("to-src")).unwrap();
     symlink("nowhere", folder.join("broken")).unwrap();
+    symlink("../Docs", folder.join("src/to-docs")).unwrap();
     let pipe = std::process::Command::new("mkfifo")
         .arg(folder.join("pipe"))
         .status();
@@ -230,6 +231,12 @@ async fn folders_come_first_and_odd_files_are_only_named() {
     ];
     assert_eq!(found.entries, expected.map(entry));
     assert!(!found.has_more);
+
+    // A link can lead to another folder beside the one that it is in.
+    let QueryOutcome::Folder(found) = editor.list("code/src").await else {
+        panic!("no list");
+    };
+    assert_eq!(found.entries, [entry(("to-docs", true))]);
 
     for (name, expected) in [
         ("A.bin", FileContent::Binary),

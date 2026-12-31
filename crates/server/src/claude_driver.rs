@@ -354,7 +354,7 @@ impl Driver for ClaudeDriver {
         }))
     }
 
-    fn recover(&self, _state: &Value, text: &str) -> Option<String> {
+    fn recover(&self, _state: &Value, text: &str, _settings: &ChatSettings) -> Option<String> {
         let id = uuid::Uuid::new_v4().to_string();
         let id = format!("{RECOVERY_MARK}{}", &id[RECOVERY_MARK.len()..]);
         Some(user_message(&id, text))
