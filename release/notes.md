@@ -1,2 +1,4 @@
 - The buttons for tasks, files, terminals and details stay in place, show what is open, and hide it again.
 - Settings look and work like those of other Mac apps.
+- Use OpenCode beside Claude and Codex, with the logins and models you have set up in it. It needs OpenCode 2.
+- Safer reviews: when a comment by someone who cannot push changes, Skipper asks again before an agent looks at it.
