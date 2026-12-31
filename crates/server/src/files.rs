@@ -101,11 +101,8 @@ fn open_root(folder: &FilesFolder) -> io::Result<Dir> {
 
 fn entries(folder: &FilesFolder, path: &str) -> io::Result<FolderContents> {
     let root = open_root(folder)?;
-    let dir = if path.is_empty() {
-        root
-    } else {
-        root.open_dir(path)?
-    };
+    let path = Path::new(if path.is_empty() { "." } else { path });
+    let dir = root.open_dir(path)?;
     let mut entries = Vec::new();
     for entry in dir.entries()? {
         let entry = entry?;
@@ -116,7 +113,7 @@ fn entries(folder: &FilesFolder, path: &str) -> io::Result<FolderContents> {
         if name == ".git" {
             continue;
         }
-        let is_folder = is_folder(&dir, &entry, &name);
+        let is_folder = is_folder(&root, &entry, &path.join(&name));
         entries.push(FolderEntry { name, is_folder });
     }
     entries.sort_by_cached_key(|entry| {
@@ -128,10 +125,10 @@ fn entries(folder: &FilesFolder, path: &str) -> io::Result<FolderContents> {
     Ok(FolderContents { entries, has_more })
 }
 
-fn is_folder(dir: &Dir, entry: &DirEntry, name: &str) -> bool {
+fn is_folder(root: &Dir, entry: &DirEntry, path: &Path) -> bool {
     match entry.file_type() {
         // Only a link that stays inside the folder can be followed.
-        Ok(kind) if kind.is_symlink() => dir.metadata(name).is_ok_and(|found| found.is_dir()),
+        Ok(kind) if kind.is_symlink() => root.metadata(path).is_ok_and(|found| found.is_dir()),
         Ok(kind) => kind.is_dir(),
         Err(_) => false,
     }
