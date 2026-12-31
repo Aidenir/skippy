@@ -51,6 +51,10 @@ fn agent() -> Agent {
             edit_waiting: true,
             plan_first: true,
         },
+        version: Some(AgentVersion {
+            installed: "1.2.0".into(),
+            tested: "1.1.0".into(),
+        }),
     }
 }
 
@@ -450,6 +454,7 @@ fn project_changes() -> Vec<Change> {
         Change::Worktree(worktree(WorktreeState::Creating)),
         Change::Worktree(worktree(WorktreeState::Kept(KeptWorktree {
             message: "One commit is not pushed.".into(),
+            snapshot: Some("5e884898da28".into()),
         }))),
         Change::Worktree(worktree(WorktreeState::Failed(WorktreeFailure {
             message: "The branch exists already.".into(),
@@ -898,6 +903,15 @@ fn client_messages() {
         }),
         Command::RemoveWorktree(RemoveWorktree {
             worktree_id: WorktreeId("worktree-1".into()),
+            discard: None,
+        }),
+        Command::RemoveWorktree(RemoveWorktree {
+            worktree_id: WorktreeId("worktree-1".into()),
+            discard: Some("It has 1 changed file that is not committed.".into()),
+        }),
+        Command::CloneRepository(CloneRepository {
+            address: "example/website".into(),
+            parent: Some("/work".into()),
         }),
         Command::AddPullRequest(AddPullRequest {
             task_id: task_id(),

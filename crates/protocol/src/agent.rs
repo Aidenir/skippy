@@ -11,6 +11,18 @@ pub struct Agent {
     pub id: AgentId,
     pub name: String,
     pub abilities: AgentAbilities,
+    /// Missing if it could not be found out.
+    pub version: Option<AgentVersion>,
+}
+
+/// Most other versions work too, but this one comes first when something is odd.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentVersion {
+    pub installed: String,
+    /// The one that Skipper was tested with.
+    pub tested: String,
 }
 
 /// What an agent can do. Clients hide controls for what it cannot.

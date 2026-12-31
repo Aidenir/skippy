@@ -30,6 +30,10 @@
             "attachments": true,
             "editWaiting": true,
             "planFirst": true
+          },
+          "version": {
+            "installed": "1.2.0",
+            "tested": "1.1.0"
           }
         }
       ]
@@ -1377,7 +1381,8 @@
           "state": {
             "type": "kept",
             "data": {
-              "message": "One commit is not pushed."
+              "message": "One commit is not pushed.",
+              "snapshot": "5e884898da28"
             }
           },
           "setup": {

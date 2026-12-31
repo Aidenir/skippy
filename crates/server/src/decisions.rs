@@ -75,7 +75,10 @@ impl Tx<'_> {
         if decision.kind == DecisionKind::PlanLimit {
             return self.answer_plan_limit(&decision, option, drivers, dir);
         }
-        let started = self.answer_about_later_task(&decision, option, drivers, dir)?;
+        let started = match self.answer_about_later_task(&decision, option, drivers, dir)? {
+            None => self.answer_about_repository(&decision, option)?,
+            started => started,
+        };
         if let Some((outcome @ CommandOutcome::Failed(_), affected)) = started {
             return Ok((outcome, affected));
         }

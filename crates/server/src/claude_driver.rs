@@ -171,6 +171,7 @@ impl Driver for ClaudeDriver {
                 edit_waiting: true,
                 plan_first: true,
             },
+            version: None,
         }
     }
 

@@ -71,12 +71,14 @@ public actor FakeServer {
             id: "claude", name: "Claude",
             abilities: AgentAbilities(
                 interrupt: true, steer: false, resume: true, attachments: true,
-                editWaiting: true, planFirst: true)),
+                editWaiting: true, planFirst: true),
+            version: nil),
         Agent(
             id: "codex", name: "Codex",
             abilities: AgentAbilities(
                 interrupt: true, steer: false, resume: true, attachments: true,
-                editWaiting: true, planFirst: true)),
+                editWaiting: true, planFirst: true),
+            version: nil),
     ]
 
     public init(name: String, fingerprint: String, pace: Duration = .milliseconds(60)) {

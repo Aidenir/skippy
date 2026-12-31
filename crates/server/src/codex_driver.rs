@@ -128,6 +128,7 @@ impl Driver for CodexDriver {
                 edit_waiting: false,
                 plan_first: false,
             },
+            version: None,
         }
     }
 
