@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import skipper.core.Connect
+import skipper.core.OpenFile
 import skipper.core.SavedServer
 import skipper.core.ServerSession
 import skipper.core.describe
@@ -24,6 +25,9 @@ sealed interface Screen {
     data class ChatScreen(val chatId: ChatId) : Screen
     data class TaskScreen(val taskId: TaskId) : Screen
     data class ChangesScreen(val pullRequestId: PullRequestId) : Screen
+    /** Relative to the folder of the chat, which is itself the empty path. */
+    data class Folder(val chatId: ChatId, val path: String) : Screen
+    data class File(val chatId: ChatId, val path: String) : Screen
     data class NewWork(val isProject: Boolean) : Screen
     data object PairServer : Screen
 }
@@ -232,6 +236,21 @@ class AppModel(
         val draft = drafts[chatId]?.takeIf { it.canBeSent } ?: return
         session?.sendMessage(chatId, draft.text.trim(), draft.files.map { it.attachment })
         drafts.remove(chatId)
+    }
+
+    // Files
+
+    /** Those with changes that are not saved, which stay while the user looks at something else. */
+    val files = mutableStateMapOf<String, OpenFile>()
+
+    fun fileKey(chatId: ChatId, path: String) = "${session?.server?.id}/$chatId/$path"
+
+    fun file(chatId: ChatId, path: String): OpenFile =
+        files[fileKey(chatId, path)] ?: OpenFile(FilesPlace.Chat(chatId), path, session ?: error("No server"))
+
+    /** The key has to be from before, because another server can be on screen by now. */
+    fun keepIfEdited(key: String, file: OpenFile) {
+        if (file.state.value.isEdited) files[key] = file else files.remove(key)
     }
 
     fun confirmMerge(pullRequest: PullRequest) {

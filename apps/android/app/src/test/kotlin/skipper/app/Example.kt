@@ -78,6 +78,7 @@ class Example {
                 change(Change.Item(item))
                 return CommandOutcome.MessageSaved(MessageSaved(item.id))
             }
+            is Command.SaveFile -> return CommandOutcome.FileSaved(FileSaved("2"))
             else -> Unit
         }
         return CommandOutcome.Done
@@ -120,6 +121,12 @@ class Example {
         is Query.FindTickets -> QueryOutcome.Tickets(Tickets(tickets.filter { it.state.kind == TicketStateKind.Unstarted }))
         is Query.FindFolders ->
             QueryOutcome.Folders(Folders(listOf(Folder("/work/shop", true), Folder("/work/emails", true))))
+        is Query.ListFolder -> QueryOutcome.Folder(
+            FolderContents(
+                if (query.data.path.isEmpty()) listOf(FolderEntry("src", true), FolderEntry("README.md", false))
+                else listOf(FolderEntry("total.ts", false)), false))
+        is Query.ReadFile -> QueryOutcome.File(
+            FileContent.Text(TextFile("export function total(order: Order) {\n  return sum(order.lines)\n}\n", "1")))
         is Query.FindFiles -> QueryOutcome.Files(
             FoundFiles(listOf(FoundFile("src/orders", true), FoundFile("src/orders/total.ts", false))))
         else -> QueryOutcome.Failed(Failure(FailureReason.Unsupported, "Not in the example"))

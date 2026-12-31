@@ -111,6 +111,8 @@ private fun Screens(model: AppModel) {
             }
             is Screen.TaskScreen -> TaskPage(screen.taskId)
             is Screen.ChangesScreen -> ChangesPage(screen.pullRequestId)
+            is Screen.Folder -> FolderPage(screen.chatId, screen.path)
+            is Screen.File -> FilePage(screen.chatId, screen.path)
             is Screen.NewWork -> NewWorkPage(screen.isProject)
             Screen.PairServer -> Unit
         }

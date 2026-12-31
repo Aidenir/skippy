@@ -209,6 +209,7 @@ private fun ChatMenu(chat: Chat, project: Project?) = Box {
         action()
     })
     DropdownMenu(isOpen, { isOpen = false }) {
+        entry("Files") { model.open(Screen.Folder(chat.id, "")) }
         entry("Rename") { isRenaming = true }
         if (project != null) {
             fun edit(edit: EditProject) = model.perform(Command.EditProject(edit))
@@ -313,7 +314,12 @@ private fun TaskMenu(task: ProjectTask) = Box {
         isOpen = false
         model.perform(Command.CloseTask(CloseTask(task.id, closed)))
     })
+    val chat = place.overview.chats(task.id).firstOrNull()
     DropdownMenu(isOpen, { isOpen = false }) {
+        if (chat != null) DropdownMenuItem({ Words("Files") }, {
+            isOpen = false
+            model.open(Screen.Folder(chat.id, ""))
+        })
         if (task.closed == null) {
             entry("Mark as done", TaskClosure.Done)
             entry("Cancel this task", TaskClosure.Canceled)

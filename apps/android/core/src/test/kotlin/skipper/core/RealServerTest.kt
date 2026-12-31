@@ -90,8 +90,8 @@ class RealServerTest {
         }
     }
 
-    private suspend fun ServerSession.newChat(): ChatId {
-        val create = CreateChat("fake", System.getProperty("java.io.tmpdir"))
+    private suspend fun ServerSession.newChat(folder: String = System.getProperty("java.io.tmpdir")): ChatId {
+        val create = CreateChat("fake", folder)
         return assertIs<CommandOutcome.ChatCreated>(perform(Command.CreateChat(create))).data.chatId
             .also { open(it) }
     }
@@ -133,6 +133,38 @@ class RealServerTest {
         val chat = session.chat(chatId).first { "messages." in it.timeline.said() }
         assertEquals(1, chat.timeline!!.rows.filterIsInstance<TimelineRow.UserMessage>().size)
         session.wait { it.outgoing.isEmpty() }
+    }
+
+    @Test fun aFileThatChangedMeanwhileIsNotOverwritten() = test {
+        val folder = Files.createTempDirectory("skipper-files-").toFile()
+        try {
+            val onDisk = File(folder, "notes.txt").apply { writeText("one") }
+            val session = session()
+            val file = OpenFile(FilesPlace.Chat(session.newChat(folder.path)), "notes.txt", session)
+            file.reload()
+            file.edit("mine")
+            file.save()
+            assertEquals("mine", onDisk.readText())
+            assertTrue(!file.state.value.isEdited)
+
+            file.edit("mine again")
+            onDisk.writeText("theirs")
+            file.save()
+            assertEquals("theirs", onDisk.readText())
+            assertEquals("theirs", assertIs<OpenFile.Conflict.Changed>(file.state.value.conflict).theirs.text)
+            file.keepMine()
+            assertEquals("mine again", onDisk.readText())
+            assertEquals(null, file.state.value.conflict)
+
+            file.edit("once more")
+            onDisk.delete()
+            file.save()
+            assertIs<OpenFile.Conflict.Gone>(file.state.value.conflict)
+            file.keepMine()
+            assertEquals("once more", onDisk.readText())
+        } finally {
+            folder.deleteRecursively()
+        }
     }
 
     @Test fun aSubagentAsksAndStaysInTheHistory() = test {

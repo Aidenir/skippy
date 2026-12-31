@@ -162,6 +162,37 @@ class ScreensTest {
         assertEquals("/review @src/orders/total.ts", sent)
     }
 
+    @Test fun aFileCanBeEdited() {
+        start()
+        tap("Trips")
+        tap("Gift cards")
+        waitFor("I split the work")
+        app.onNodeWithContentDescription("More").performClick()
+        tap("Files")
+        waitFor("README.md")
+        picture("files")
+        tap("src")
+        tap("total.ts")
+        waitFor("export function total")
+        picture("file")
+        tap("Edit")
+        app.onNodeWithContentDescription("Text of the file").performTextInput("// Later\n")
+        // Leaving keeps what was typed.
+        waitFor("Save")
+        app.runOnUiThread { model.back() }
+        waitFor("Not saved yet")
+        tap("total.ts")
+        waitFor("Later")
+        picture("file-edited")
+        tap("Save")
+        waitUntil { example.commands.any { it is Command.SaveFile } }
+        val saved = example.commands.filterIsInstance<Command.SaveFile>().single().data
+        assertEquals("src/total.ts", saved.path)
+        assertEquals("1", saved.version)
+        assertTrue("// Later" in saved.text && "sum(order.lines)" in saved.text)
+        waitFor("Done")
+    }
+
     @Test fun whatWasAllowedCanBeTakenBack() {
         start()
         tap("Trips")
