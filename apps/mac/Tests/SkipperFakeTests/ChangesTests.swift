@@ -86,6 +86,17 @@ private struct TimedOut: Error {}
         #expect(changes.line(for: comment) == nil)
     }
 
+    @Test func aCommentLeavesLinesThatHaveChanged() async throws {
+        let changes = try await open()
+        defer { changes.session.stop() }
+        let lines = lines(of: changes)
+        #expect(changes.line(for: LineComment(path: path, lines: Array(lines[2...4]))) == lines[4])
+        // The last line is still the same, but one before it is not.
+        let old = DiffLine(
+            id: 3, hunk: 0, kind: .added, text: "something else", oldNumber: nil, newNumber: 11)
+        #expect(changes.line(for: LineComment(path: path, lines: [lines[2], old, lines[4]])) == nil)
+    }
+
     @Test func commentsGoToTheAgentAsOneMessage() async throws {
         let changes = try await open()
         defer { changes.session.stop() }

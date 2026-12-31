@@ -82,12 +82,13 @@ struct ChangesPanel: View {
             ) { changes.line(for: $0)?.id ?? -1 }
             let draft = changes.draft.flatMap { $0.path == file.path ? $0 : nil }
             let draftLine = draft.flatMap { changes.line(for: $0)?.id }
-            let marked = Set(draft?.lines.map(\.id) ?? [])
+            // Counted from its last line, because changes above it can have moved it.
+            let marked = draftLine.map { ($0 - (draft?.lines.count ?? 1) + 1)...$0 }
             ForEach(parts) { part in
                 partHeading(part)
                 ForEach(part.lines) { line in
                     VStack(alignment: .leading, spacing: 0) {
-                        LineRow(line: line, isMarked: draftLine != nil && marked.contains(line.id)) {
+                        LineRow(line: line, isMarked: marked?.contains(line.id) ?? false) {
                             changes.comment(
                                 on: line, in: file.path,
                                 extends: NSEvent.modifierFlags.contains(.shift))
