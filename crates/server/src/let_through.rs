@@ -16,7 +16,7 @@ const ALLOW_FROM_NOW_ON: &str = "allow-from-now-on";
 /// An allowed merge is Skipper's own to make, once nothing blocks it.
 const SKIPPER_MERGES: &str = "merging is allowed, but Skipper does it by itself, as soon as \
     nothing blocks the pull request and you have ended your turn. So end your turn instead of \
-    waiting for it, and run anything else in this command separately.";
+    waiting for it. The user merges what does not come from a worktree of this task. Run anything else in this command separately.";
 
 fn action(act: &Act) -> AskedFirst {
     match act.kind {

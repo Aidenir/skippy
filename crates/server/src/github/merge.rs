@@ -23,6 +23,8 @@ pub enum Merge {
     /// GitHub lets an administrator merge past its rules without a word, so Skipper
     /// checks first.
     NotReady(Vec<MergeBlocker>),
+    /// The user has changed their mind in the meantime.
+    Unwanted,
 }
 
 /// Call this only when the user said so, or allowed it for good. `commit` is the latest one
@@ -34,6 +36,18 @@ pub async fn merge(
     known: &[MergeBlocker],
     commit: &str,
     method: MergeMethod,
+) -> Result<Merge, Problem> {
+    merge_if(gh, address, known, commit, method, || true).await
+}
+
+/// Asks `is_wanted` once everything else is clear, right before the merge.
+pub async fn merge_if(
+    gh: &Gh,
+    address: &Address,
+    known: &[MergeBlocker],
+    commit: &str,
+    method: MergeMethod,
+    is_wanted: impl Fn() -> bool,
 ) -> Result<Merge, Problem> {
     // Only the follower knows how long ago the commit was pushed.
     let had_time = !known.contains(&MergeBlocker::ChecksNotStarted);
@@ -70,6 +84,9 @@ pub async fn merge(
         MergeMethod::Rebase => "rebase",
     };
     let request = json!({ "sha": commit, "merge_method": method });
+    if !is_wanted() {
+        return Ok(Merge::Unwanted);
+    }
     let result = gh.put(host, &format!("{path}/merge"), &request).await;
     let Err(problem) = result else {
         return Ok(Merge::Merged);

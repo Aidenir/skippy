@@ -17,7 +17,7 @@ use super::automatic::can_wait;
 use super::follow::{Address, Followed, Follower, Round};
 use super::gh::{Gh, Login, Problem};
 use super::main_branch::main_branch_rule;
-use super::merge::{Merge, merge};
+use super::merge::{Merge, merge_if};
 use crate::runner::Server;
 use crate::store::{Store, Tx, now};
 
@@ -39,6 +39,14 @@ pub struct Settings {
     /// The GitHub that the state of the connection is about.
     pub host: String,
     pub interval: Duration,
+}
+
+impl Settings {
+    /// How long after a new commit all of its checks have appeared: two minutes, unless a
+    /// test looks more often.
+    fn checks_start(&self) -> Duration {
+        self.interval * 2
+    }
 }
 
 /// Follows and merges pull requests for as long as the server runs.
@@ -269,7 +277,7 @@ async fn carry_out_merges(server: &Server, settings: &Settings) {
     let mut later: HashMap<PullRequestId, Timestamp> = HashMap::new();
     loop {
         changes.mark_unchanged();
-        let result = match start_allowed_merges(server, &mut later) {
+        let result = match start_allowed_merges(server, settings, &mut later) {
             Ok(()) => merge_all(server, settings, &mut later).await,
             error => error,
         };
@@ -278,16 +286,8 @@ async fn carry_out_merges(server: &Server, settings: &Settings) {
             sleep(Duration::from_secs(5)).await;
             continue;
         }
-        let next = later.values().min().map(|at| at.saturating_sub(now()));
-        let changed = async {
-            match next {
-                Some(wait) => timeout(Duration::from_millis(wait), changes.changed())
-                    .await
-                    .unwrap_or(Ok(())),
-                None => changes.changed().await,
-            }
-        };
-        if changed.await.is_err() {
+        // Also without a change, because time alone can make one ready.
+        if let Ok(Err(_)) = timeout(settings.interval, changes.changed()).await {
             return;
         }
     }
@@ -296,6 +296,7 @@ async fn carry_out_merges(server: &Server, settings: &Settings) {
 /// Asks for the merges that the user has allowed for good and that are ready.
 fn start_allowed_merges(
     server: &Server,
+    settings: &Settings,
     later: &mut HashMap<PullRequestId, Timestamp>,
 ) -> Result<()> {
     later.retain(|_, at| now() < *at);
@@ -303,14 +304,18 @@ fn start_allowed_merges(
     // Agents change the database all the time, so writing waits until there is a reason.
     if !server
         .store
-        .read(|tx| tx.allowed_merges())?
+        .read(|tx| tx.allowed_merges(settings.checks_start()))?
         .iter()
         .any(is_due)
     {
         return Ok(());
     }
     server.store.write(|tx| {
-        for merge in tx.allowed_merges()?.into_iter().filter(is_due) {
+        for merge in tx
+            .allowed_merges(settings.checks_start())?
+            .into_iter()
+            .filter(is_due)
+        {
             if let Some(pull) = tx.pull_request(&merge.pull_request_id)? {
                 tx.request_merge(pull, &merge, true)?;
             }
@@ -361,7 +366,9 @@ async fn merge_one(
     }
     let started = server.store.write(|tx| {
         // The user can have taken it back, or given the agent more to do.
-        if asked.is_automatic && (is_late || !tx.is_still_allowed(command)?) {
+        if asked.is_automatic
+            && (is_late || !tx.is_still_allowed(command, settings.checks_start())?)
+        {
             tx.drop_merge(id)?;
             return Ok(None);
         }
@@ -382,7 +389,17 @@ async fn merge_one(
     };
     let known = pull.details.map(|details| details.blockers);
     let known = known.unwrap_or_default();
-    let result = merge(gh, &address, &known, &command.commit, command.method).await;
+    // GitHub can take a while to say whether it is ready.
+    let is_wanted = || {
+        let allowed = || {
+            server
+                .store
+                .read(|tx| tx.is_still_allowed(command, settings.checks_start()))
+        };
+        !asked.is_automatic || allowed().unwrap_or(false)
+    };
+    let (commit, method) = (&command.commit, command.method);
+    let result = merge_if(gh, &address, &known, commit, method, is_wanted).await;
     let tried = match &result {
         Ok(Merge::Merged | Merge::Unconfirmed(_)) => Some(command.commit.clone()),
         // This try changed nothing, but an earlier one can still have worked.
@@ -415,6 +432,7 @@ fn why_not(result: Result<Merge, Problem>, account: Option<&str>) -> Option<Stri
     let message = match result {
         Ok(Merge::Merged) => return None,
         Ok(Merge::Closed) => "It was closed on GitHub.".into(),
+        Ok(Merge::Unwanted) => "Merging is no longer allowed.".into(),
         Ok(Merge::Outdated) => "There are newer commits than the one you saw.".into(),
         Ok(Merge::NotReady(blockers)) => {
             let reasons: Vec<&str> = blockers.into_iter().map(describe).collect();
@@ -531,6 +549,7 @@ impl Tx<'_> {
             let mut new = old.clone();
             if let Some(details) = &seen.details {
                 new.details = Some(details.clone());
+                self.save_for_merging(&old.id, seen)?;
                 let is_same = (old.details.as_ref()).is_some_and(|it| it.commit == details.commit);
                 let has_failed = matches!(old.merge, Some(MergeProgress::Failed(_)));
                 if details.state == PullRequestState::Merged || (has_failed && !is_same) {

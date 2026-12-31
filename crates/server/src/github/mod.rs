@@ -19,4 +19,4 @@ pub(crate) use files::changes_in;
 pub use follow::{Address, Followed, Follower, Found, Round, Seen};
 pub use gh::{Gh, Login, Problem};
 pub use main_branch::main_branch_rule;
-pub use merge::{Merge, merge};
+pub use merge::{Merge, merge, merge_if};

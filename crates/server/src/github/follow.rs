@@ -77,6 +77,10 @@ pub struct Seen {
     pub details: Option<PullRequestDetails>,
     /// By whom and when, once it is.
     pub merged: Option<OutsideMerge>,
+    /// By the account that this server uses.
+    pub opened_by_user: bool,
+    /// When the latest commit was pushed, at the latest.
+    pub commit_since: Timestamp,
     pub problem: Option<Problem>,
 }
 
@@ -97,6 +101,7 @@ struct Watch {
     reads_due: u8,
     read_at: Timestamp,
     is_unsettled: bool,
+    opened_by_user: bool,
     details: Option<PullRequestDetails>,
     merged: Option<OutsideMerge>,
     problem: Option<Problem>,
@@ -145,6 +150,8 @@ impl Follower {
             Seen {
                 details: watch.and_then(|watch| watch.details.clone()),
                 merged: watch.and_then(|watch| watch.merged.clone()),
+                opened_by_user: watch.is_some_and(|watch| watch.opened_by_user),
+                commit_since: watch.map_or(0, |watch| watch.commit_since),
                 problem: watch.and_then(|watch| watch.problem.clone()),
                 address,
             }
@@ -345,6 +352,7 @@ impl Watch {
             }
             self.details = Some(reading.details);
             self.merged = reading.merged;
+            self.opened_by_user = reading.opened_by_user;
             self.is_unsettled = reading.is_unsettled;
             self.read_at = now;
             self.reads_due = self.reads_due.saturating_sub(1);

@@ -395,9 +395,12 @@ impl Tx<'_> {
                     return done(Err(message.into()));
                 }
                 let known = self.known_pull_request(&repository, number)?;
-                if known.is_some_and(|pull| pull.project_id != caller.project.id) {
-                    let message = "That pull request belongs to another project. Only the user \
-                                   can move it.";
+                let owner = known.map(|pull| (pull.project_id, pull.task_id));
+                if owner.is_some_and(|(project, owner)| {
+                    project != caller.project.id || owner.is_some_and(|owner| owner != task.id)
+                }) {
+                    let message = "That pull request belongs to another task. Only the user can \
+                                   move it.";
                     return done(Err(message.into()));
                 }
                 self.link_pull_request(task, repository, number)?;

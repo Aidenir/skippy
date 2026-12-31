@@ -53,17 +53,22 @@ impl Tx<'_> {
     /// Whether the user has allowed merging this pull request without being asked. This does
     /// not say whether it is ready.
     pub fn may_merge(&self, pull: &PullRequest) -> Result<bool> {
-        let place = match &pull.task_id {
-            None => AnswerPlace::Project(pull.project_id.clone()),
-            Some(task) => {
-                let chats = self.task_chats(task)?;
-                match chats.into_iter().find(|chat| !chat.archived) {
-                    Some(chat) => AnswerPlace::Chat(chat.id),
-                    None => AnswerPlace::Task(task.clone()),
-                }
-            }
+        let Some(task) = &pull.task_id else {
+            let place = AnswerPlace::Project(pull.project_id.clone());
+            return self.is_allowed_at(AskedFirst::Merge, &place);
         };
-        self.is_allowed_at(AskedFirst::Merge, &place)
+        let mut chats = self.task_chats(task)?;
+        chats.retain(|chat| !chat.archived);
+        if chats.is_empty() {
+            return self.is_allowed_at(AskedFirst::Merge, &AnswerPlace::Task(task.clone()));
+        }
+        // Whoever wants to be asked in one of them has to be.
+        for chat in chats {
+            if !self.is_allowed(AskedFirst::Merge, &chat.id)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     pub fn is_allowed_at(&self, action: AskedFirst, place: &AnswerPlace) -> Result<bool> {
