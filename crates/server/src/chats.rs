@@ -521,6 +521,7 @@ impl Tx<'_> {
                     has_more,
                 }))
             }
+            Query::Search(query) => self.search(query),
             Query::FindTickets(_) => bail!("this query does not run in a transaction"),
             // These read from the disk or from GitHub, not from the database.
             Query::FindFolders(_)
@@ -530,8 +531,7 @@ impl Tx<'_> {
             | Query::AgentOptions(_)
             | Query::Attachment(_)
             | Query::ChangedFiles(_)
-            | Query::FileChange(_)
-            | Query::Search(_) => Ok(QueryOutcome::Failed(Failure {
+            | Query::FileChange(_) => Ok(QueryOutcome::Failed(Failure {
                 reason: FailureReason::Unsupported,
                 message: "This server cannot do that yet.".into(),
             })),

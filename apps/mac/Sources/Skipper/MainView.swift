@@ -19,6 +19,10 @@ struct MainView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            if let palette = model.palette { PaletteView(palette: palette) }
+        }
+        .onChange(of: model.session?.server.id) { model.closePalette() }
         .background(Theme.backdrop)
         .foregroundStyle(Theme.text)
         .tint(Theme.blue)
