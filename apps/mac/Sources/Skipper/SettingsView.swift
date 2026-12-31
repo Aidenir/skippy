@@ -96,7 +96,7 @@ private struct GeneralSettings: View {
     var body: some View {
         ListPage(isEmpty: false, emptyText: "") {
             Group { onServer }.disabled(session.status != .online)
-            CardBox { NotificationSettings(preferences: model.preferences) }
+            CardBox { NotificationSettings(model: model, preferences: model.preferences) }
         }
         .onAppear { folder = settings.startFolder ?? "" }
     }
@@ -161,11 +161,15 @@ private struct GeneralSettings: View {
 
 /// What this Mac tells the user about chats that are not on screen.
 private struct NotificationSettings: View {
+    let model: AppModel
     @Bindable var preferences: Preferences
 
     var body: some View {
         Text("Notifications on this Mac").font(.system(size: 14, weight: .semibold))
         Toggle("Tell me when an agent is done or needs me", isOn: $preferences.notifies)
+            .onChange(of: preferences.notifies) { _, isOn in
+                if isOn { model.notifications.askForPermission() }
+            }
         Toggle("Play a sound", isOn: $preferences.playsSound).disabled(!preferences.notifies)
     }
 }
