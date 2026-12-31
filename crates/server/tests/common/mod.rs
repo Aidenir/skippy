@@ -42,6 +42,8 @@ struct GitHub {
     config: std::path::PathBuf,
     /// What the server is told.
     options: &'static [&'static str],
+    /// On a Mac, `gh` only finds its logins with the user's own `HOME`.
+    is_real: bool,
 }
 
 pub struct TestServer {
@@ -74,18 +76,19 @@ impl TestServer {
     /// With the Claude Code from `SKIPPER_TEST_CLAUDE` or `PATH`, cut off from the
     /// user's own settings and login, and with a stand-in for the model.
     pub fn start_with_claude(model: &str) -> Self {
+        let mut environment = Self::claude_environment(model);
+        environment.push(("PATH".into(), std::env::var("PATH").unwrap()));
+        environment.push(("NO_PROXY".into(), "127.0.0.1".into()));
+        Self::start_in(0, Some(environment))
+    }
+
+    fn claude_environment(model: &str) -> Vec<(String, String)> {
         let variable = |name: &str, value: &str| (name.to_owned(), value.to_owned());
-        let path = std::env::var("PATH").unwrap();
-        Self::start_in(
-            0,
-            Some(vec![
-                variable("PATH", &path),
-                variable("ANTHROPIC_BASE_URL", model),
-                variable("CLAUDE_CODE_OAUTH_TOKEN", "not-a-real-token"),
-                variable("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
-                variable("NO_PROXY", "127.0.0.1"),
-            ]),
-        )
+        vec![
+            variable("ANTHROPIC_BASE_URL", model),
+            variable("CLAUDE_CODE_OAUTH_TOKEN", "not-a-real-token"),
+            variable("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
+        ]
     }
 
     /// With the Codex from `SKIPPER_TEST_CODEX` or `PATH`, in the same way.
@@ -112,6 +115,15 @@ impl TestServer {
         );
         std::fs::create_dir_all(server.codex_home()).unwrap();
         std::fs::write(server.codex_home().join("config.toml"), settings).unwrap();
+        server.restart();
+        server
+    }
+
+    /// With both of them, and the same stand-in.
+    pub fn start_with_both(model: &str) -> Self {
+        let mut server = Self::start_with_codex(model, "");
+        let claude = Self::claude_environment(model);
+        server.environment.as_mut().unwrap().extend(claude);
         server.restart();
         server
     }
@@ -180,6 +192,7 @@ impl TestServer {
         Self::start_with(GitHub {
             config: config.to_owned(),
             options: &["--github-host", "github.localhost", "--github-seconds", "1"],
+            is_real: false,
         })
     }
 
@@ -190,6 +203,7 @@ impl TestServer {
         Self::start_with(GitHub {
             config: config.unwrap_or_else(usual),
             options: &[],
+            is_real: true,
         })
     }
 
@@ -197,6 +211,19 @@ impl TestServer {
     pub fn start_with_linear(url: &str) -> Self {
         let mut server = Self::prepare(5, None);
         server.linear_url = Some(url.to_owned());
+        server.restart();
+        server
+    }
+
+    /// The real Claude Code, with stand-ins for its model, GitHub and Linear.
+    pub fn start_with_everything(model: &str, github: &std::path::Path, linear: &str) -> Self {
+        let mut server = Self::start_with_claude(model);
+        server.github = Some(GitHub {
+            config: github.to_owned(),
+            options: &["--github-host", "github.localhost", "--github-seconds", "1"],
+            is_real: false,
+        });
+        server.linear_url = Some(linear.to_owned());
         server.restart();
         server
     }
@@ -249,13 +276,15 @@ impl TestServer {
         if let Some(github) = &self.github {
             program.args(github.options);
         }
+        if self.github.as_ref().is_none_or(|github| !github.is_real) {
+            program.env("HOME", self.folder.path().join("home"));
+        }
         let process = program
             .arg("--data-dir")
             .arg(self.data_dir())
             .args(["--listen", "127.0.0.1:0", "--name", "Test server"])
             .args(["--fake-agent", env!("CARGO_BIN_EXE_skipper-fake-agent")])
             .env("SKIPPER_FAKE_DELAY_MS", self.delay_ms.to_string())
-            .env("HOME", self.folder.path().join("home"))
             .env("TMPDIR", self.folder.path())
             .env("RUST_LOG", "warn")
             .stderr(Stdio::inherit())
@@ -902,6 +931,41 @@ impl Client {
             CommandOutcome::MessageSaved(saved) => saved.item_id,
             other => panic!("could not send: {other:?}"),
         }
+    }
+
+    /// Sends "Look" with a picture and a text in which "remember" stands.
+    pub async fn send_files(&mut self, chat: &ChatId) {
+        use base64::Engine;
+        // The smallest picture there is.
+        let picture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+        let coded = base64::prelude::BASE64_STANDARD;
+        let files = [
+            ("Dot.png", "image/png", coded.decode(picture).unwrap()),
+            ("notes.txt", "text/plain", b"remember".to_vec()),
+        ];
+        let mut attachments = Vec::new();
+        for (index, (name, mime_type, bytes)) in files.into_iter().enumerate() {
+            let id = AttachmentId(format!("{index}b9f2f0e-7f0e-4c7e-9a52-3f0f5a1c2d3e"));
+            let upload = Command::UploadAttachment(UploadAttachment {
+                attachment: Attachment {
+                    id: id.clone(),
+                    name: name.into(),
+                    mime_type: mime_type.into(),
+                    size_bytes: bytes.len() as u64,
+                },
+                offset: 0,
+                data: coded.encode(bytes),
+            });
+            assert_eq!(self.command(upload).await, CommandOutcome::Done);
+            attachments.push(id);
+        }
+        let send = Command::SendMessage(SendMessage {
+            chat_id: chat.clone(),
+            text: "Look".into(),
+            attachments,
+        });
+        let outcome = self.command(send).await;
+        assert!(matches!(outcome, CommandOutcome::MessageSaved(_)));
     }
 
     pub async fn answer(&mut self, answer: Answer) -> CommandOutcome {

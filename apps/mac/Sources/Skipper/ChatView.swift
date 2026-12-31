@@ -8,24 +8,30 @@ struct ChatView: View {
     let chat: Chat
     @Environment(AppModel.self) private var model
 
+    /// In a panel narrower than this, the messages need all of it.
+    private static let roomForBoth = 660.0
+
     var body: some View {
-        let holder = session.timeline(for: chat.id)
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                MessagesView(session: session, chat: chat, holder: holder)
-                ComposerView(session: session, chat: chat)
-                    .frame(maxWidth: 860)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 18)
+        GeometryReader { space in
+            HStack(spacing: 0) {
+                let holder = session.timeline(for: chat.id)
+                VStack(spacing: 0) {
+                    MessagesView(session: session, chat: chat, holder: holder)
+                    ComposerView(session: session, chat: chat)
+                        .frame(maxWidth: 860)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 18)
+                }
+                .frame(maxWidth: .infinity)
+                let sidebar = ChatSidebar(
+                    session: session, chat: chat, timeline: holder.timeline,
+                    terminals: model.hiddenTerminals(of: chat))
+                if model.showsChatSidebar, sidebar.hasContent, space.size.width >= Self.roomForBoth {
+                    Rectangle().fill(Theme.line).frame(width: 1)
+                    sidebar.frame(width: 300)
+                }
             }
-            .frame(maxWidth: .infinity)
-            let sidebar = ChatSidebar(
-                session: session, chat: chat, timeline: holder.timeline,
-                terminals: model.hiddenTerminals(of: chat))
-            if model.showsChatSidebar, sidebar.hasContent {
-                Rectangle().fill(Theme.line).frame(width: 1)
-                sidebar.frame(width: 300)
-            }
+            .frame(width: space.size.width, height: space.size.height)
         }
         .onAppear { session.open(chat.id) }
     }

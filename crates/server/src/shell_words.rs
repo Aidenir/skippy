@@ -237,7 +237,7 @@ impl Parser {
                         self.here_documents()?;
                     } else if next == '&' && self.eat('>') {
                         self.eat('>');
-                        self.target()?;
+                        self.target(own)?;
                     }
                     // `a || b && c` can come to `c` without `b`.
                     let ends = matches!(next, ';' | '\n') || is_background;
@@ -423,18 +423,34 @@ impl Parser {
             });
             return Some(());
         }
-        while matches!(self.peek(), Some('>' | '&' | '|')) {
+        let mut is_copy = false;
+        while let Some(next @ ('>' | '&' | '|')) = self.peek() {
+            is_copy = next == '&';
             self.at += 1;
         }
+        if is_copy {
+            // `2>&1` and `2>&-` name no file.
+            let start = self.at;
+            while self
+                .peek()
+                .is_some_and(|next| next.is_ascii_digit() || next == '-')
+            {
+                self.at += 1;
+            }
+            let ends = |next| " \t\n;&|<>()".contains(next);
+            if self.at > start && self.peek().is_none_or(ends) {
+                return Some(());
+            }
+            self.at = start;
+        }
+        self.target(own)
+    }
+
+    fn target(&mut self, own: usize) -> Option<()> {
         self.blanks();
         let file = self.word()?.whole();
         self.found[own].files.push(file);
         Some(())
-    }
-
-    fn target(&mut self) -> Option<()> {
-        self.blanks();
-        self.word().map(|_| ())
     }
 
     fn blanks(&mut self) {

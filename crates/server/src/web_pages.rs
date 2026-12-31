@@ -1,5 +1,5 @@
-//! Finds the web pages that agents have running, such as a site in development, so that
-//! the user can open them.
+//! Finds the web pages that run in chats and terminals, such as a site in development, so
+//! that the user can open them.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use rusqlite::params;
-use skipper_protocol::{Change, ChatId, WebPage, WebPageId};
+use skipper_protocol::{Change, ChatId, Terminal, TerminalState, WebPage, WebPageId};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::task::JoinSet;
@@ -31,7 +31,12 @@ const MAX_HEAD: u64 = 16 * 1024;
 /// Something whose processes can offer pages.
 struct Source {
     folder: PathBuf,
-    chat: ChatId,
+    started_in: StartedIn,
+}
+
+enum StartedIn {
+    Chat(ChatId),
+    Terminal(Box<Terminal>),
 }
 
 impl Source {
@@ -52,10 +57,17 @@ impl Tx<'_> {
         let sources = sessions.query_map([], |row| {
             Ok(Source {
                 folder: dir.agent(&row.get::<_, String>(0)?),
-                chat: ChatId(row.get(1)?),
+                started_in: StartedIn::Chat(ChatId(row.get(1)?)),
             })
         })?;
-        Ok(sources.collect::<Result<_, _>>()?)
+        let mut sources: Vec<Source> = sources.collect::<Result<_, _>>()?;
+        let terminals = self.terminals()?.into_iter();
+        let running = terminals.filter(|terminal| terminal.state == TerminalState::Running);
+        sources.extend(running.map(|terminal| Source {
+            folder: dir.terminal(&terminal.id),
+            started_in: StartedIn::Terminal(Box::new(terminal)),
+        }));
+        Ok(sources)
     }
 
     fn open_pages(&self) -> Result<Vec<(String, WebPage)>> {
@@ -175,15 +187,26 @@ async fn look_once(server: &Server, tries: &mut Tries) -> Result<()> {
         }
         for key in &new {
             let (port, source) = &found[key];
-            let Some(chat) = tx.chat(&source.chat)? else {
-                continue;
+            let (project_id, task_id, chat_id, terminal_id) = match &source.started_in {
+                StartedIn::Chat(id) => {
+                    let Some(chat) = tx.chat(id)? else {
+                        continue;
+                    };
+                    (chat.project_id, chat.task_id, Some(chat.id), None)
+                }
+                StartedIn::Terminal(terminal) => (
+                    terminal.project_id.clone(),
+                    terminal.task_id.clone(),
+                    None,
+                    Some(terminal.id.clone()),
+                ),
             };
             let page = WebPage {
                 id: WebPageId(new_id()),
-                project_id: chat.project_id,
-                task_id: chat.task_id,
-                chat_id: Some(chat.id),
-                terminal_id: None,
+                project_id,
+                task_id,
+                chat_id,
+                terminal_id,
                 port: port.number,
                 only_local: port.only_local,
                 open: true,

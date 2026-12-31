@@ -2,6 +2,8 @@
 //! and no account: `cargo test -p skipper-server --test claude -- --ignored`.
 
 mod common;
+#[path = "claude/whole_path.rs"]
+mod whole_path;
 
 use std::path::PathBuf;
 
@@ -262,6 +264,36 @@ async fn nothing_runs_unchecked_while_the_server_is_away() {
     let mut client = server.connect(&device, app).await;
     client.until(|app| app.open_request().is_some()).await;
     assert!(folder.join("after").exists());
+    client.answer(pick("deny")).await;
+    client.until_idle(&chat).await;
+    assert!(!is_pushed(&repo, "main"));
+}
+
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn claude_hears_when_it_goes_to_a_folder_twice() {
+    let (model, server, mut client, chat) = begin(0).await;
+    let repo = unpushed(&PathBuf::from(server.folder()));
+    let run = |command: &str| tool("Bash", json!({ "command": command }));
+    let message = calls(&[
+        run("cd repo && git status"),
+        run("cd repo && git push -q origin main"),
+    ]);
+    client.say(&chat, &message).await;
+    client
+        .until(|app| app.open_request().is_some() || !app.said().is_empty())
+        .await;
+    assert!(client.app.open_request().is_none());
+    client.until_idle(&chat).await;
+    let seen = model.seen.lock().unwrap().clone();
+    assert!(seen.contains("there is no folder `repo` here"), "{seen}");
+    assert!(!is_pushed(&repo, "main"));
+
+    // From the right folder, it is a real question.
+    client
+        .say(&chat, &calls(&[run("git push -q origin main")]))
+        .await;
+    client.until(|app| app.open_request().is_some()).await;
     client.answer(pick("deny")).await;
     client.until_idle(&chat).await;
     assert!(!is_pushed(&repo, "main"));
@@ -737,50 +769,8 @@ async fn claude_plans_first_and_waits_for_a_yes() {
 #[tokio::test]
 #[ignore = "needs Claude Code"]
 async fn claude_sees_attached_files() {
-    use base64::Engine;
     let (model, _server, mut client, chat) = begin(0).await;
-    // The smallest picture there is.
-    let picture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
-    let bytes = base64::prelude::BASE64_STANDARD.decode(picture).unwrap();
-    let files = [
-        (
-            "0b9f2f0e-7f0e-4c7e-9a52-3f0f5a1c2d3e",
-            "Dot.png",
-            "image/png",
-            bytes,
-        ),
-        (
-            "1b9f2f0e-7f0e-4c7e-9a52-3f0f5a1c2d3e",
-            "notes.txt",
-            "text/plain",
-            b"remember".to_vec(),
-        ),
-    ];
-    let mut ids = Vec::new();
-    for (id, name, mime_type, bytes) in files {
-        let id = AttachmentId(id.into());
-        let upload = Command::UploadAttachment(UploadAttachment {
-            attachment: Attachment {
-                id: id.clone(),
-                name: name.into(),
-                mime_type: mime_type.into(),
-                size_bytes: bytes.len() as u64,
-            },
-            offset: 0,
-            data: base64::prelude::BASE64_STANDARD.encode(bytes),
-        });
-        assert_eq!(client.command(upload).await, CommandOutcome::Done);
-        ids.push(id);
-    }
-    let send = Command::SendMessage(SendMessage {
-        chat_id: chat.clone(),
-        text: "Look".into(),
-        attachments: ids,
-    });
-    assert!(matches!(
-        client.command(send).await,
-        CommandOutcome::MessageSaved(_)
-    ));
+    client.send_files(&chat).await;
     client.until(|app| app.said().len() == 1).await;
     client.until_idle(&chat).await;
     let seen = model.seen.lock().unwrap().clone();
@@ -866,4 +856,41 @@ async fn claude_remembers_what_the_user_allows() {
     client.until_idle(&chat).await;
     let seen = model.seen.lock().unwrap().clone();
     assert!(seen.contains("without a question: merging pull requests"));
+}
+
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn nothing_changes_while_claude_plans() {
+    let (_model, server, mut client, chat) = begin(0).await;
+    let plan_first = change(&chat, None, None, true);
+    assert_eq!(client.command(plan_first).await, CommandOutcome::Done);
+    let folder = PathBuf::from(server.folder());
+    std::fs::write(folder.join("there.txt"), "old\n").unwrap();
+    let file = folder.join("made.txt");
+    let work = calls(&[
+        tool("Bash", json!({ "command": "cat there.txt" })),
+        tool("Write", json!({ "file_path": file, "content": "made\n" })),
+        tool("Bash", json!({ "command": "touch by-command.txt" })),
+        tool("Bash", json!({ "command": "echo new > there.txt" })),
+        tool("Bash", json!({ "command": "git init -q made" })),
+    ]);
+    client.say(&chat, &work).await;
+    client
+        .until(|app| !app.said().is_empty() || app.open_request().is_some())
+        .await;
+    assert_eq!(client.app.open_request(), None);
+    let cat = client
+        .app
+        .items
+        .values()
+        .find_map(|item| match &item.content {
+            ItemContent::ToolCall(call) if call.title == "cat there.txt" => Some(call.status),
+            _ => None,
+        });
+    assert_eq!(cat, Some(ToolStatus::Succeeded));
+    for made in ["made.txt", "by-command.txt", "made"] {
+        assert!(!folder.join(made).exists(), "{made}");
+    }
+    let there = std::fs::read_to_string(folder.join("there.txt")).unwrap();
+    assert_eq!(there, "old\n");
 }
