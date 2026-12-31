@@ -133,7 +133,7 @@ A repository can suggest a command in the file `.skipper/setup`. Anyone who can 
 
 ### Web pages
 
-`web_pages.rs` finds the web pages that agents have running, such as a site in development. It looks at the ports that the agents' own processes listen on, and asks each new one for a page once in a while until it gets one, for about a minute. Only what answers with a page or sends the browser on to one is shown.
+`web_pages.rs` finds the web pages that agents have running or that the user started in a terminal, such as a site in development. It looks at the ports that the processes of agents and terminals listen on, and asks each new one for a page once in a while until it gets one, for about a minute. Only what answers with a page or sends the browser on to one is shown.
 
 ### Tools for agents
 
