@@ -7,6 +7,8 @@ struct ChatSidebar: View {
     let session: ServerSession
     let chat: Chat
     let timeline: Timeline?
+    /// Those that are not on screen.
+    let terminals: [ShellTerminal]
     @Environment(AppModel.self) private var model
 
     /// Only in the project's own chat. A task's chat shows its subtasks.
@@ -23,6 +25,7 @@ struct ChatSidebar: View {
 
     var hasContent: Bool {
         task != nil || !tasks.isEmpty || !plan.isEmpty || !running.isEmpty
+            || !terminals.isEmpty
     }
 
     var body: some View {
@@ -51,6 +54,21 @@ struct ChatSidebar: View {
                 if !running.isEmpty {
                     section("Running now", "\(running.count)") {
                         ForEach(running, id: \.id) { RunningRow(item: $0) }
+                    }
+                }
+                if !terminals.isEmpty {
+                    section("Open terminals", "\(terminals.count)") {
+                        ForEach(terminals, id: \.id) { terminal in
+                            Button { model.show(.terminal(terminal.id), in: chat) } label: {
+                                SideRow(title: terminal.name) {
+                                    Image(systemName: "terminal").foregroundStyle(Theme.muted)
+                                } detail: {
+                                    EmptyView()
+                                }
+                                .contentShape(.rect)
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
             }

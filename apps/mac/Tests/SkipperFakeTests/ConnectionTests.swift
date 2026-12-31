@@ -5,10 +5,6 @@ import Testing
 
 @testable import SkipperFake
 
-private let connect: TransportFactory = {
-    try WebSocketTransport(address: $0, fingerprint: $1)
-}
-
 private struct TimedOut: Error {}
 
 @MainActor
@@ -18,6 +14,12 @@ private func wait(until condition: () -> Bool) async throws {
         try await Task.sleep(for: .milliseconds(10))
     }
     throw TimedOut()
+}
+
+#if canImport(Network)
+
+private let connect: TransportFactory = {
+    try WebSocketTransport(address: $0, fingerprint: $1)
 }
 
 /// These go through the real connection, with TLS and WebSocket.
@@ -97,6 +99,21 @@ private func wait(until condition: () -> Bool) async throws {
         #expect(
             fresh.timeline(for: chatId).timeline?.items
                 == session.timeline(for: chatId).timeline?.items)
+    }
+
+    @Test func terminalBytesGoBothWays() async throws {
+        let (session, _) = try await pairedSession()
+        defer { session.stop(); listener.stop() }
+        let id = try #require(await listener.server.addTerminal(at: .folder("/work")))
+        try await wait { session.overview.terminals[id] != nil }
+        var text = ""
+        let attachment = session.attach(to: id) {
+            text += String(decoding: $0.bytes, as: UTF8.self)
+        }
+        attachment.resize(to: .standard)
+        try await wait { text.hasSuffix("$ ") }
+        attachment.send(Data("ls\r".utf8))
+        try await wait { text.contains("ls: not run") }
     }
 
     @Test func requestsAreAnswered() async throws {
@@ -188,6 +205,8 @@ private func wait(until condition: () -> Bool) async throws {
         }
     }
 }
+
+#endif
 
 @Test @MainActor func theExampleServerWorksWithoutANetwork() async throws {
     let example = try await ExampleServer.make()

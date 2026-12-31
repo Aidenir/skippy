@@ -203,7 +203,7 @@ extension FakeServer {
                 I split the work into five tasks. Three can run now, and the email waits until \
                 the balance is merged.
 
-                - **Balance** comes first, because everything else reads it.
+                - **Balance** comes first, because everything else reads `src/gift-cards/balance.ts`.
                 - Old orders keep their `total`, so nothing has to be migrated.
                 """))
         _ = add(

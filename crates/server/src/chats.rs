@@ -170,13 +170,12 @@ impl Tx<'_> {
             Command::AnswerRequest(answer) => self.answer_request(answer, drivers),
             Command::AnswerDecision(command) => self.answer_decision(command, drivers, dir),
             Command::SwitchAgent(command) => self.switch_agent(command, drivers, dir),
+            Command::SaveFile(file) => Ok((self.save_file(file, dir)?, Vec::new())),
             Command::ContinueAutomaticWork(command) => {
                 self.continue_automatic_work(&command.agent_id, drivers, dir)
             }
             // Handled where the server can wait for the agent.
-            Command::EditMessage(_) | Command::RemoveMessage(_) | Command::SaveFile(_) => {
-                Ok((not_yet(), Vec::new()))
-            }
+            Command::EditMessage(_) | Command::RemoveMessage(_) => Ok((not_yet(), Vec::new())),
             Command::RemoveDevice(remove) => {
                 let outcome = if self.remove_device(&remove.device_id)? {
                     CommandOutcome::Done

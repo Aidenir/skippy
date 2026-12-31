@@ -291,6 +291,68 @@ async fn repositories_with_the_same_name_get_their_own_folders() {
 }
 
 #[tokio::test]
+async fn files_are_read_only_from_the_folder_that_skipper_made() {
+    let mut set = begin(&["website"]).await;
+    set.trust(true).await;
+    let (task, chat) = set.worked_on("Add a form").await;
+    let key = set.key(&chat);
+    let made = set
+        .tool(&key, "create_worktree", json!({ "repository": "website" }))
+        .await;
+    assert!(!made.is_error, "{}", made.text);
+    let worktree = set.client.worktree_in(&task, WorktreeState::Ready).await;
+    let folder = Path::new(&worktree.folder).to_owned();
+    std::fs::write(folder.join("notes.txt"), "mine").unwrap();
+    let place = FilesPlace::Worktree(worktree.id.clone());
+    let read = Query::ReadFile(ReadFileQuery {
+        place: place.clone(),
+        path: "notes.txt".into(),
+    });
+    let list = Query::ListFolder(ListFolderQuery {
+        place: place.clone(),
+        path: String::new(),
+    });
+    let save = Command::SaveFile(SaveFile {
+        place,
+        path: "new.txt".into(),
+        text: "new".into(),
+        version: None,
+    });
+    let found = set.client.query(read.clone()).await;
+    assert!(matches!(found, QueryOutcome::File(FileContent::Text(_))));
+    let in_chat = Query::ReadFile(ReadFileQuery {
+        place: FilesPlace::Chat(chat.clone()),
+        path: "website/notes.txt".into(),
+    });
+    let found = set.client.query(in_chat).await;
+    assert!(matches!(found, QueryOutcome::File(FileContent::Text(_))));
+
+    // An agent puts a link in the place of the worktree, or of the task's folder around it.
+    let outside = Path::new(&set.server.folder()).join("outside");
+    std::fs::create_dir_all(outside.join("website")).unwrap();
+    std::fs::write(outside.join("notes.txt"), "secret").unwrap();
+    std::fs::write(outside.join("website/notes.txt"), "secret").unwrap();
+    let around = folder.parent().unwrap();
+    for (replaced, target) in [(folder.as_path(), &outside), (around, &outside)] {
+        let aside = replaced.with_extension("aside");
+        std::fs::rename(replaced, &aside).unwrap();
+        std::os::unix::fs::symlink(target, replaced).unwrap();
+        for query in [read.clone(), list.clone()] {
+            let refused = set.client.query(query).await;
+            assert!(matches!(refused, QueryOutcome::Failed(_)), "{refused:?}");
+        }
+        let refused = set.client.command(save.clone()).await;
+        assert!(matches!(refused, CommandOutcome::Failed(_)), "{refused:?}");
+        std::fs::remove_file(replaced).unwrap();
+        std::fs::rename(&aside, replaced).unwrap();
+    }
+    assert!(!outside.join("new.txt").exists());
+    assert!(!outside.join("website/new.txt").exists());
+    let found = set.client.query(read).await;
+    assert!(matches!(found, QueryOutcome::File(FileContent::Text(_))));
+}
+
+#[tokio::test]
 async fn an_unpushed_commit_keeps_its_worktree() {
     let mut set = begin(&["website"]).await;
     set.trust(true).await;
