@@ -32,6 +32,7 @@ struct TimelineRowView: View, Equatable {
             }
         case .notice(_, let notice): NoticeView(notice: notice)
         case .agentSwitch(_, let change): AgentSwitchNotice(change: change)
+        case .handedOut(_, let work): HandedOutView(work: work)
         case .standingAnswer(_, let note): StandingAnswerNotice(note: note)
         case .answered(let request, let answer): AnsweredView(request: request, answer: answer)
         case .stopped(_, let end): StoppedView(end: end)
@@ -88,10 +89,12 @@ private struct UserMessageView: View {
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
             if message.sender == .skipper {
-                Text("From Skipper").font(.system(size: 12)).foregroundStyle(Theme.muted)
+                Text(message.passedOnText == nil ? "From Skipper" : "From the \(ProjectWord.one)’s chat")
+                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
             }
             AttachmentsView(attachments: message.attachments)
-            if !message.text.isEmpty { Bubble(text: message.text) }
+            let text = message.passedOnText ?? message.text
+            if !text.isEmpty { Bubble(text: text) }
             if message.delivery == .waiting {
                 HStack(spacing: 10) {
                     Text("Waiting for the agent to finish").foregroundStyle(Theme.muted)
@@ -114,6 +117,37 @@ private struct UserMessageView: View {
             let chat = session.overview.chats[item.chatId]
         else { return false }
         return session.agents.first { $0.id == chat.agentId }?.abilities.editWaiting ?? false
+    }
+}
+
+/// A task that the agent created or passed something on to, with how it is going now.
+private struct HandedOutView: View {
+    let work: HandedOut
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let label = work.kind == .created ? "Created a task" : "Passed on to a task"
+        if let session = model.session, let task = session.overview.tasks[work.taskId] {
+            Button { model.open(task) } label: {
+                HStack(spacing: 8) {
+                    StatusIcon(mark: StatusMark(task.status)).frame(width: 16)
+                    Text(label).foregroundStyle(Theme.muted)
+                    Text(task.title).fontWeight(.medium).lineLimit(1)
+                    Text(session.overview.activity(of: task) ?? StatusMark(task.status).label)
+                        .foregroundStyle(Theme.muted).lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(Theme.muted)
+                }
+                .font(.system(size: 13))
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help(work.text ?? "Open “\(task.title)”")
+        } else {
+            Label(label, systemImage: "checklist")
+                .font(.system(size: 13)).foregroundStyle(Theme.muted)
+        }
     }
 }
 

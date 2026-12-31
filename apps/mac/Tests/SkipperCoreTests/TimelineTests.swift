@@ -164,3 +164,44 @@ private func timeline(_ items: [Item], hasMore: Bool = false) -> Timeline {
     #expect(chat.parents(of: "7").isEmpty)
     #expect(chat.parents(of: "unknown").isEmpty)
 }
+
+@Test func workForATaskHasItsOwnRow() {
+    func call(
+        _ name: String, _ status: ToolStatus = .succeeded, output: String = "",
+        input: String? = nil
+    ) -> ItemContent {
+        .toolCall(
+            ToolCall(
+                name: name, title: name, kind: .other, status: status,
+                content: [.text(TextBlock(text: output))], locations: [], inputJson: input,
+                outputJson: nil))
+    }
+    let input = #"{"task":"b","text":"Make it blue"}"#
+    let chat = timeline([
+        item("1", at: 1, tool(.read)),
+        item("2", at: 2, call("mcp__skipper__create_task", output: "Created task a-1. It waits.")),
+        item("3", at: 3, call("skipper/message_task", input: input)),
+        item("4", at: 4, call("skipper/create_task", .failed, output: "Created task c.")),
+        item("5", at: 5, call("mcp__skipper__message_task", .running, input: input)),
+        item("6", at: 6, call("mcp__other__create_task", output: "Created task d.")),
+    ])
+    #expect(chat.rows.map(\.id) == ["1", "2", "3", "4"])
+    let work = chat.rows.compactMap { row -> HandedOut? in
+        if case .handedOut(_, let work) = row { work } else { nil }
+    }
+    #expect(
+        work == [
+            HandedOut(kind: .created, taskId: "a-1", text: nil),
+            HandedOut(kind: .passedOn, taskId: "b", text: "Make it blue"),
+        ])
+}
+
+@Test func aPassedOnMessageSaysWhereItIsFrom() {
+    func message(_ text: String, from sender: Sender) -> UserMessage {
+        UserMessage(text: text, attachments: [], sender: sender, delivery: .delivered)
+    }
+    let text = "From the trip's chat:\n\nMake it blue"
+    #expect(message(text, from: .skipper).passedOnText == "Make it blue")
+    #expect(message(text, from: .user).passedOnText == nil)
+    #expect(message("The checks failed.", from: .skipper).passedOnText == nil)
+}

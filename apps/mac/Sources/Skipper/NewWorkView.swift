@@ -4,9 +4,15 @@ import SwiftUI
 
 /// Starts a project or a quick chat.
 struct NewWorkView: View {
-    enum Kind: String, CaseIterable {
-        case project = "Project"
-        case chat = "Quick chat"
+    enum Kind: CaseIterable {
+        case project, chat
+
+        var title: String {
+            switch self {
+            case .project: ProjectWord.capitalOne
+            case .chat: "Quick chat"
+            }
+        }
     }
 
     @State var kind: Kind
@@ -31,7 +37,7 @@ struct NewWorkView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Picker("Kind", selection: $kind) {
-                ForEach(Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                ForEach(Kind.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -44,7 +50,7 @@ struct NewWorkView: View {
             VStack(alignment: .leading, spacing: 6) {
                 FieldLabel(
                     text: kind == .project
-                        ? "What should the project do?" : "What should the agent do?")
+                        ? "What should the \(ProjectWord.one) do?" : "What should the agent do?")
                 TextField(
                     ticket == nil || kind == .chat ? "Give it some work" : "Anything to add to the ticket?",
                     text: $message, axis: .vertical
