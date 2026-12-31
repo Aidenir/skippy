@@ -101,11 +101,11 @@ fun FilePage(chatId: ChatId, path: String) {
     Page(path.substringAfterLast('/'), path.substringBeforeLast('/', ""), {
         if (state.status != OpenFile.Status.Text) return@Page
         if (isEditing) {
-            LinkText(if (state.isSaving) "Saving…" else if (state.isEdited) "Save" else "Done") {
+            PageAction(if (state.isSaving) "Saving…" else if (state.isEdited) "Save" else "Done") {
                 // In the scope of the app, so that leaving the page does not stop it.
                 if (state.isEdited) model.scope.launch { file.save() } else isEditing = false
             }
-        } else if (state.text.length <= MOST_TO_EDIT) LinkText("Edit") { isEditing = true }
+        } else if (state.text.length <= MOST_TO_EDIT) PageAction("Edit") { isEditing = true }
     }) {
         state.failure?.let { Small("Not saved. $it", Modifier.padding(20.dp, 10.dp), palette.red) }
         when (val status = state.status) {

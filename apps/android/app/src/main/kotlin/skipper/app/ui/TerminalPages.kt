@@ -41,6 +41,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.connectbot.terminal.ModifierManager
 import org.connectbot.terminal.Terminal as TerminalScreen
+import org.connectbot.terminal.TerminalEmulator
 import org.connectbot.terminal.TerminalEmulatorFactory
 import org.connectbot.terminal.VTermKey
 import skipper.app.AppModel
@@ -48,6 +49,7 @@ import skipper.app.Confirmation
 import skipper.app.Screen
 import skipper.core.ServerSession
 import skipper.core.Status
+import skipper.core.TerminalAttachment
 import skipper.core.TerminalSize
 import skipper.core.ending
 import skipper.core.endedWell
@@ -116,14 +118,14 @@ private class TerminalDrawing(session: ServerSession, id: TerminalId) {
         }
     }
 
-    val emulator = TerminalEmulatorFactory.create(
+    val emulator: TerminalEmulator = TerminalEmulatorFactory.create(
         defaultForeground = TerminalColors.text, defaultBackground = TerminalColors.back,
         onKeyboardInput = { if (!isTerminalAnswer(it)) type(it) },
         onResize = { resize(TerminalSize(it.columns, it.rows)) },
         autoDetectUrls = true, maxScrollbackLines = 5000,
     )
 
-    private val attachment = session.attach(id) { output ->
+    private val attachment: TerminalAttachment = session.attach(id) { output ->
         if (output.reset) emulator.writeInput(emptyScreen)
         emulator.writeInput(output.bytes)
     }
@@ -170,7 +172,7 @@ fun TerminalPage(id: TerminalId) {
     val drawing = remember(id) { TerminalDrawing(here.session, id) }
     DisposableEffect(drawing) { onDispose { drawing.close() } }
     val links = LocalUriHandler.current
-    Page(terminal.name, terminal.folder, { LinkText("Close") { model.closeTerminal(terminal) } }) {
+    Page(terminal.name, terminal.folder, { PageAction("Close") { model.closeTerminal(terminal) } }) {
         Column(Modifier.weight(1f).background(TerminalColors.back)) {
             TerminalScreen(
                 drawing.emulator, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 6.dp),
