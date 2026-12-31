@@ -17,7 +17,7 @@ struct TrustCard: View {
                     .font(.system(size: 14, weight: .semibold))
             }
             Text(
-                "Its scripts and hooks can run on the server without asking. Say yes only if you trust what is in it. Until you decide, no agent starts in this project."
+                "Its scripts and hooks can run on the server without asking. Say yes only if you trust what is in it. Until you decide, no agent starts in this \(ProjectWord.one)."
             )
             .font(.system(size: 13)).foregroundStyle(Theme.muted)
             .fixedSize(horizontal: false, vertical: true)

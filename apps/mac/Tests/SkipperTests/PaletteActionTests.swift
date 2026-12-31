@@ -28,3 +28,9 @@ import Testing
         }
     }
 }
+
+@Test @MainActor func projectsAreFoundByTheirUsualName() {
+    #expect(search("new project").first == .action(AppAction.newProject.rawValue))
+    #expect(search("all projects").first == .action(AppAction.showAllProjects.rawValue))
+    #expect(search("new \(ProjectWord.one)").first == .action(AppAction.newProject.rawValue))
+}

@@ -200,7 +200,7 @@ private func timeline(_ items: [Item], hasMore: Bool = false) -> Timeline {
     func message(_ text: String, from sender: Sender) -> UserMessage {
         UserMessage(text: text, attachments: [], sender: sender, delivery: .delivered)
     }
-    let text = "From the project's chat:\n\nMake it blue"
+    let text = "From the trip's chat:\n\nMake it blue"
     #expect(message(text, from: .skipper).passedOnText == "Make it blue")
     #expect(message(text, from: .user).passedOnText == nil)
     #expect(message("The checks failed.", from: .skipper).passedOnText == nil)

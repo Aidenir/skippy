@@ -244,7 +244,7 @@ extension Chat {
 }
 
 extension Project {
-    public var name: String { title.isEmpty ? "New project" : title }
+    public var name: String { title.isEmpty ? "New \(ProjectWord.one)" : title }
 }
 
 extension Overview {

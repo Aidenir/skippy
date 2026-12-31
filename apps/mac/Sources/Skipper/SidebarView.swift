@@ -15,7 +15,7 @@ struct SidebarView: View {
             VStack(spacing: 1) {
                 RowButton(action: { AppAction.newProject.run(in: model) }) {
                     symbol("plus")
-                    Text("New project or chat")
+                    Text("New \(ProjectWord.one) or chat")
                 }
                 .disabled(!AppAction.newProject.isEnabled(in: model))
                 RowButton(
@@ -65,7 +65,7 @@ struct SidebarView: View {
                 }
                 section("Active") {
                     ForEach(active, id: \.id) { ProjectRow(project: $0, session: session) }
-                    all("All projects", "square.stack", .allProjects, overview.projects.count)
+                    all("All \(ProjectWord.many)", "square.stack", .allProjects, overview.projects.count)
                 }
                 section("Quick chats") {
                     ForEach(recent(chats), id: \.id) { ChatRow(chat: $0) }

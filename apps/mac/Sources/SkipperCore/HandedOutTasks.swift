@@ -41,7 +41,7 @@ extension ToolCall {
 extension UserMessage {
     /// What the project's agent passed on to a task, without the line that says so.
     public var passedOnText: String? {
-        let start = "From the project's chat:"
+        let start = "From the trip's chat:"
         guard sender == .skipper, text.hasPrefix(start) else { return nil }
         return text.dropFirst(start.count).trimmingCharacters(in: .whitespacesAndNewlines)
     }

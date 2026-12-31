@@ -89,7 +89,7 @@ private struct UserMessageView: View {
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
             if message.sender == .skipper {
-                Text(message.passedOnText == nil ? "From Skipper" : "From the project’s chat")
+                Text(message.passedOnText == nil ? "From Skipper" : "From the \(ProjectWord.one)’s chat")
                     .font(.system(size: 12)).foregroundStyle(Theme.muted)
             }
             AttachmentsView(attachments: message.attachments)
