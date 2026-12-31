@@ -17,6 +17,7 @@ use skipper_server::codex_driver::{self, CodexDriver};
 use skipper_server::download::{self, RELEASES, Releases};
 use skipper_server::driver::Drivers;
 use skipper_server::fake_driver::FakeDriver;
+use skipper_server::fixes::look_after_fixes;
 use skipper_server::github::{self, Gh};
 use skipper_server::identity::Identity;
 use skipper_server::install::{
@@ -372,6 +373,7 @@ async fn run(
     tokio::spawn(look_after_worktrees(server.clone()));
     tokio::spawn(look_after_setups(server.clone()));
     tokio::spawn(look_after_web_pages(server.clone()));
+    tokio::spawn(look_after_fixes(server.clone()));
     let linear = server.clone();
     tokio::spawn(async move { linear.linear.run().await });
     tokio::spawn(github::connect(server.clone()));

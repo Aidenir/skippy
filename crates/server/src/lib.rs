@@ -24,6 +24,7 @@ pub mod driver;
 pub mod fake_driver;
 pub mod file_search;
 pub mod files;
+pub mod fixes;
 pub mod folders;
 pub mod git;
 pub mod github;
