@@ -74,7 +74,17 @@ final class AppModel {
     /// Set for a moment when something other than a view wants the settings window.
     var wantsSettings = false
     var showsSidebar = true
-    var showsChatSidebar = true
+    /// Whether the details may show beside a chat. They do when they have something to say.
+    var allowsDetails = true
+    /// The chats where the user asked for the details, which then also show with nothing in them.
+    var openedDetails: Set<ChatId> = []
+    /// The last chat that drew its details, told by its view.
+    var detailsOnScreen: ChatId?
+    /// Where the user came from when the task list opened.
+    var chatBeforeTasks: ChatId? { selectedServerId.flatMap { chatsBeforeTasks[$0] } }
+    @ObservationIgnored private var chatsBeforeTasks: [UUID: ChatId] = [:]
+    /// The layouts that files and terminals were hidden from, to put them back in their places.
+    @ObservationIgnored var layoutsBeforeHiding: [ChatId: [AppAction: PanelNode]] = [:]
     var drafts: [ChatId: Draft] = [:]
     /// Takes the keyboard as soon as it is on screen.
     var newTerminal: TerminalId?
@@ -102,6 +112,9 @@ final class AppModel {
         get { selectedServerId.flatMap { destinations[$0] } ?? firstChat }
         set {
             guard let selectedServerId else { return }
+            if case .tasks = newValue, !showsTasks {
+                chatsBeforeTasks[selectedServerId] = chat?.id
+            }
             destinations[selectedServerId] = newValue
         }
     }
@@ -165,6 +178,14 @@ final class AppModel {
         for _ in 0..<50 where session?.status != .online {
             try? await Task.sleep(for: .milliseconds(100))
         }
+        for argument in arguments where argument.hasPrefix("--chat=") {
+            let title = String(argument.dropFirst("--chat=".count))
+            if let chat = session?.overview.chats.values.first(where: { $0.title == title }) {
+                destination = .chat(chat.id)
+            }
+        }
+        // Buttons that hide something need it on screen first.
+        try? await Task.sleep(for: .milliseconds(1500))
         for argument in arguments {
             if argument.hasPrefix("--draft="), let chat {
                 var file = DraftAttachment(
@@ -177,6 +198,7 @@ final class AppModel {
             guard argument.hasPrefix("--run=") else { continue }
             let name = String(argument.dropFirst("--run=".count))
             AppAction(rawValue: name)?.run(in: self)
+            try? await Task.sleep(for: .milliseconds(300))
             if let page = SettingsPage(rawValue: name) { openSettings(page) }
         }
         for argument in arguments where argument.hasPrefix("--type=") {

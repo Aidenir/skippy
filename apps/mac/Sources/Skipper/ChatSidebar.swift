@@ -38,6 +38,13 @@ struct ChatSidebar: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
+                if !hasContent {
+                    Text(
+                        "Nothing here yet. The agent’s plan, tasks, pull requests, web pages and what is running show up here."
+                    )
+                    .font(.system(size: 13)).foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                }
                 if let task {
                     TaskHeading(
                         task: task, session: session, folders: session.overview.changes(for: chat))

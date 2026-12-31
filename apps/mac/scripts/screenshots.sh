@@ -22,24 +22,28 @@ shoot chat --example
 shoot files --example "--draft=Put the button where @src"
 shoot commands --example --draft=/
 shoot terminal --example --run=newTerminal
-shoot file-list --example --run=showFiles
-shoot file --example --run=showFiles --file=src/gift-cards/balance.ts:9
+shoot file-list --example --run=toggleFiles
+shoot file --example --run=toggleFiles --file=src/gift-cards/balance.ts:9
 shoot file-conflict --example --file=src/gift-cards/balance.ts --conflict
 shoot changes --example --changes
-shoot panels --example --run=newTerminal --run=showFiles --run=movePanelLeft --run=movePanelDown --run=widenPanel
+shoot panels --example --run=newTerminal --run=toggleFiles --run=movePanelLeft --run=movePanelDown --run=widenPanel
 shoot palette --example --run=openPalette
 shoot palette-search --example --run=openPalette "--type=blance acount"
 shoot palette-messages --example --run=openPalette "--type=balance"
 shoot web-pages --example --run=toggleChatSidebar
+shoot quick-chat --example "--chat=Why is the build slow?"
+shoot quick-chat-details --example "--chat=Why is the build slow?" --run=toggleChatSidebar
+shoot details-narrow --example --run=toggleFiles --run=toggleSidebar --run=toggleChatSidebar
 shoot tasks --example --run=toggleTasks
 shoot needs-you --example --run=showNeedsYou
 shoot new-project --example --run=newProject
 shoot new-chat --example --run=newChat
 shoot settings --example --run=general
+shoot agent-settings --example --run=agents
 shoot shortcuts --example --run=shortcuts
 shoot light --example --light
 shoot light-changes --example --light --changes
-shoot light-file --example --light --run=newTerminal --run=showFiles --file=src/gift-cards/balance.ts:9
+shoot light-file --example --light --run=newTerminal --run=toggleFiles --file=src/gift-cards/balance.ts:9
 shoot light-tasks --example --light --run=toggleTasks
 shoot light-settings --example --light --run=general
 shoot connections --example --run=connections

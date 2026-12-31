@@ -9,8 +9,9 @@ extension FakeServer {
         projectId: ProjectId? = nil
     ) -> DecisionId {
         let decision = Decision(
-            id: UUID().uuidString, kind: kind, text: text, details: details, quote: nil, options: options,
-            projectId: projectId, taskId: nil, pullRequestId: nil, createdAt: now, state: .open)
+            id: UUID().uuidString, kind: kind, text: text, details: details, quote: nil,
+            quotes: nil, options: options, projectId: projectId, taskId: nil,
+            pullRequestId: nil, createdAt: now, state: .open)
         set(decision)
         return decision.id
     }
@@ -63,8 +64,8 @@ extension FakeServer {
 extension Decision {
     fileprivate func with(state: DecisionState) -> Decision {
         Decision(
-            id: id, kind: kind, text: text, details: details, quote: quote, options: options,
-            projectId: projectId, taskId: taskId, pullRequestId: pullRequestId,
-            createdAt: createdAt, state: state)
+            id: id, kind: kind, text: text, details: details, quote: quote,
+            quotes: quotes, options: options, projectId: projectId, taskId: taskId,
+            pullRequestId: pullRequestId, createdAt: createdAt, state: state)
     }
 }

@@ -102,6 +102,7 @@ impl Tx<'_> {
                 text: ticket.title.clone(),
                 url: Some(ticket.url.clone()),
             }),
+            quotes: Vec::new(),
             options: vec![option(YES, "Start"), option(NO, "Leave it")],
             project_id: Some(task.project_id.clone()),
             task_id: Some(task.id.clone()),

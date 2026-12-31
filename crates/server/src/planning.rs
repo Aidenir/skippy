@@ -2,11 +2,12 @@
 
 use std::collections::BTreeSet;
 
-use crate::shell_words::{Simple, Word, commands};
+use crate::shell_words::{Simple, Word, plain_commands};
 
 pub const NOT_YET: &str = "You are planning, and the user has not approved a plan yet. Skipper \
     only allows what it knows to change nothing. Look at files and at the repository with simple \
-    commands, and leave the rest for after the approval.";
+    commands, joined with `&&`, `;` or `|` and without loops, conditions or variables of your \
+    own, and leave the rest for after the approval.";
 
 /// Programs that cannot write anywhere, whatever their arguments are.
 const ONLY_LOOK: &[&str] = &[
@@ -65,7 +66,7 @@ const WRITES: &[&str] = &[
 
 /// Whether this changes nothing. When in doubt, it does.
 pub fn only_looks(command: &str) -> bool {
-    commands(command).is_some_and(|found| found.iter().all(looks))
+    plain_commands(command).is_some_and(|found| found.iter().all(looks))
 }
 
 /// Whether a tool of a connected server changes nothing.
@@ -87,10 +88,16 @@ fn looks(simple: &Simple) -> bool {
     }
     let texts: Vec<&str> = arguments.iter().map(|word| word.text.as_str()).collect();
     if ONLY_LOOK.contains(&first.text.as_str()) {
-        // Bash runs what stands in an index, as in `[[ 'a[$(touch b)]' -eq 1 ]]`.
-        let evaluates = ["test", "[", "[[", "printf"].contains(&first.text.as_str());
-        let has_command = |text: &&str| text.contains("$(") || text.contains('`');
-        return !evaluates || !texts.iter().any(has_command);
+        let compares = ["test", "[", "[["].contains(&first.text.as_str());
+        if !compares && first.text != "printf" {
+            return true;
+        }
+        // Bash runs what stands in an index, as in `[[ 'a[$(touch b)]' -eq 1 ]]`. The index
+        // can also be in a variable, which `-eq` and `-v` find by its name.
+        let has_command = |text: &str| text.contains("$(") || text.contains('`');
+        let is_safe =
+            |word: &Word| !word.unsure && !has_command(&word.text) && !word.text.starts_with("-v");
+        return arguments.iter().all(is_safe) && (!compares || compares_numbers(&texts));
     }
     if arguments.iter().any(|word| word.unsure) || texts.iter().any(|text| could_write(text)) {
         return false;
@@ -105,6 +112,15 @@ fn looks(simple: &Simple) -> bool {
         }),
         _ => false,
     }
+}
+
+/// Whether every `-eq` and the like has plain numbers on both sides.
+fn compares_numbers(texts: &[&str]) -> bool {
+    let is_number = |text: Option<&&str>| text.is_some_and(|text| text.parse::<i64>().is_ok());
+    texts.iter().enumerate().all(|(at, text)| {
+        !["-eq", "-ne", "-lt", "-le", "-gt", "-ge"].contains(text)
+            || at > 0 && is_number(texts.get(at - 1)) && is_number(texts.get(at + 1))
+    })
 }
 
 fn could_write(text: &str) -> bool {
@@ -166,7 +182,10 @@ mod tests {
             "ls a >/dev/null 2>&1 && echo yes 1>&2",
             "gh pr view 12",
             "git branch --show-current",
-            "for f in a b; do cat $f; done",
+            "[ -f a.txt ] && [[ 3 -gt 2 ]] && echo \"$HOME ${USER}\" $?",
+            "cat $(git ls-files)",
+            "printf '%s\\n' a b",
+            "rg '\\$\\(' src",
         ] {
             assert!(only_looks(command), "{command}");
         }
@@ -197,6 +216,31 @@ mod tests {
             "rg --pre ./a b",
             "git cat-file --filters HEAD:a",
             "[[ 'a[$(touch b)]' -eq 1 ]]",
+            // Each of these runs what is in the quotes.
+            "for x in 'a[$(touch b)]'; do [[ $x -eq 1 ]]; done",
+            "for x in '$(touch b)'; do echo ${x@P}; done",
+            "x='$(touch b)'; cat <<E\n${x@P}\nE",
+            "x='$(touch b)'; echo `echo ${x@P}`",
+            "x='a[$(touch b)]'; [[ x -eq 1 ]]",
+            "x='a[$(touch b)]'; [ -v 'a[x]' ]",
+            "x='a[$(touch b)]'; printf -v 'a[x]' c",
+            "x='a[$(touch b)]'; ((x))",
+            "pwd='a[$(touch b)]'; ((pwd))",
+            "x='a[$(touch b)]'; echo $((x))",
+            "x='a[$(touch b)]'; echo \"$(( $x ))\"",
+            "x='a[$(touch b)]'; echo $[x]",
+            "x='a[$(touch b)]'; echo ${a[x]}",
+            "x='a[$(touch b)]'; echo $a[x]",
+            "x='a[$(touch b)]'; a=bc; echo ${a:x}",
+            "x='a[$(touch b)]'; echo ${!x}",
+            "for SECONDS in 'a[$(touch b)]'; do ls; done",
+            "RANDOM='a[$(touch b)]'",
+            "a=(1 2); x='a[$(touch b)1]'; echo $#a[x]",
+            "echo $~x",
+            "echo ${(e)x}",
+            "ls *(e:'touch b':)",
+            "if [[ -n a ]] touch b",
+            "{ true } always { touch b }",
             "sed -i s/a/b/ c",
             "sed -n 'w b' a",
             "git commit -m a",
