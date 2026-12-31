@@ -435,6 +435,9 @@ impl Tx<'_> {
         dir: &DataDir,
         wake: &mut Vec<ChatId>,
     ) -> Result<Told<String>> {
+        if let Some(reason) = self.must_wait_for_yes(task, &caller.chat)? {
+            return Ok(Err(reason));
+        }
         let agent = &caller.project.agent_id;
         let can_start = task.closed.is_none() && self.task_chats(&task.id)?.is_empty();
         let place = AnswerPlace::Chat(caller.chat.clone());

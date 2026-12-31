@@ -254,14 +254,17 @@ impl Tx<'_> {
                 [&task.id.0],
                 |row| row.get(0),
             )?;
-            let place = match asked_by {
-                Some(chat) => AnswerPlace::Chat(ChatId(chat)),
-                None => AnswerPlace::Task(task.id.clone()),
-            };
+            let asked_by = asked_by.map_or_else(|| project.chat_id.clone(), ChatId);
+            let place = AnswerPlace::Chat(asked_by.clone());
             if drivers.find(&project.agent_id).is_none()
                 || !self.may_start_automatic_work(&project.agent_id, &place)?
                 || self.has_enough_work(&project.id)?
             {
+                continue;
+            }
+            // The user may have changed their mind while the task waited.
+            if self.must_wait_for_yes(&task, &asked_by)?.is_some() {
+                self.stop_waiting(&task.id)?;
                 continue;
             }
             let command = StartTask {

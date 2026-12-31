@@ -144,6 +144,19 @@ impl Tx<'_> {
         drivers: &Drivers,
         dir: &DataDir,
     ) -> Result<(CommandOutcome, Affected)> {
+        let (outcome, affected) = self.begin_task(command, drivers, dir)?;
+        if !matches!(outcome, CommandOutcome::Failed(_)) {
+            self.settle_later_task(&command.task_id)?;
+        }
+        Ok((outcome, affected))
+    }
+
+    pub(crate) fn begin_task(
+        &self,
+        command: &StartTask,
+        drivers: &Drivers,
+        dir: &DataDir,
+    ) -> Result<(CommandOutcome, Affected)> {
         let fail = |outcome| Ok((outcome, Vec::new()));
         let Some(task) = self.task(&command.task_id)? else {
             return fail(no_task());
@@ -210,6 +223,9 @@ impl Tx<'_> {
         task.closed = command.closed;
         task.updated_at = self.now;
         self.put_task(&task)?;
+        if task.closed.is_some() {
+            self.settle_later_task(&task.id)?;
+        }
         let mut affected = Vec::new();
         for mut chat in self.task_chats(&task.id)? {
             chat.archived = task.closed.is_some();
