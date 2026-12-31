@@ -44,7 +44,9 @@ extension FakeServer {
         addSearch(folder: "/work/search", updatedAt: now - 1_200_000)
         addMain(folder: folder)
         planLimits = Self.limits(at: now)
-        settings = ServerSettings(startFolder: "/work", defaultAgentId: nil, agentDefaults: [])
+        settings = ServerSettings(
+            startFolder: "/work", startFolders: ["/work", "/work/search"], defaultAgentId: nil,
+            agentDefaults: [])
     }
 
     private func addQuestion(folder: String, updatedAt: Timestamp) {
@@ -202,6 +204,17 @@ extension FakeServer {
         _ = add(tool("Read orders.ts", .read))
         _ = add(tool("Read checkout.ts", .read))
         _ = add(tool("Search for “voucher”", .search))
+        let made = tasks.values.filter { $0.projectId == project && $0.status != .done }
+            .sorted { $0.createdAt < $1.createdAt }
+        for task in made.prefix(3) {
+            _ = add(
+                .toolCall(
+                    ToolCall(
+                        name: "mcp__skipper__create_task", title: "create_task (skipper)",
+                        kind: .other, status: .succeeded,
+                        content: [.text(TextBlock(text: "Created task \(task.id)."))],
+                        locations: [], inputJson: nil, outputJson: nil)))
+        }
         _ = add(
             wrote(
                 """
@@ -230,11 +243,11 @@ extension FakeServer {
                     command: "npm run dev", status: .running,
                     output: "Ready on http://localhost:3000\n", exitCode: nil)))
         addWebPage(at: 3000, in: chat)
-        let words = add(said("You can merge everything in this project."))
+        let words = add(said("You can merge everything in this trip."))
         let answer = give(
             .merge, .project(project), allowed: true,
             words: UsersWords(
-                chatId: chat, itemId: words.id, text: "You can merge everything in this project."))
+                chatId: chat, itemId: words.id, text: "You can merge everything in this trip."))
         _ = add(.standingAnswer(StandingAnswerNote(answer: answer, removed: false)))
         ask(
             .permission(

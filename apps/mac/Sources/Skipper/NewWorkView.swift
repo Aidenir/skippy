@@ -4,9 +4,24 @@ import SwiftUI
 
 /// Starts a project or a quick chat.
 struct NewWorkView: View {
-    enum Kind: String, CaseIterable {
-        case project = "Project"
-        case chat = "Quick chat"
+    enum Kind: CaseIterable {
+        case project, chat
+
+        var title: String {
+            switch self {
+            case .project: ProjectWord.capitalOne
+            case .chat: "Quick chat"
+            }
+        }
+    }
+
+    /// Where the work starts.
+    private enum Place: Hashable {
+        case folder(String)
+        /// One that is typed in.
+        case other
+        /// Only for projects.
+        case nowhere
     }
 
     @State var kind: Kind
@@ -19,7 +34,10 @@ struct NewWorkView: View {
     @State private var ticket: Ticket?
     @State private var folders: [String] = []
     @State private var folder = ""
-    @State private var changesFolder = false
+    /// Missing until the user picks something else than the usual start folder.
+    @State private var place: Place?
+    /// What is typed for another start folder.
+    @State private var otherFolder = ""
     @State private var keepsFolder = true
     /// Return chooses a folder then, instead of starting.
     @State private var isChoosingFolder = false
@@ -31,20 +49,17 @@ struct NewWorkView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Picker("Kind", selection: $kind) {
-                ForEach(Kind.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                ForEach(Kind.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented)
             .labelsHidden()
-            if kind == .project {
-                TicketPicker(ticket: $ticket)
-                repositories
-            } else {
-                place
-            }
+            if kind == .project { TicketPicker(ticket: $ticket) }
+            if kind == .chat || projectsHaveStartFolders { startFolder }
+            if kind == .project { repositories }
             VStack(alignment: .leading, spacing: 6) {
                 FieldLabel(
                     text: kind == .project
-                        ? "What should the project do?" : "What should the agent do?")
+                        ? "What should the \(ProjectWord.one) do?" : "What should the agent do?")
                 TextField(
                     ticket == nil || kind == .chat ? "Give it some work" : "Anything to add to the ticket?",
                     text: $message, axis: .vertical
@@ -76,40 +91,64 @@ struct NewWorkView: View {
         .onAppear {
             agentId = model.session?.defaultAgentId ?? ""
         }
-        // The folder field means something else for each kind.
-        .onChange(of: kind) { folder = "" }
     }
 
-    /// Where a quick chat starts. It is asked for once, and then only on request.
-    @ViewBuilder private var place: some View {
-        if let startFolder, !changesFolder {
-            HStack(spacing: 8) {
-                Image(systemName: "folder").foregroundStyle(Theme.muted)
-                Text("Starts in \(startFolder)").lineLimit(1).truncationMode(.head)
-                Spacer(minLength: 8)
-                Button("Change") { changesFolder = true }.buttonStyle(.link)
-            }
-            .font(.system(size: 13))
-        } else {
-            VStack(alignment: .leading, spacing: 6) {
-                FieldLabel(
-                    text: startFolder == nil
-                        ? "Start folder for all new chats. You choose it once, and can change it in Settings."
-                        : "Folder on the server")
-                folderField { _ in }
-                if startFolder != nil {
-                    Toggle("Use it for all new chats", isOn: $keepsFolder)
+    /// The usual start folder is chosen already, so that most work starts without a choice.
+    private var startFolder: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            FieldLabel(text: "Start folder")
+            if !startFolders(on: model.session).isEmpty || kind == .project {
+                Picker("Start folder", selection: Binding { chosenPlace } set: { place = $0 }) {
+                    ForEach(startFolders(on: model.session), id: \.self) { path in
+                        let folder = Folder(path: path, isRepository: false)
+                        Text("\(folder.name)  (\(path))").tag(Place.folder(path))
+                    }
+                    Divider()
+                    Text("Another folder…").tag(Place.other)
+                    if kind == .project { Text("None").tag(Place.nowhere) }
                 }
+                .labelsHidden()
+            }
+            if chosenPlace == .other, let session = model.session {
+                FolderField(
+                    session: session, text: $otherFolder, isChoosing: $isChoosingFolder
+                ) { otherFolder = $0 }
+                Toggle("Keep it in the list of start folders", isOn: $keepsFolder)
+            }
+            // Picking a folder is the user's yes to this, so it has to be said here.
+            if kind == .project, chosenPlace != .nowhere {
+                Text("Agents can use every repository in it that you trust, without asking again.")
+                    .font(.system(size: 12)).foregroundStyle(Theme.muted)
             }
         }
     }
 
-    private var startFolder: String? { model.session?.overview.settings.startFolder }
+    private func startFolders(on session: ServerSession?) -> [String] {
+        session?.overview.settings.foldersToStartIn ?? []
+    }
+
+    private var projectsHaveStartFolders: Bool {
+        model.session?.overview.settings.projectsHaveStartFolders ?? false
+    }
+
+    private var chosenPlace: Place {
+        if kind == .project, !projectsHaveStartFolders { return .nowhere }
+        switch place {
+        // Only a project can do without.
+        case .nowhere where kind == .chat: break
+        case .some(let place): return place
+        case nil: break
+        }
+        if let usual = startFolders(on: model.session).first { return .folder(usual) }
+        return kind == .project ? .nowhere : .other
+    }
 
     private var repositories: some View {
         VStack(alignment: .leading, spacing: 8) {
             VStack(alignment: .leading, spacing: 6) {
-                FieldLabel(text: "Repositories it works in")
+                FieldLabel(
+                    text: chosenPlace == .nowhere
+                        ? "Repositories it works in" : "Other repositories it works in")
                 HStack(alignment: .top) {
                     folderField { path in
                         folder = path
@@ -140,9 +179,7 @@ struct NewWorkView: View {
         if let session = model.session {
             FolderField(
                 session: session, text: $folder,
-                prompt: kind == .project
-                    ? "Search, type a path, or paste an address" : "Search, or type a path",
-                repositoriesOnly: kind == .project,
+                prompt: "Search, type a path, or paste an address", repositoriesOnly: true,
                 isChoosing: $isChoosingFolder, choose: choose)
         }
     }
@@ -183,12 +220,9 @@ struct NewWorkView: View {
 
     private var canCreate: Bool {
         guard !isCreating, !isCloning, !isChoosingFolder, !agentId.isEmpty else { return false }
-        return kind == .project
-            ? ticket != nil || !cleaned(message).isEmpty
-            : !asksForFolder || !cleaned(folder).isEmpty
+        if chosenPlace == .other, cleaned(otherFolder).isEmpty { return false }
+        return kind == .chat || ticket != nil || !cleaned(message).isEmpty
     }
-
-    private var asksForFolder: Bool { startFolder == nil || changesFolder }
 
     /// Each agent has its own models, so a choice for one does not stay for the other.
     private func loadOptions() async {
@@ -200,25 +234,34 @@ struct NewWorkView: View {
         }
     }
 
+    /// The folder to start in, once it is on the server's list if the user wants that.
+    private func findPlace(on session: ServerSession) async -> Result<String?, SearchFailure> {
+        switch chosenPlace {
+        case .nowhere: return .success(nil)
+        case .folder(let path): return .success(path)
+        case .other:
+            let path = cleaned(otherFolder)
+            if keepsFolder {
+                let edit = session.overview.settings.adding(startFolder: path)
+                if case .failed(let problem) = await session.perform(.editSettings(edit)) {
+                    return .failure(SearchFailure(message: problem.message))
+                }
+            }
+            return .success(path)
+        }
+    }
+
     /// Returns what went wrong, if anything.
     private func createChat() async -> String? {
         // The settings window can pick another server while this one answers.
         guard let session = model.session else { return nil }
-        var place: String?
-        if asksForFolder {
-            let path = cleaned(folder)
-            if startFolder == nil || keepsFolder {
-                let edit = EditSettings(
-                    startFolder: path, defaultAgentId: nil, agentDefaults: nil)
-                if case .failed(let problem) = await session.perform(.editSettings(edit)) {
-                    return problem.message
-                }
-            } else {
-                place = path
-            }
+        switch await findPlace(on: session) {
+        case .failure(let problem): return problem.message
+        case .success(let place):
+            return await model.createChat(
+                on: session, agentId: agentId, settings: settings, folder: place,
+                message: cleaned(message))
         }
-        return await model.createChat(
-            on: session, agentId: agentId, settings: settings, folder: place, message: cleaned(message))
     }
 
     private func create() {
@@ -240,10 +283,15 @@ struct NewWorkView: View {
         guard let session = model.session else { return nil }
         // A folder that was typed but not added is meant as well.
         if let problem = await addTyped(on: session) { return problem }
-        return await model.createProject(
-            CreateProject(
-                title: nil, agentId: agentId, ticketId: ticket?.id, repositoryFolders: folders),
-            settings: settings, on: session, message: firstMessage)
+        switch await findPlace(on: session) {
+        case .failure(let problem): return problem.message
+        case .success(let place):
+            return await model.createProject(
+                CreateProject(
+                    title: nil, agentId: agentId, ticketId: ticket?.id, repositoryFolders: folders,
+                    startFolder: place),
+                settings: settings, on: session, message: firstMessage)
+        }
     }
 
     /// A ticket alone would leave the project's agent with nothing to do.

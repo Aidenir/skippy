@@ -140,6 +140,8 @@ async fn a_change_is_finished_although_the_app_hangs_up() {
     // Commands start in order, so after this one the server has both. Then the app hangs up.
     let nothing = Command::EditSettings(EditSettings {
         start_folder: None,
+        add_start_folder: None,
+        remove_start_folder: None,
         default_agent_id: None,
         agent_defaults: None,
     });

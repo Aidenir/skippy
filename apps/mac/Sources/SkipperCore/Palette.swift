@@ -115,8 +115,9 @@ extension Overview {
         for project in projects.values {
             entries.append(
                 PaletteEntry(
-                    .project(project.id), title: project.name, detail: "Project",
-                    keywords: ["Project"] + key(project.ticketId), isArchived: project.archived,
+                    .project(project.id), title: project.name, detail: ProjectWord.capitalOne,
+                    keywords: [ProjectWord.capitalOne] + ProjectWord.alsoCalled
+                        + key(project.ticketId), isArchived: project.archived,
                     updatedAt: project.updatedAt))
         }
         for task in tasks.values {

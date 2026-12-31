@@ -51,7 +51,7 @@ struct MainView: View {
                     model.perform(.renameChat(RenameChat(chatId: chat.id, title: $0)))
                 }
             case .renameProject(let project):
-                RenameView(heading: "Rename project", title: project.title) {
+                RenameView(heading: "Rename \(ProjectWord.one)", title: project.title) {
                     model.perform(
                         .editProject(
                             EditProject(
@@ -92,7 +92,7 @@ struct MainView: View {
         if model.pairing != nil { return "Skipper" }
         return switch model.destination {
         case .needsYou: "Needs you"
-        case .allProjects: "All projects"
+        case .allProjects: "All \(ProjectWord.many)"
         case .allChats: "All chats"
         case .tasks: model.project?.name ?? "Tasks"
         case .chat, nil: model.chat.flatMap { model.session?.overview.name(of: $0) } ?? "Skipper"
@@ -180,10 +180,10 @@ struct MainView: View {
         if session.status == .online {
             VStack(spacing: 14) {
                 Text("Nothing here yet").font(.system(size: 16, weight: .semibold))
-                Text("A project splits work into tasks. A quick chat is for everything else.")
+                Text("A \(ProjectWord.one) splits work into tasks. A quick chat is for everything else.")
                     .foregroundStyle(Theme.muted)
                 HStack(spacing: 10) {
-                    Button("New project") { AppAction.newProject.run(in: model) }
+                    Button("New \(ProjectWord.one)") { AppAction.newProject.run(in: model) }
                         .buttonStyle(PrimaryButton())
                     Button("New chat") { AppAction.newChat.run(in: model) }
                         .buttonStyle(SecondaryButton())

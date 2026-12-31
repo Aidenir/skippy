@@ -684,6 +684,7 @@ impl Tx<'_> {
         session: &str,
         program: &Path,
         dir: &DataDir,
+        about_folder: &str,
     ) -> Result<ProjectStart> {
         let key = self.create_tools_key(session)?;
         let mut arguments = vec![
@@ -708,7 +709,7 @@ impl Tx<'_> {
         let Some(project) = &chat.project_id else {
             return Ok(ProjectStart {
                 is_quick: true,
-                instructions: ASKED_FIRST.to_owned(),
+                instructions: format!("{ASKED_FIRST}{about_folder}"),
                 tools,
             });
         };
@@ -751,6 +752,7 @@ impl Tx<'_> {
                 ),
             }
         }
+        instructions.push_str(about_folder);
         Ok(ProjectStart {
             is_quick: false,
             instructions,

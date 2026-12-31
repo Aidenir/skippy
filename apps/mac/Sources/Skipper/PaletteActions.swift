@@ -39,9 +39,12 @@ extension AppAction {
     }
 
     @MainActor func entry(in model: AppModel) -> PaletteEntry {
-        PaletteEntry(
-            .action(rawValue), title: title(in: model), detail: menu.rawValue,
-            keywords: searchWords)
+        let title = title(in: model)
+        let isAboutProjects =
+            title.contains(ProjectWord.capitalOne) || title.contains(ProjectWord.capitalMany)
+        return PaletteEntry(
+            .action(rawValue), title: title, detail: menu.rawValue,
+            keywords: searchWords + (isAboutProjects ? ProjectWord.alsoCalled : []))
     }
 }
 

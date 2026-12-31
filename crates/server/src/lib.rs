@@ -64,6 +64,7 @@ pub mod settings;
 pub mod setup;
 mod shell_words;
 pub mod standing_answers;
+mod start_folders;
 pub mod store;
 mod switching;
 pub mod tasks;

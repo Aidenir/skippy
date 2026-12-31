@@ -148,6 +148,38 @@ pub fn find_checkout(folder: &Path) -> Option<Checkout> {
     })
 }
 
+/// Keeps a file in this folder out of commits, without a change to the repository's own
+/// files. Does nothing outside a repository.
+pub(crate) fn exclude(folder: &Path, name: &str) -> Result<()> {
+    let ask = ["rev-parse", "--show-prefix", "--git-path", "info/exclude"];
+    let output = command(folder, &ask).output()?;
+    if !output.status.success() {
+        return Ok(());
+    }
+    let text = String::from_utf8(output.stdout)?;
+    let (prefix, path) = text.trim_end().split_once('\n').context("no such path")?;
+    let path = folder.join(path);
+    let line = format!("/{prefix}{name}");
+    let known = std::fs::read_to_string(&path).unwrap_or_default();
+    if known.lines().any(|known| known == line) {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let start = if known.is_empty() || known.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    let mut file = std::fs::File::options()
+        .append(true)
+        .create(true)
+        .open(&path)?;
+    std::io::Write::write_all(&mut file, format!("{start}{line}\n").as_bytes())?;
+    Ok(())
+}
+
 /// Reads the address of a remote. Other hosts than `github.com` count when they have
 /// `github` in their name, because a company names its own server freely.
 pub fn github_repository(url: &str) -> Option<GitHubRepository> {

@@ -29,7 +29,8 @@ private func wait(for what: String, until condition: () -> Bool) async throws {
     let found = try await session.findTickets("SHOP-60").get()
     let ticket = try #require(found.first)
     let create = CreateProject(
-        title: nil, agentId: "claude", ticketId: ticket.id, repositoryFolders: ["/work/new"])
+        title: nil, agentId: "claude", ticketId: ticket.id, repositoryFolders: ["/work/new"],
+        startFolder: "/work")
     guard case .projectCreated(let created) = await session.perform(.createProject(create)) else {
         throw Failed(description: "The project was not created")
     }
@@ -39,6 +40,7 @@ private func wait(for what: String, until condition: () -> Bool) async throws {
     }
     let project = try #require(session.overview.projects[created.projectId])
     #expect(project.title == ticket.title)
+    #expect(project.startFolder == "/work")
     let repository = try #require(session.overview.repositories(of: project).first)
     #expect(session.overview.needsYou.contains(.trust(repository)))
     #expect(session.overview.runningTurn(in: created.chatId) == nil)
@@ -88,9 +90,11 @@ private func wait(for what: String, until condition: () -> Bool) async throws {
     #expect(folder.name == "shop")
     #expect(folder.parent == "/work")
     await session.perform(
-        .editSettings(EditSettings(startFolder: folder.path, defaultAgentId: "codex", agentDefaults: nil)))
+        .editSettings(.startFolder(folder.path)))
+    await session.perform(.editSettings(.defaultAgent("codex")))
     try await wait(for: "the settings") { session.overview.settings.startFolder == "/work/shop" }
-    #expect(session.defaultAgentId == "codex")
+    try await wait(for: "the agent") { session.defaultAgentId == "codex" }
+    #expect(session.overview.settings.foldersToStartIn == ["/work/shop", "/work", "/work/search"])
 
     let create = CreateChat(
         agentId: "codex", folder: nil, title: nil, projectId: nil, taskId: nil, settings: nil)
@@ -101,11 +105,24 @@ private func wait(for what: String, until condition: () -> Bool) async throws {
         session.overview.chats[created.chatId]?.folder == "/work/shop"
     }
 
-    let wrong = EditSettings(startFolder: "/nowhere", defaultAgentId: nil, agentDefaults: nil)
+    let wrong = EditSettings.addStartFolder("/nowhere")
     guard case .failed(let failure) = await session.perform(.editSettings(wrong)) else {
         throw Failed(description: "A folder that does not exist was accepted")
     }
     #expect(failure.reason == .invalid)
+
+    // Without the usual one, the first of the others takes over.
+    await session.perform(.editSettings(.removeStartFolder("/work/shop")))
+    try await wait(for: "the folder to go") {
+        session.overview.settings.foldersToStartIn == ["/work", "/work/search"]
+    }
+    let settings = session.overview.settings
+    #expect(settings.adding(startFolder: "/a") == .addStartFolder("/a"))
+    let old = ServerSettings(
+        startFolder: "/work", startFolders: nil, defaultAgentId: nil, agentDefaults: [])
+    #expect(old.foldersToStartIn == ["/work"])
+    #expect(!old.projectsHaveStartFolders && settings.projectsHaveStartFolders)
+    #expect(old.adding(startFolder: "/a") == .startFolder("/a"))
 }
 
 @Test @MainActor func aUsedUpPlanAsksWhetherToGoOn() async throws {

@@ -94,7 +94,7 @@ import Testing
             .project(
                 Project(
                     id: "p", title: "", chatId: "main", agentId: "claude",
-                    repositoryIds: [], ticketId: nil, pinned: false, archived: false,
+                    repositoryIds: [], startFolder: nil, ticketId: nil, pinned: false, archived: false,
                     automaticFixes: false, createdAt: 0, updatedAt: 0)))
         let task = chat("task", task: "t")
         #expect(overview.terminalPlace(for: chat("quick", project: nil)) == .folder("/quick"))

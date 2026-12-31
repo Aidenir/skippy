@@ -20,7 +20,7 @@ struct ConnectionsView: View {
                         Button("Disconnect…") {
                             confirmation = Confirmation(
                                 title: "Disconnect Linear?",
-                                message: "The server forgets the key. Projects keep their tasks.",
+                                message: "The server forgets the key. \(ProjectWord.capitalMany) keep their tasks.",
                                 button: "Disconnect"
                             ) { perform(.disconnectLinear) }
                         }
