@@ -22,6 +22,7 @@ use crate::link::{Holders, Link, ending, read_lines};
 use crate::options::KnownOptions;
 use crate::paths::{DataDir, create_private_dir};
 use crate::store::Store;
+use crate::updater::Updater;
 
 /// Output that arrives within this time becomes one event per text.
 const GATHER: Duration = Duration::from_millis(30);
@@ -36,6 +37,7 @@ pub struct Server {
     pub runners: Runners,
     pub options: KnownOptions,
     pub linear: LinearService,
+    pub updater: Updater,
     pub github: github::Settings,
     pub read_changes: ReadChanges,
 }

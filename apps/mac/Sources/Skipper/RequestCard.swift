@@ -23,10 +23,11 @@ struct RequestCard: View {
                     send(.questions(QuestionsAnswer(answers: $0)))
                 }
             case .plan(let plan):
-                Text(plan.text).textSelection(.enabled)
-                HStack {
-                    Button("Start") { send(.plan(PlanAnswer(approved: true, note: nil))) }
-                    Button("Not like this") { send(.plan(PlanAnswer(approved: false, note: nil))) }
+                PlanView(plan: plan) { approved, words in
+                    // An agent only reads a note with a no. With a yes it goes as a message.
+                    send(
+                        .plan(PlanAnswer(approved: approved, note: approved ? nil : words)),
+                        then: approved ? words : nil)
                 }
             }
         }
@@ -37,7 +38,7 @@ struct RequestCard: View {
         .disabled(isAnswering)
     }
 
-    private func send(_ answer: Answer) {
+    private func send(_ answer: Answer, then message: String? = nil) {
         guard let session = model.session else { return }
         isAnswering = true
         Task {
@@ -46,12 +47,14 @@ struct RequestCard: View {
             if case .failed(let failure) = await session.perform(command) {
                 model.alert = failure.message
                 isAnswering = false
+            } else if let message {
+                session.sendMessage(message, to: request.chatId)
             }
         }
     }
 }
 
-private struct RequestTitle: View {
+struct RequestTitle: View {
     let text: String
 
     var body: some View {
@@ -224,5 +227,32 @@ struct FlowLayout: Layout {
             rowHeight = max(rowHeight, size.height)
         }
         return (frames, CGSize(width: widest, height: y + rowHeight))
+    }
+}
+
+/// The plan an agent proposes before it changes anything.
+private struct PlanView: View {
+    let plan: ProposedPlan
+    let answer: (_ approved: Bool, _ words: String?) -> Void
+    @State private var note = ""
+
+    var body: some View {
+        RequestTitle(text: "Is this plan all right?")
+        MarkdownView(text: plan.text)
+        TextField("Anything to add or change?", text: $note, axis: .vertical)
+            .lineLimit(1...6)
+            .modifier(FieldBox())
+        HStack(spacing: 8) {
+            Button("Go ahead") { answer(true, words) }
+                .buttonStyle(PrimaryButton())
+            Button("Change it") { answer(false, words) }
+                .buttonStyle(SecondaryButton())
+                .disabled(words == nil)
+        }
+    }
+
+    private var words: String? {
+        let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
     }
 }

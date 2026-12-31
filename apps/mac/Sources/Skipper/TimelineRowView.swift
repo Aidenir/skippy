@@ -8,19 +8,12 @@ struct TimelineRowView: View, Equatable {
 
     var body: some View {
         switch row {
-        case .userMessage(_, let message):
-            VStack(alignment: .trailing, spacing: 6) {
-                Bubble(text: message.text)
-                if message.delivery == .waiting {
-                    Text("Waiting for the agent to finish")
-                        .font(.system(size: 12)).foregroundStyle(Theme.muted)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
+        case .userMessage(let item, let message): UserMessageView(item: item, message: message)
         case .agentMessage(_, let message):
             VStack(alignment: .leading, spacing: 10) {
                 MarkdownView(text: message.text)
                 BlocksView(blocks: message.attachments)
+                if message.complete { CopyButton(text: message.text) }
             }
         case .activity(let items): ActivityView(items: items)
         case .subagent(_, let subagent, let rows):
@@ -38,6 +31,7 @@ struct TimelineRowView: View, Equatable {
                 CodeView(text: shell.output.isEmpty ? "No output yet" : shell.output)
             }
         case .notice(_, let notice): NoticeView(notice: notice)
+        case .standingAnswer(_, let note): StandingAnswerNotice(note: note)
         case .answered(let request, let answer): AnsweredView(request: request, answer: answer)
         case .stopped(_, let end): StoppedView(end: end)
         }
@@ -77,8 +71,48 @@ private struct AnsweredView: View {
                 let parts = labels + [given?.text].compactMap(\.self)
                 return (question.text, parts.joined(separator: ", "))
             }
+        case (.plan, .plan(let answer)):
+            let note = answer.note.map { " “\($0)”" } ?? ""
+            return [("The plan", (answer.approved ? "Go ahead." : "Change it.") + note)]
         default: return []
         }
+    }
+}
+
+private struct UserMessageView: View {
+    let item: Item
+    let message: UserMessage
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 6) {
+            if message.sender == .skipper {
+                Text("From Skipper").font(.system(size: 12)).foregroundStyle(Theme.muted)
+            }
+            AttachmentsView(attachments: message.attachments)
+            if !message.text.isEmpty { Bubble(text: message.text) }
+            if message.delivery == .waiting {
+                HStack(spacing: 10) {
+                    Text("Waiting for the agent to finish").foregroundStyle(Theme.muted)
+                    if canChange {
+                        Button("Edit") { model.sheet = .editMessage(item, message) }
+                        Button("Remove") {
+                            model.perform(.removeMessage(RemoveMessage(itemId: item.id)))
+                        }
+                    }
+                }
+                .buttonStyle(.link)
+                .font(.system(size: 12))
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private var canChange: Bool {
+        guard message.sender == .user, let session = model.session,
+            let chat = session.overview.chats[item.chatId]
+        else { return false }
+        return session.agents.first { $0.id == chat.agentId }?.abilities.editWaiting ?? false
     }
 }
 
@@ -308,6 +342,7 @@ struct CodeView: View {
     let text: String
     /// More than this makes the window slow, and nobody reads it here.
     private static let limit = 20_000
+    @State private var isHovered = false
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -321,5 +356,15 @@ struct CodeView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.backdrop, in: .rect(cornerRadius: 8))
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Theme.line))
+        .overlay(alignment: .topTrailing) {
+            if isHovered {
+                CopyButton(text: text)
+                    .labelStyle(.iconOnly)
+                    .padding(8)
+                    .background(Theme.card, in: .rect(cornerRadius: 6))
+                    .padding(4)
+            }
+        }
+        .onHover { isHovered = $0 }
     }
 }

@@ -39,6 +39,9 @@
 	<string>https://github.com/Aidenir/skippy/releases/latest/download/appcast.xml</string>
 	<key>SURequireSignedFeed</key>
 	<true/>
+	<!-- Otherwise Sparkle believes an unsigned feed after a while of wrong signatures. -->
+	<key>SUSignedFeedFailureExpirationInterval</key>
+	<integer>0</integer>
 	<key>SUScheduledCheckInterval</key>
 	<integer>14400</integer>
 	<key>SUVerifyUpdateBeforeExtraction</key>

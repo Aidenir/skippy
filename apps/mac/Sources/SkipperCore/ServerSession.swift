@@ -15,6 +15,7 @@ public struct OutgoingMessage: Identifiable, Equatable, Sendable {
     public let id: CommandId
     public let chatId: ChatId
     public let text: String
+    public let attachments: [Attachment]
     /// Set when the server has saved it. It then shows up as an item.
     public internal(set) var itemId: ItemId?
     public internal(set) var failure: String?
@@ -43,7 +44,7 @@ public final class ServerSession {
     private static let shortestDelay = 0.5
     private static let longestDelay = 30.0
 
-    public let server: SavedServer
+    public private(set) var server: SavedServer
     public private(set) var status = Status.connecting
     public private(set) var agents: [Agent] = []
     /// Missing until the first connection.
@@ -70,6 +71,11 @@ public final class ServerSession {
     public init(server: SavedServer, connect: @escaping TransportFactory) {
         self.server = server
         self.connect = connect
+    }
+
+    /// The name belongs to this app. The server and other devices keep theirs.
+    public func rename(to name: String) {
+        server.name = name
     }
 
     // MARK: Connection
@@ -309,10 +315,14 @@ public final class ServerSession {
     }
 
     /// Shows the message at once and marks it if it could not be sent.
-    public func sendMessage(_ text: String, to chatId: ChatId) {
+    public func sendMessage(
+        _ text: String, attachments: [Attachment] = [], to chatId: ChatId
+    ) {
         let id = UUID().uuidString
-        outgoing.append(OutgoingMessage(id: id, chatId: chatId, text: text))
-        let command = Command.sendMessage(SendMessage(chatId: chatId, text: text, attachments: []))
+        outgoing.append(
+            OutgoingMessage(id: id, chatId: chatId, text: text, attachments: attachments))
+        let command = Command.sendMessage(
+            SendMessage(chatId: chatId, text: text, attachments: attachments.map(\.id)))
         enqueue(CommandCall(id: id, command: command)) { [weak self] outcome in
             self?.finishMessage(id, outcome)
         }
