@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.os.Build
 import androidx.compose.runtime.snapshotFlow
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -35,8 +36,9 @@ class ConnectionService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val app = application as SkipperApplication
-        ServiceCompat.startForeground(
-            this, Notifier.CONNECTION_ID, app.notifier.connection(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        // Older versions of Android do not ask what it is for.
+        val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+        ServiceCompat.startForeground(this, Notifier.CONNECTION_ID, app.notifier.connection(), type)
         // Also after Android ended the app to get memory, and started the service again.
         app.model.start()
         return START_STICKY
@@ -92,7 +94,7 @@ class Notifier(private val app: SkipperApplication, private val model: AppModel)
         if (app.isVisible) return
         if (news.kind == News.Kind.Finished && !model.saved.tellsFinished) return
         val isAllowed = ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED || android.os.Build.VERSION.SDK_INT < 33
+            PackageManager.PERMISSION_GRANTED || Build.VERSION.SDK_INT < 33
         if (!isAllowed) return
         val channel = if (news.kind == News.Kind.Finished) FINISHED else NEEDS_YOU
         val open = Intent(app, MainActivity::class.java).apply {

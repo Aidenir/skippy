@@ -28,7 +28,7 @@ class Example {
     fun connect(@Suppress("unused") address: String, fingerprint: String): Transport =
         Connection(fingerprint).also { connection = it }
 
-    private val snapshot = makeSnapshot()
+    private val snapshot by lazy { makeSnapshot() }
 
     private inner class Connection(private val fingerprint: String) : Transport {
         private val answers = Channel<String>(Channel.UNLIMITED)

@@ -56,3 +56,55 @@ jobs:
             apps/android/app/build/outputs/apk/debug
             apps/android/app/build/screenshots
             apps/android/app/build/reports
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: For the phone
+          retention-days: 1
+          path: |
+            target/debug/skipper-server
+            target/debug/skipper-fake-agent
+            apps/android/app/build/outputs/apk/debug/app-debug.apk
+
+  phone:
+    name: Try it on an emulated phone
+    needs: app
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      actions: read
+      contents: read
+    env:
+      IMAGE: system-images;android-36;google_apis;x86_64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: gh run download ${{ github.run_id }} --name "For the phone" --dir /tmp/built
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Start the phone
+        run: |
+          sudo chmod 666 /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_AVD_HOME="$HOME/.android/avd" && mkdir -p "$ANDROID_AVD_HOME"
+          yes | sdkmanager --install emulator platform-tools "$IMAGE" > /tmp/sdk.log || { tail -20 /tmp/sdk.log; exit 1; }
+          echo no | avdmanager create avd --name phone --package "$IMAGE" --device pixel_7
+          nohup emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect > /tmp/emulator.log 2>&1 &
+          timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { tail -50 /tmp/emulator.log; exit 1; }
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+      - run: |
+          chmod +x /tmp/built/target/debug/*
+          adb install /tmp/built/apps/android/app/build/outputs/apk/debug/app-debug.apk
+          apps/android/scripts/try-on-phone.py /tmp/built/target/debug /tmp/pictures
+      - name: Show the pictures
+        if: always()
+        run: |
+          for file in /tmp/pictures/*.png; do
+            [ -e "$file" ] || continue
+            convert "$file" -resize 40% -quality 70 /tmp/picture.jpg
+            echo "PICTURE $(basename "$file" .png)"
+            base64 -w 1000 /tmp/picture.jpg | sed 's/^/PIC:/'
+          done
