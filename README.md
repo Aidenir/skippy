@@ -11,6 +11,7 @@ It is at an early stage and not ready to use.
 | `crates/protocol` | The messages the server and clients exchange, in Rust |
 | `swift/SkipperProtocol` | The same messages as a Swift package, mostly generated |
 | `apps/mac` | The Mac app |
+| `apps/android` | The Android app. `core` has everything but the screens, and needs no Android tools |
 | `docs/protocol.md` | How the messages fit together |
 | `crates/server` | The server, and a fake agent to try it with |
 | `docs/server.md` | How the server works |
@@ -27,11 +28,12 @@ cargo test --workspace
 swift test --package-path swift/SkipperProtocol   # on a Mac
 ```
 
-After changing a message, regenerate the Swift types and the shared examples:
+After changing a message, regenerate the Swift and Kotlin types and the shared examples:
 
 ```sh
 cargo install typeshare-cli --version 1.13.4 --locked   # once
 scripts/generate-swift.sh
+scripts/generate-kotlin.sh
 UPDATE_FIXTURES=1 cargo test -p skipper-protocol
 ```
 
@@ -54,6 +56,19 @@ target/debug/skipper-server --data-dir /tmp/skipper pair   # in another terminal
 The second command prints a link that pairs one device. What the fake agent does depends on the message, such as `count 20`, `permission`, `subagent`, `question`, `shell` or `crash`.
 
 If Claude Code, Codex or OpenCode is installed and signed in, the server offers it too. `docs/server.md` says what they may do.
+
+### Android app
+
+It needs Android 12 or later on the phone, and Java 17 or later and the Android SDK to build.
+
+```sh
+cd apps/android
+./gradlew :app:assembleDebug          # makes app/build/outputs/apk/debug/app-debug.apk
+./gradlew test lint
+./gradlew -PcoreOnly :core:test       # without the Android SDK
+```
+
+With `SKIPPER_SERVER` set to the path of a built `skipper-server`, the tests of `core` also talk to the real server. Pairing a phone is in `docs/home-server.md`.
 
 ### Mac app
 

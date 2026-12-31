@@ -1,6 +1,6 @@
 # Connection format
 
-How a Skipper client talks to a server. The messages themselves are defined in `crates/protocol`, and `swift/SkipperProtocol` holds the Swift types generated from them.
+How a Skipper client talks to a server. The messages themselves are defined in `crates/protocol`, and `swift/SkipperProtocol` holds the Swift types generated from them. The Kotlin ones are in `apps/android/core`.
 
 ## Connection
 
@@ -23,7 +23,7 @@ server  welcome          or refused, and then the connection closes
 
 `hello` is all that an unpaired device can learn. Anything other than `pair` or `signIn` before `welcome` is refused.
 
-`skipper-server pair` prints a pairing link and nothing else, so the Mac app can run it to pair with the server on its own Mac:
+`skipper-server pair` prints a pairing link and nothing else, so the Mac app can run it to pair with the server on its own Mac. With `--qr` it also draws the link as a code for a phone:
 
 ```
 skipper://pair?address=127.0.0.1:7420&fingerprint=<64 hex digits>&code=<code>
