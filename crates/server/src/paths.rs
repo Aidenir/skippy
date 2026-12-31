@@ -143,7 +143,13 @@ impl DataDir {
     }
 
     pub fn is_locked(&self) -> Result<bool> {
-        Ok(lock_file(&self.0.join("lock"))?.is_none())
+        let Some(lock) = lock_file(&self.0.join("lock"))? else {
+            return Ok(true);
+        };
+        // Closing the file is not enough while a program is being started: until that runs,
+        // it has a copy of the file, which keeps the lock.
+        lock.unlock()?;
+        Ok(false)
     }
 }
 

@@ -208,6 +208,15 @@ impl TestServer {
         server
     }
 
+    /// A Mac keeps the Linear key in the Keychain, which it looks for in the home folder.
+    /// Without one it asks the user, and waits.
+    fn home(&self) -> std::path::PathBuf {
+        if cfg!(target_os = "macos") && self.linear_url.is_some() {
+            return std::env::home_dir().unwrap();
+        }
+        self.folder.path().join("home")
+    }
+
     pub fn data_dir(&self) -> std::path::PathBuf {
         self.folder.path().join("data")
     }
@@ -252,7 +261,7 @@ impl TestServer {
             .args(["--listen", "127.0.0.1:0", "--name", "Test server"])
             .args(["--fake-agent", env!("CARGO_BIN_EXE_skipper-fake-agent")])
             .env("SKIPPER_FAKE_DELAY_MS", self.delay_ms.to_string())
-            .env("HOME", self.folder.path().join("home"))
+            .env("HOME", self.home())
             .env("TMPDIR", self.folder.path())
             .env("RUST_LOG", "warn")
             .stderr(Stdio::inherit())
