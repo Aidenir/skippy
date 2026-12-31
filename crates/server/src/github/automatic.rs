@@ -8,8 +8,8 @@ use std::time::Duration;
 use anyhow::Result;
 use rusqlite::params;
 use skipper_protocol::{
-    Chat, ChatStatus, MergeProgress, MergePullRequest, PullRequest, PullRequestId,
-    PullRequestState, Timestamp,
+    Chat, ChatStatus, MergeProgress, MergePullRequest, PullRequest, PullRequestDetails,
+    PullRequestId, PullRequestState, Timestamp,
 };
 
 use super::follow::Seen;
@@ -119,10 +119,16 @@ impl Tx<'_> {
     }
 
     /// Saved apart, because the apps have no use for it.
-    pub(super) fn save_for_merging(&self, id: &PullRequestId, seen: &Seen) -> Result<()> {
+    pub(super) fn save_for_merging(&self, old: &PullRequest, seen: &Seen) -> Result<()> {
+        let commit = |details: &PullRequestDetails| details.commit.clone();
+        let (before, after) = (&old.details, &seen.details);
+        let is_new = before.is_some() && before.as_ref().map(commit) != after.as_ref().map(commit);
+        // Reading everything can take minutes, and `seen` counts from when that began.
+        let since = if is_new { self.now } else { seen.commit_since };
         self.run(
-            "UPDATE pull_requests SET opened_by_user = ?2, commit_since = ?3 WHERE id = ?1",
-            params![id.0, seen.opened_by_user, seen.commit_since as i64],
+            "UPDATE pull_requests SET opened_by_user = ?2, commit_since = max(commit_since, ?3)
+             WHERE id = ?1",
+            params![old.id.0, seen.opened_by_user, since as i64],
         )?;
         Ok(())
     }

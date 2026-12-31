@@ -549,7 +549,7 @@ impl Tx<'_> {
             let mut new = old.clone();
             if let Some(details) = &seen.details {
                 new.details = Some(details.clone());
-                self.save_for_merging(&old.id, seen)?;
+                self.save_for_merging(&old, seen)?;
                 let is_same = (old.details.as_ref()).is_some_and(|it| it.commit == details.commit);
                 let has_failed = matches!(old.merge, Some(MergeProgress::Failed(_)));
                 if details.state == PullRequestState::Merged || (has_failed && !is_same) {
