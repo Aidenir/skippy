@@ -82,7 +82,7 @@ def main() -> None:
         tap("What should be done?")
         shell("input text 'count%s40'")
         shell("input keyevent KEYCODE_BACK")
-        find("Folder on the server")
+        find("Start folder")
         tap("/", exact=False)
         tap("Fake agent")
         picture("new-chat")
