@@ -14,6 +14,7 @@ use skipper_protocol::{
 use crate::acp_options::Heard;
 use crate::acp_output::{State, read, remembered};
 use crate::driver::{AgentEvent, AskOptions, Beginning, Driver, Launch, Message, Phase, Start};
+use crate::plan_in_words::{RULES, reply};
 
 // Agents repeat these in their responses, which is how they are recognised.
 pub(crate) const INITIALIZE: &str = "initialize";
@@ -33,6 +34,8 @@ pub(crate) const RECOVERY: &str = "recovery:";
 pub(crate) const DENIED: &str = "denied:";
 pub(crate) const ALLOWED: &str = "allowed:";
 pub(crate) const ANSWERED: &str = "answered:";
+/// An answer that approves a plan.
+pub(crate) const APPROVED: &str = "approved:";
 pub(crate) const INTERRUPTED: &str = "interrupted:";
 
 /// The effort that a model has if nobody picks one.
@@ -183,6 +186,10 @@ pub(crate) fn deny(key: &str, option: &str, reason: &str) -> String {
 /// Pictures go along if the agent takes them.
 fn prompt(state: &State, message: &Message) -> Vec<Value> {
     let mut prompt = vec![words(&message.text_with_files())];
+    // A command has to come first.
+    if message.settings.plan_first && !message.text.starts_with('/') {
+        prompt.insert(0, words(RULES));
+    }
     if state.takes_pictures {
         prompt.extend(message.pictures().filter_map(|file| {
             use base64::Engine;
@@ -208,7 +215,7 @@ impl<A: AcpAgent> Driver for AcpDriver<A> {
                 resume: true,
                 attachments: true,
                 edit_waiting: false,
-                plan_first: false,
+                plan_first: true,
             },
             version: None,
         }
@@ -321,6 +328,13 @@ impl<A: AcpAgent> Driver for AcpDriver<A> {
                     }
                 }
                 respond(key, &json!({ "action": "accept", "content": content }))
+            }
+            (RequestContent::Plan(_), Answer::Plan(answer)) => {
+                if answer.approved {
+                    told = APPROVED;
+                }
+                let session = State::load(state).session;
+                say(GO_ON, &session, &[words(&reply(answer))])
             }
             _ => refuse(key),
         };

@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use skipper_protocol::{
     ChatSettings, ContextUsage, ItemContent, ItemId, Notice, NoticeLevel, Permission,
-    PermissionKind, PermissionOption, Question, QuestionOption, Questions, RequestContent,
-    ToolCall, ToolStatus, TurnEndReason, TurnStart,
+    PermissionKind, PermissionOption, ProposedPlan, Question, QuestionOption, Questions,
+    RequestContent, ToolCall, ToolStatus, TurnEndReason, TurnStart,
 };
 
 use crate::acp_tools::{list, text_of};
@@ -17,11 +17,13 @@ use crate::asks_first::{Verdict, check_command, check_file, check_tool};
 use crate::claude_tools::on_one_line;
 use crate::driver::{AgentEvent, Phase, Start};
 use crate::pi_driver::{
-    ALLOWED, ANSWERED, CONTEXT, EFFORT, HELLO, INTERRUPTED, MODEL, OLDEST_VERSION, OPEN,
-    PERMISSION, PROMPT, RECOVER, RECOVERY, YES, command, respond, say,
+    ALLOWED, ANSWERED, APPROVED, CONTEXT, EFFORT, GO_ON, HELLO, INTERRUPTED, MODEL, OLDEST_VERSION,
+    OPEN, PERMISSION, PROMPT, RECOVER, RECOVERY, YES, command, respond, say,
 };
 use crate::pi_options::{Choice, Settings};
 use crate::pi_tools as tools;
+use crate::plan_in_words::{PlanReader, RULES};
+use crate::planning;
 
 /// What has to be remembered between lines.
 #[derive(Default, Serialize, Deserialize)]
@@ -49,6 +51,11 @@ pub struct State {
     tools: BTreeMap<String, ToolCall>,
     requests: BTreeMap<String, Asked>,
     next_text: u64,
+    /// Nothing may change until the user has approved a plan.
+    is_planning: bool,
+    plan: PlanReader,
+    /// The request with the plan that the turn waits for.
+    open_plan: Option<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -104,6 +111,16 @@ fn error_text(error: &str) -> String {
     }
 }
 
+fn only_looks(tool: &str, input: &Value) -> bool {
+    match tool {
+        "bash" => planning::only_looks(text_of(&input["command"])),
+        // What it calls is asked about too.
+        "read" | "grep" | "find" | "ls" | "codemode" => true,
+        "edit" | "write" | "powershell" => false,
+        _ => planning::tool_only_looks(tool),
+    }
+}
+
 impl State {
     pub fn new(start: &Start) -> Self {
         let (session, usual) = remembered(start.resume.as_deref().unwrap_or_default());
@@ -113,6 +130,7 @@ impl State {
             settings: Settings::resumed(usual),
             is_new: start.resume.is_none(),
             wanted: start.settings.clone(),
+            is_planning: start.settings.plan_first,
             ..Self::default()
         }
     }
@@ -128,7 +146,9 @@ impl State {
     pub fn phase(&self) -> Phase {
         match (self.broken, self.open) {
             (true, _) => Phase::Broken,
-            (false, true) if !self.settings.are_changing() => Phase::Ready,
+            (false, true) if !self.settings.are_changing() && self.open_plan.is_none() => {
+                Phase::Ready
+            }
             (false, _) => Phase::Starting,
         }
     }
@@ -136,6 +156,7 @@ impl State {
     /// The input to send now, if there is any.
     pub fn configure(&mut self, wanted: &ChatSettings) -> Option<String> {
         self.wanted = wanted.clone();
+        self.is_planning = wanted.plan_first;
         // What it uses is only known then.
         self.open.then(|| self.settings.change(wanted)).flatten()
     }
@@ -294,8 +315,16 @@ impl Reader<'_> {
                     });
                 }
             }
-            INTERRUPTED => self.state.requests.clear(),
-            RECOVER => self.said(None, failed.then_some(error), text_of(&data["disposition"])),
+            INTERRUPTED => {
+                self.state.requests.clear();
+                // Pi has nothing to stop then.
+                if self.state.open_plan.take().is_some() && self.state.turn.is_some() {
+                    self.end_turn(TurnEndReason::Interrupted, None);
+                }
+            }
+            RECOVER | GO_ON => {
+                self.said(None, failed.then_some(error), text_of(&data["disposition"]))
+            }
             id => {
                 if let Some(message) = id.strip_prefix(PROMPT) {
                     let disposition = text_of(&data["disposition"]);
@@ -304,6 +333,9 @@ impl Reader<'_> {
                     self.state.recovery = Some(text.to_owned());
                     self.recover();
                 } else if let Some(key) = id.strip_prefix(ALLOWED) {
+                    self.answered(key, true);
+                } else if let Some(key) = id.strip_prefix(APPROVED) {
+                    self.state.is_planning = false;
                     self.answered(key, true);
                 } else if let Some(key) = id.strip_prefix(ANSWERED) {
                     self.answered(key, false);
@@ -343,6 +375,10 @@ impl Reader<'_> {
         if self.state.phase() == Phase::Ready
             && let Some(text) = self.state.recovery.take()
         {
+            let text = match self.state.is_planning {
+                true => format!("{RULES}\n\n{text}"),
+                false => text,
+            };
             self.send(say(RECOVER, &text, &[]));
         }
     }
@@ -389,6 +425,7 @@ impl Reader<'_> {
 
     fn begin_turn(&mut self, by: TurnStart) {
         self.state.turn = Some(Turn::default());
+        self.state.plan = PlanReader::default();
         self.events.push(AgentEvent::TurnStarted { by });
     }
 
@@ -418,8 +455,24 @@ impl Reader<'_> {
         match turn.failure.take() {
             _ if was_interrupted => self.end_turn(TurnEndReason::Interrupted, None),
             Some(error) => self.end_turn(TurnEndReason::Failed, Some(error)),
+            None if self.state.is_planning && self.propose_plan() => {}
             None => self.end_turn(TurnEndReason::Finished, None),
         }
+    }
+
+    /// Lets the turn wait for the user if the answer had a plan in it.
+    fn propose_plan(&mut self) -> bool {
+        self.close_text();
+        self.answers();
+        let Some(text) = self.state.plan.take_plan() else {
+            return false;
+        };
+        self.state.next_text += 1;
+        let key = format!("plan-request-{}", self.state.next_text);
+        self.state.open_plan = Some(key.clone());
+        let content = RequestContent::Plan(ProposedPlan { text });
+        self.ask(&key, Asked::default(), content, Vec::new());
+        true
     }
 
     /// The model gets to a message.
@@ -462,7 +515,10 @@ impl Reader<'_> {
         match kind {
             "text_start" | "thinking_start" | "text_end" | "thinking_end" => self.close_text(),
             "text_delta" | "thinking_delta" => {
-                let text = text_of(&event["delta"]).to_owned();
+                let mut text = text_of(&event["delta"]).to_owned();
+                if !thought && self.state.is_planning {
+                    text = self.state.plan.read(&text);
+                }
                 if text.is_empty() {
                     return;
                 }
@@ -488,6 +544,17 @@ impl Reader<'_> {
 
     fn close_text(&mut self) {
         if let Some(open) = self.state.text.take() {
+            if !open.thought {
+                let text = self.state.plan.finish();
+                if !text.is_empty() {
+                    self.events.push(AgentEvent::Text {
+                        key: open.key.clone(),
+                        parent: None,
+                        thought: false,
+                        text,
+                    });
+                }
+            }
             self.events.push(AgentEvent::TextDone { key: open.key });
         }
     }
@@ -591,7 +658,13 @@ impl Reader<'_> {
         // Another extension may have changed it since the call began.
         self.tool(id, name, &about["input"]);
         let title = self.state.tools[id].title.clone();
-        let acts = match self.check(name, about) {
+        let verdict = match self.check(name, about) {
+            Verdict::Go if self.state.is_planning && !only_looks(name, &about["input"]) => {
+                Verdict::Refuse(planning::NOT_YET)
+            }
+            verdict => verdict,
+        };
+        let acts = match verdict {
             Verdict::Go => {
                 self.send(respond(key, json!({ "value": YES })));
                 return;
@@ -668,6 +741,7 @@ impl Reader<'_> {
     }
 
     fn answered(&mut self, key: &str, is_yes: bool) {
+        self.state.open_plan.take_if(|plan| *plan == key);
         let asked = self.state.requests.remove(key);
         if is_yes
             && let Some(id) = asked.and_then(|asked| asked.tool)

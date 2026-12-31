@@ -55,6 +55,7 @@ pub mod pi_driver;
 mod pi_options;
 mod pi_output;
 mod pi_tools;
+mod plan_in_words;
 pub mod plan_limits;
 mod planning;
 pub mod ports;

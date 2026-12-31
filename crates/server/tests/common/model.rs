@@ -384,6 +384,8 @@ fn latest(request: &Value) -> (String, usize) {
         };
         for text in texts {
             // Claude Code adds notes of its own.
+            // So does Skipper while an agent plans.
+            let text = text.rsplit("</system-reminder>").next().unwrap_or(text);
             let text = text.trim();
             if !text.is_empty() && !text.starts_with("<system-reminder>") {
                 asked = text.to_owned();

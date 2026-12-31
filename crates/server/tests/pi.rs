@@ -593,3 +593,101 @@ async fn pi_sees_attached_files() {
     assert_eq!(client.app.open_request(), None);
     assert!(model.seen.lock().unwrap().contains("remember"));
 }
+
+/// The plan is in the agent's own words, because it has no tool for that.
+#[tokio::test]
+#[ignore = "needs Pi"]
+async fn it_plans_first_and_waits_for_a_yes() {
+    let (model, mut server, mut client, chat) = begin(0).await;
+    let device = server.pair().await;
+    let plan_first = Command::EditChatSettings(EditChatSettings {
+        chat_id: chat.clone(),
+        settings: ChatSettings {
+            plan_first: true,
+            ..ChatSettings::default()
+        },
+    });
+    assert_eq!(client.command(plan_first).await, CommandOutcome::Done);
+    let folder = PathBuf::from(server.folder());
+    std::fs::write(folder.join("there.txt"), "old\n").unwrap();
+    let file = folder.join("made.txt");
+    let write = tool("write", &json!({ "path": file, "content": "made\n" }));
+    let work = calls(&[
+        run("cat there.txt"),
+        write.clone(),
+        run("touch by-command.txt"),
+    ]);
+    client.say(&chat, &work).await;
+    client.until(|app| ends(app).len() == 1).await;
+    client.until_idle(&chat).await;
+    // Without a plan, the turn just ends.
+    assert_eq!(client.app.requests.len(), 0);
+    let statuses: Vec<ToolStatus> = tools(&client.app).iter().map(|tool| tool.status).collect();
+    use ToolStatus::{Failed, Succeeded};
+    assert_eq!(statuses, [Succeeded, Failed, Failed]);
+    assert!(!file.exists() && !folder.join("by-command.txt").exists());
+
+    let propose = "Look:\n<proposed_plan>\n1. Make a file\n</proposed_plan>";
+    client.say(&chat, propose).await;
+    let request = asked(&mut client).await;
+    let expected = RequestContent::Plan(ProposedPlan {
+        text: "1. Make a file".into(),
+    });
+    assert_eq!(request.content, expected);
+    assert_eq!(client.app.said().last().unwrap().trim(), "Done: Look:");
+
+    let carry_out = ("approved the plan".to_owned(), json!([write]));
+    model.plans.lock().unwrap().push(carry_out);
+    let answer = |approved, note: Option<&str>| {
+        Answer::Plan(PlanAnswer {
+            approved,
+            note: note.map(str::to_owned),
+        })
+    };
+    let change = format!("Shorter. {propose}");
+    client.answer(answer(false, Some(&change))).await;
+    client
+        .until(|app| app.open_request().is_some_and(|open| open.id != request.id))
+        .await;
+    assert!(client.app.chats[&chat].settings.plan_first);
+    assert_eq!(ends(&client.app).len(), 1);
+
+    // It is approved by a server that did not see the plan.
+    server.restart();
+    let mut client = server.connect(&device, client.leave()).await;
+    client.answer(answer(true, None)).await;
+    client.until(|app| ends(app).len() == 2).await;
+    client.until_idle(&chat).await;
+    assert_eq!(ends(&client.app), [TurnEndReason::Finished; 2]);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "made\n");
+    assert!(!client.app.chats[&chat].settings.plan_first);
+}
+
+#[tokio::test]
+#[ignore = "needs Pi"]
+async fn an_interrupt_ends_a_turn_that_waits_for_a_yes() {
+    let (_model, _server, mut client, chat) = begin(0).await;
+    let plan_first = Command::EditChatSettings(EditChatSettings {
+        chat_id: chat.clone(),
+        settings: ChatSettings {
+            plan_first: true,
+            ..ChatSettings::default()
+        },
+    });
+    client.command(plan_first).await;
+    client
+        .say(&chat, "<proposed_plan>\nOne\n</proposed_plan>")
+        .await;
+    asked(&mut client).await;
+    let next = client.say(&chat, "never mind").await;
+    client.command(interrupt(&chat)).await;
+    client
+        .until(|app| app.delivery(&next) == Some(Delivery::Delivered) && ends(app).len() == 2)
+        .await;
+    client.until_idle(&chat).await;
+    assert_eq!(client.app.open_request(), None);
+    assert_eq!(
+        ends(&client.app),
+        [TurnEndReason::Interrupted, TurnEndReason::Finished]
+    );
+}

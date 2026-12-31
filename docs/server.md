@@ -99,7 +99,8 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 
 - **Permissions.** OpenCode asks Skipper before everything it does, also if the user's own settings allow it. See "What waits for the user". It can call the tools of connected servers from a short script, and then it only shows the script. So Skipper reads the script, and asks if it could merge or push, or if it puts the name of a tool together.
 - **A no** ends OpenCode's turn without telling the model why. Skipper then continues the turn with the reason.
-- **Model and effort** go with the next message. What it offers comes from OpenCode itself, which means picking every model once in a conversation that is deleted again. There is no fast mode and no planning first.
+- **Model and effort** go with the next message. What it offers comes from OpenCode itself, which means picking every model once in a conversation that is deleted again. There is no fast mode.
+- **Planning first.** OpenCode in this mode has no way to ask the user about a plan. So Skipper tells it with every message to look around only, and to mark the finished plan in its answer, which the user then approves or sends back. Until then, Skipper refuses everything that could change something, as with Claude.
 - **Files.** OpenCode sees pictures right away, and gets the path of every file.
 - **Projects.** Skipper's tools and the project's instructions are given to that one process, beside the user's own, so nothing in the user's OpenCode settings changes.
 - **Messages during a turn** join it, and cannot be changed or taken back.
@@ -116,7 +117,8 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 
 - **Permissions.** Pi never asks before it does something. So Skipper loads an extension into it, `pi_extension.js`, which asks Skipper before every tool call. See "What waits for the user". If the extension does not start, Skipper gives Pi no message at all.
 - **A no** comes with its reason, and Pi goes on with the rest.
-- **Model and effort** go with the next message, and do not change what Pi uses elsewhere. There is no fast mode and no planning first.
+- **Model and effort** go with the next message, and do not change what Pi uses elsewhere. There is no fast mode.
+- **Planning first.** Pi has no way to ask the user about a plan. So Skipper tells it with every message to look around only, and to mark the finished plan in its answer, which the user then approves or sends back. Until then, Skipper refuses everything that could change something, as with Claude.
 - **Files.** Pi sees pictures right away, and gets the path of every file.
 - **Projects.** Skipper's tools and the project's instructions are given to that one process, beside the user's own, so nothing in the user's Pi settings changes. Pi only loads extensions and settings from a repository if the user trusted that folder in Pi itself.
 - **Extensions.** The user's own extensions work. When one asks something, the chat shows the question.

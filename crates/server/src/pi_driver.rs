@@ -19,6 +19,7 @@ use crate::driver::{AgentEvent, AskOptions, Beginning, Driver, Launch, Message, 
 use crate::identity::write_private;
 use crate::pi_options::Heard;
 use crate::pi_output::{State, read, remembered};
+use crate::plan_in_words::{RULES, reply};
 use crate::programs::{find_program, path_with, version_output};
 
 /// The version this was written for and is tested with.
@@ -35,9 +36,12 @@ pub(crate) const CONTEXT: &str = "context";
 pub(crate) const PROMPT: &str = "prompt-";
 /// A message that Skipper writes itself.
 pub(crate) const RECOVER: &str = "recover";
+pub(crate) const GO_ON: &str = "go-on";
 pub(crate) const RECOVERY: &str = "recovery:";
 pub(crate) const ALLOWED: &str = "allowed:";
 pub(crate) const ANSWERED: &str = "answered:";
+/// An answer that approves a plan.
+pub(crate) const APPROVED: &str = "approved:";
 pub(crate) const INTERRUPTED: &str = "interrupted";
 
 /// How `pi_extension.js` marks what it says and asks.
@@ -110,7 +114,7 @@ impl Driver for PiDriver {
                 resume: true,
                 attachments: true,
                 edit_waiting: false,
-                plan_first: false,
+                plan_first: true,
             },
             version: None,
         }
@@ -177,7 +181,12 @@ impl Driver for PiDriver {
         });
         let images: Vec<Value> = images.collect();
         let id = format!("{PROMPT}{}", message.id.0);
-        say(&id, &message.text_with_files(), &images)
+        let mut text = message.text_with_files();
+        // A command has to come first.
+        if message.settings.plan_first && !message.text.starts_with('/') {
+            text = format!("{RULES}\n\n{text}");
+        }
+        say(&id, &text, &images)
     }
 
     fn configure(&self, saved: &mut Value, _old: &ChatSettings, new: &ChatSettings) -> String {
@@ -221,6 +230,10 @@ impl Driver for PiDriver {
                     (false, Some(answer)) => respond(key, json!({ "value": answer })),
                 };
                 (ANSWERED, input)
+            }
+            (RequestContent::Plan(_), Answer::Plan(answer)) => {
+                let told = if answer.approved { APPROVED } else { ANSWERED };
+                (told, say(GO_ON, &reply(answer), &[]))
             }
             _ => (ANSWERED, cancel(key)),
         };
