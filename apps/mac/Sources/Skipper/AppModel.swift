@@ -75,7 +75,7 @@ final class AppModel {
     var drafts: [ChatId: Draft] = [:]
     let preferences = Preferences()
 
-    @ObservationIgnored private let notifications = Notifications()
+    @ObservationIgnored let notifications = Notifications()
     @ObservationIgnored private let file = ServerFile.standard
     @ObservationIgnored private var started = false
     @ObservationIgnored private var exampleId: UUID?

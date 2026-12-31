@@ -1,10 +1,15 @@
 import AppKit
 import SkipperCore
+import SwiftUI
 import UserNotifications
 
 /// Tells the user what happened in a chat that is not on screen.
 @MainActor
 final class Notifications: NSObject, UNUserNotificationCenterDelegate {
+    /// Where chats are shown. The settings can be open without it.
+    weak var window: NSWindow?
+    /// Brings that window back after it was closed.
+    var openWindow: () -> Void = {}
     private weak var model: AppModel?
     /// Missing when the app runs without its bundle, where macOS has no notifications.
     private let center: UNUserNotificationCenter? =
@@ -39,7 +44,8 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
     }
 
     private func isOnScreen(_ news: News, _ session: ServerSession) -> Bool {
-        guard let model, NSApplication.shared.isActive, model.session === session
+        guard let model, NSApplication.shared.isActive, model.session === session,
+            let window, window.isVisible, window.occlusionState.contains(.visible)
         else { return false }
         switch news.place {
         case .chat(let id): return model.destination == .chat(id)
@@ -70,8 +76,31 @@ final class Notifications: NSObject, UNUserNotificationCenterDelegate {
         guard let model,
             let session = model.sessions.first(where: { $0.server.id == serverId })
         else { return }
+        openWindow()
         NSApplication.shared.activate()
         model.select(session.server)
         model.destination = chatId.map { .chat($0) } ?? .needsYou
+    }
+}
+
+/// Finds out which window a view is in.
+struct WindowReader: NSViewRepresentable {
+    let found: (NSWindow) -> Void
+
+    func makeNSView(context: Context) -> ReaderView {
+        let view = ReaderView()
+        view.found = found
+        return view
+    }
+
+    func updateNSView(_ view: ReaderView, context: Context) { view.found = found }
+
+    final class ReaderView: NSView {
+        var found: ((NSWindow) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { found?(window) }
+        }
     }
 }
