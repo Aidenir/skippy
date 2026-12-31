@@ -6,12 +6,12 @@ import Testing
 
 private func task(
     _ id: TaskId, under parentId: TaskId? = nil, _ status: TaskStatus = .notStarted,
-    progress: String? = nil, createdAt: Timestamp = 0
+    progress: String? = nil, createdAt: Timestamp = 0, updatedAt: Timestamp = 0
 ) -> ProjectTask {
     ProjectTask(
         id: id, projectId: "project", parentId: parentId, title: id, description: "",
         ticketId: nil, status: status, progress: progress, closed: nil, createdAt: createdAt,
-        updatedAt: 0)
+        updatedAt: updatedAt)
 }
 
 private func project(archived: Bool = false, updatedAt: Timestamp = 0) -> Project {
@@ -192,4 +192,31 @@ private func pullRequest(
     #expect(overview.needsYou.map(\.id) == ["kept-worktree"])
     overview.apply(.worktree(worktree(.removed)))
     #expect(overview.needsYou.isEmpty)
+}
+
+@Test func theSidebarShowsWhatIsGoingOn() {
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let tasks = [
+        task("old", .done, createdAt: 1, updatedAt: Timestamp(now - 2 * 86400)),
+        task("finished", .done, createdAt: 2, updatedAt: Timestamp(now - 3600)),
+        task("later", createdAt: 3), task("working", .working, createdAt: 4),
+        task("asks", .needsYou, createdAt: 5),
+    ]
+    var overview = Overview()
+    for task in tasks { overview.apply(.task(task)) }
+    func shown(isOpen: Bool) -> [TaskId] {
+        overview.sidebarTasks(in: "project", isOpen: isOpen, now: now).map(\.id)
+    }
+    #expect(shown(isOpen: true) == ["finished", "later", "working", "asks"])
+    #expect(shown(isOpen: false) == ["working", "asks"])
+
+    // The newest is made last, and has to show even behind many that wait.
+    for number in 10..<20 {
+        overview.apply(.task(task("t\(number)", createdAt: Timestamp(number))))
+    }
+    overview.apply(.task(task("new", .working, createdAt: 30)))
+    let many = shown(isOpen: true)
+    #expect(many.count == 8)
+    #expect(Set(many).isSuperset(of: ["working", "asks", "new"]))
+    #expect(!many.contains("finished"))
 }

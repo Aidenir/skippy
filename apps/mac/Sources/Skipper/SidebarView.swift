@@ -118,13 +118,11 @@ struct SidebarView: View {
     }
 }
 
-/// A project, with its tasks below it while it is open.
+/// A project, with its tasks below it. While it is not open, only those that are going on.
 private struct ProjectRow: View {
     let project: Project
     let session: ServerSession
     @Environment(AppModel.self) private var model
-
-    private static let taskCount = 6
 
     private var isSelected: Bool { model.project?.id == project.id }
 
@@ -151,21 +149,22 @@ private struct ProjectRow: View {
             Button("Rename…") { model.sheet = .renameProject(project) }
             Button("Archive…") { model.confirmArchive(project) }
         }
-        if isOpen { tasks }
+        tasks
     }
 
     @ViewBuilder private var tasks: some View {
         let all = session.overview.tasks(in: project.id)
-        let unfinished = all.filter { $0.status != .done && $0.status != .canceled }
-        ForEach(unfinished.prefix(Self.taskCount), id: \.id) { task in
+        let shown = session.overview.sidebarTasks(in: project.id, isOpen: isOpen, now: .now)
+        ForEach(shown, id: \.id) { task in
             RowButton(isSelected: model.chat?.taskId == task.id, action: { model.open(task) }) {
                 StatusIcon(mark: StatusMark(task.status), size: 12)
                 Text(task.title).lineLimit(1)
             }
             .font(.system(size: 12))
             .padding(.leading, 10)
+            .modifier(TaskMenu(task: task, session: session))
         }
-        if !all.isEmpty {
+        if isOpen, !all.isEmpty {
             RowButton(
                 isSelected: model.destination == .tasks(project.id),
                 action: { model.destination = .tasks(project.id) }

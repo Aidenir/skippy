@@ -202,6 +202,17 @@ extension FakeServer {
         _ = add(tool("Read orders.ts", .read))
         _ = add(tool("Read checkout.ts", .read))
         _ = add(tool("Search for “voucher”", .search))
+        let made = tasks.values.filter { $0.projectId == project && $0.status != .done }
+            .sorted { $0.createdAt < $1.createdAt }
+        for task in made.prefix(3) {
+            _ = add(
+                .toolCall(
+                    ToolCall(
+                        name: "mcp__skipper__create_task", title: "create_task (skipper)",
+                        kind: .other, status: .succeeded,
+                        content: [.text(TextBlock(text: "Created task \(task.id)."))],
+                        locations: [], inputJson: nil, outputJson: nil)))
+        }
         _ = add(
             wrote(
                 """

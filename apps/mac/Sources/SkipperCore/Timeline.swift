@@ -106,6 +106,8 @@ public enum TimelineRow: Equatable, Identifiable, Sendable {
     /// The user's lasting answer, given or taken back.
     case standingAnswer(Item, StandingAnswerNote)
     case agentSwitch(Item, AgentSwitch)
+    /// Work that the agent gave to a task.
+    case handedOut(Item, HandedOut)
     case answered(Request, Answer)
     /// A turn that stopped before it was done.
     case stopped(Turn, TurnEnd)
@@ -114,7 +116,7 @@ public enum TimelineRow: Equatable, Identifiable, Sendable {
         switch self {
         case .userMessage(let item, _), .agentMessage(let item, _), .subagent(let item, _, _),
             .shell(let item, _), .notice(let item, _), .standingAnswer(let item, _),
-            .agentSwitch(let item, _):
+            .agentSwitch(let item, _), .handedOut(let item, _):
             item.id
         case .activity(let items): items[0].id
         case .earlierSubagent(let id, _): id
@@ -182,7 +184,13 @@ extension Timeline {
             }
             let row: TimelineRow
             switch item.content {
-            case .toolCall, .thought, .other:
+            case .toolCall(let call):
+                guard let handedOut = call.handedOut else {
+                    activity.append(item)
+                    continue
+                }
+                row = .handedOut(item, handedOut)
+            case .thought, .other:
                 activity.append(item)
                 continue
             case .plan:
