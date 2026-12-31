@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -55,7 +57,10 @@ fun PairScreen(model: AppModel, canGoBack: Boolean) = Column(Modifier.fillMaxSiz
         Words(
             "Skipper’s server runs your agents, on your Mac or on another machine. Run this there, and scan the code it shows:",
             color = palette.muted)
-        CodeView("~/.skipper/current/skipper-server pair --qr")
+        Words(
+            "~/.skipper/current/skipper-server pair --qr",
+            Modifier.fillMaxWidth().background(palette.code, RoundedCornerShape(10.dp)).padding(14.dp), size = 14.sp,
+            mono = true)
         Small("The phone has to reach that machine, for example through Tailscale. The code works once, for five minutes.")
         MainButton(if (model.isPairing) "Pairing…" else "Scan the code", Modifier.fillMaxWidth(), !model.isPairing) {
             scanner.launch(

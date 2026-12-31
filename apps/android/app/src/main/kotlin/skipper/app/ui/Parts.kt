@@ -74,7 +74,8 @@ fun Words(
     text: String, modifier: Modifier = Modifier, color: Color = palette.text, size: TextUnit = 16.sp,
     weight: FontWeight = FontWeight.Normal, mono: Boolean = false, maxLines: Int = Int.MAX_VALUE,
 ) = Text(
-    text, modifier, color, fontSize = size, fontWeight = weight, lineHeight = size * 1.4f, maxLines = maxLines,
+    text, modifier, color, fontSize = size, fontWeight = weight, lineHeight = size * 1.4f, letterSpacing = 0.sp,
+    maxLines = maxLines,
     fontFamily = if (mono) FontFamily.Monospace else null, overflow = TextOverflow.Ellipsis)
 
 @Composable
@@ -82,7 +83,7 @@ fun Small(text: String, modifier: Modifier = Modifier, color: Color = palette.mu
     Words(text, modifier, color, 14.sp, maxLines = maxLines)
 
 @Composable
-fun GroupTitle(text: String, note: String = "", modifier: Modifier = Modifier) = Row(
+fun GroupTitle(text: String, modifier: Modifier = Modifier, note: String = "") = Row(
     modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 6.dp).semantics { heading() },
     Arrangement.spacedBy(8.dp),
 ) {
@@ -108,7 +109,7 @@ private fun AppButton(
 ) {
     Box(contentAlignment = Alignment.Center) {
         Text(
-            text, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), fontSize = 15.sp, lineHeight = 20.sp,
+            text, Modifier.padding(horizontal = 16.dp, vertical = 12.dp), fontSize = 15.sp, lineHeight = 20.sp, letterSpacing = 0.sp,
             fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
     }
 }

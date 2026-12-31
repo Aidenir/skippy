@@ -3,13 +3,10 @@ package skipper.app
 import android.app.Application
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
@@ -19,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -62,7 +60,11 @@ class ScreensTest {
     }
 
     private fun waitUntil(isTrue: () -> Boolean) = try {
-        app.waitUntil(20_000, isTrue)
+        app.waitUntil(20_000) {
+            // The answers of the server arrive on another thread, so this has to let them in.
+            app.waitForIdle()
+            isTrue()
+        }
     } catch (error: ComposeTimeoutException) {
         picture("failed")
         throw AssertionError("Waited in vain. The app sent ${example.commands} and says ${model.alert}", error)
@@ -76,8 +78,8 @@ class ScreensTest {
     private fun picture(name: String) {
         app.waitForIdle()
         val folder = File(System.getProperty("screenshots") ?: return).apply { mkdirs() }
-        // A menu or a sheet is a window of its own, above the rest.
-        val image = app.onAllNodes(isRoot()).onLast().captureToImage().asAndroidBitmap()
+        // The whole screen, because a menu or a sheet is a window of its own.
+        val image = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot() ?: return
         File(folder, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 

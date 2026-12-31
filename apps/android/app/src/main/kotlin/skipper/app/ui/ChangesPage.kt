@@ -87,8 +87,8 @@ private fun FileView(file: ChangedFile, changes: ChangesPlace, commit: String?) 
             val note = listOfNotNull(kind, folder.ifEmpty { null }).joinToString(" · ")
             if (note.isNotEmpty()) Small(note, maxLines = 2)
         }
-        file.addedLines?.let { Small("+$it", color = palette.green) }
-        file.removedLines?.let { Small("−$it", color = palette.red) }
+        file.addedLines?.takeIf { it > 0u }?.let { Small("+$it", color = palette.green) }
+        file.removedLines?.takeIf { it > 0u }?.let { Small("−$it", color = palette.red) }
     }
     if (isOpen) Lines(file, changes, commit)
 }

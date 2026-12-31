@@ -45,7 +45,7 @@ import skipper.protocol.*
 /** Words that open something in the app, tall enough for a finger. */
 @Composable
 fun LinkText(text: String, color: Color = palette.blue, onClick: () -> Unit) = Box(
-    Modifier.clickable(role = Role.Button, onClick = onClick).heightIn(min = 40.dp), Alignment.CenterStart,
+    Modifier.clickable(role = Role.Button, onClick = onClick).heightIn(min = 32.dp), Alignment.CenterStart,
 ) { Words(text, color = color, size = 14.sp, maxLines = 2) }
 
 /** Text that comes from a server, so only links to web pages open. */
@@ -261,10 +261,10 @@ private fun KeptCard(worktree: Worktree, kept: KeptWorktree) = Card {
 fun PullRequestCard(pullRequest: PullRequest, showsTask: Boolean = false) = Card {
     val model = place.model
     val task = if (showsTask) pullRequest.taskId?.let { place.overview.tasks[it] } else null
-    if (task != null) LinkText(task.title) { model.open(Screen.TaskScreen(task.id)) }
-    if (task?.title != pullRequest.name) Words(pullRequest.name, weight = FontWeight.SemiBold)
-    WebLink("#${pullRequest.number} in ${pullRequest.repository.name}", pullRequest.url)
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        if (task != null) LinkText(task.title) { model.open(Screen.TaskScreen(task.id)) }
+        if (task?.title != pullRequest.name) Words(pullRequest.name, weight = FontWeight.SemiBold)
+        WebLink("#${pullRequest.number} in ${pullRequest.repository.name}", pullRequest.url)
         Words(pullRequest.summary.asSentence(), color = color(pullRequest), size = 15.sp, weight = FontWeight.Medium)
         pullRequest.problem?.let { Small(it) }
         for (reason in pullRequest.reasonsToWait.drop(1)) Small(reason.asSentence())

@@ -91,7 +91,7 @@ private fun Styled(
             }
         }
     }
-    Text(styled, color = color, fontSize = size, fontWeight = weight, lineHeight = size * 1.45f)
+    Text(styled, color = color, fontSize = size, fontWeight = weight, lineHeight = size * 1.45f, letterSpacing = 0.sp)
 }
 
 /** More than this makes the app slow, and nobody reads it here. */

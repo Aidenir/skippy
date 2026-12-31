@@ -161,14 +161,14 @@ private fun TasksSheet(project: Project) {
     for (stage in TaskStage.entries) {
         val tasks = top.filter { here.overview.stage(it) == stage }
         if (tasks.isEmpty()) continue
-        GroupTitle(stage.title, "${tasks.size}")
+        GroupTitle(stage.title, note = "${tasks.size}")
         rows(tasks, 0)
     }
     val chats = here.overview.chats.values.filter { it.projectId == project.id }.map { it.id }.toSet()
     val work = here.overview.runningWork.values.filter { it.chatId in chats }.sortedBy { it.createdAt }
     val pages = here.overview.webPages.values.filter { it.projectId == project.id }.sortedBy { it.port }
     if (work.isEmpty() && pages.isEmpty()) return
-    GroupTitle("Running now", "${work.size + pages.size}")
+    GroupTitle("Running now", note = "${work.size + pages.size}")
     for (item in work) {
         val title = when (val content = item.content) {
             is ItemContent.Subagent -> content.data.title
