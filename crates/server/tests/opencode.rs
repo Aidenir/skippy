@@ -4,6 +4,7 @@
 mod common;
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use common::model::Model;
 use common::repository::{git, is_pushed, repository, unpushed};
@@ -295,7 +296,11 @@ async fn it_asks_the_user_questions() {
     client.until_idle(&chat).await;
     let seen: Value = serde_json::from_str(&model.seen.lock().unwrap()).unwrap();
     let answers = seen["messages"].as_array().unwrap().last().unwrap();
-    assert_eq!(answers["content"][0]["type"], "tool_result", "{seen:#}");
+    let turns = &client.app.turns;
+    assert_eq!(
+        answers["content"][0]["type"], "tool_result",
+        "{seen:#} {turns:?}"
+    );
     let answers = answers.to_string();
     let is_there = |answer: &str| answers.contains(answer);
     assert!(is_there("Blue") && is_there("Red, Roof"), "{answers}");
@@ -537,12 +542,23 @@ async fn a_chat_uses_the_chosen_model_and_effort() {
         agent_id: AgentId("opencode".into()),
         chat_id: Some(chat.clone()),
     });
-    let offered = match client.query(query).await {
-        QueryOutcome::AgentOptions(options) => options,
-        other => panic!("expected the options, got {other:?}"),
+    let other = "anthropic/claude-opus-5-6";
+    let mut tries = 0;
+    let offered = loop {
+        let offered = match client.query(query.clone()).await {
+            QueryOutcome::AgentOptions(options) => options,
+            other => panic!("expected the options, got {other:?}"),
+        };
+        let mut models = offered.models.iter();
+        let is_whole = models.any(|model| model.id == other && !model.effort_levels.is_empty());
+        tries += 1;
+        if is_whole || tries == 3 {
+            break offered;
+        }
+        // Without the time to hear everything, Skipper soon asks again.
+        tokio::time::sleep(Duration::from_secs(21)).await;
     };
     let find = |id: &str| offered.models.iter().find(|model| model.id == id).unwrap();
-    let other = "anthropic/claude-opus-5-6";
     assert!(find("anthropic/claude-haiku-5-5").is_default);
     assert!(find(other).effort_levels.contains(&"high".to_owned()));
     assert!(
