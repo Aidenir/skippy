@@ -3,8 +3,8 @@
 use anyhow::{Context, Result};
 use rusqlite::params;
 use skipper_protocol::{
-    AnswerPlace, Attachment, Chat, ChatId, ChatStatus, CloseTask, Item, ItemContent, ProjectTask,
-    Sender, TaskId, TaskStatus,
+    AnswerPlace, AskedFirst, Attachment, Chat, ChatId, ChatStatus, CloseTask, Item, ItemContent,
+    ProjectTask, Sender, TaskId, TaskStatus,
 };
 
 use crate::brief::shorten;
@@ -105,6 +105,7 @@ impl Tx<'_> {
     /// Passes a message on to the agent that works on a task, or did.
     pub(crate) fn message_to_task(
         &self,
+        from: &ChatId,
         task: &ProjectTask,
         chat: Chat,
         text: &str,
@@ -112,8 +113,7 @@ impl Tx<'_> {
         wake: &mut Vec<ChatId>,
     ) -> Result<Told<String>> {
         let is_busy = matches!(chat.status, ChatStatus::Working | ChatStatus::NeedsYou);
-        let place = AnswerPlace::Chat(chat.id.clone());
-        if !is_busy && !self.may_start_automatic_work(&chat.agent_id, &place)? {
+        if !is_busy && !self.may_go_on(from, &chat)? {
             return Ok(Err(
                 "It was not sent, because the user's plan is used up. Tell the user. They can \
                  still write in the task's own chat themselves."
@@ -158,6 +158,18 @@ impl Tx<'_> {
             "Sent. The task's agent goes on with it."
         }
         .into()))
+    }
+
+    /// Whether a used-up plan allows more work in `chat`, which comes from another chat. That
+    /// one decides, as for new tasks, but a no in the chat itself also counts.
+    fn may_go_on(&self, from: &ChatId, chat: &Chat) -> Result<bool> {
+        let from = AnswerPlace::Chat(from.clone());
+        if !self.may_start_automatic_work(&chat.agent_id, &from)? {
+            return Ok(false);
+        }
+        let own = AnswerPlace::Chat(chat.id.clone());
+        Ok(self.may_start_automatic_work(&chat.agent_id, &own)?
+            || !self.is_refused_at(AskedFirst::PaidUsage, &own)?)
     }
 
     /// The newest messages of a task's chat, oldest first.

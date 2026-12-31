@@ -428,7 +428,14 @@ impl Tx<'_> {
                         .into()));
                 }
                 if let Some(chat) = self.task_chats(&task.id)?.pop() {
-                    return done(self.message_to_task(&task, chat, text, files, wake)?);
+                    return done(self.message_to_task(
+                        &caller.chat,
+                        &task,
+                        chat,
+                        text,
+                        files,
+                        wake,
+                    )?);
                 }
                 let task = self.extend_task(task, text, files)?;
                 let started = self.start_for_agent(caller, &task, drivers, dir, wake)?;
