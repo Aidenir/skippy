@@ -11,12 +11,12 @@ struct ChangesPanel: View {
     private var name: String { session.overview.name(of: changes.source) }
 
     /// Those whose lines are not on screen, because the file is closed or has changed since.
-    private var elsewhere: [ReviewComment] {
+    private var elsewhere: [LineComment] {
         changes.comments.filter { changes.line(for: $0) == nil }
     }
 
     /// The same for the one that is being written.
-    private var draftElsewhere: ReviewComment? {
+    private var draftElsewhere: LineComment? {
         changes.draft.flatMap { changes.line(for: $0) == nil ? $0 : nil }
     }
 
@@ -306,7 +306,7 @@ private struct LineRow: View {
 
 private struct CommentCard: View {
     let changes: CodeChanges
-    let comment: ReviewComment
+    let comment: LineComment
     let showsPath: Bool
 
     var body: some View {
@@ -325,7 +325,7 @@ private struct CommentCard: View {
 }
 
 private struct CommentPlace: View {
-    let comment: ReviewComment
+    let comment: LineComment
     let showsPath: Bool
 
     var body: some View {
@@ -337,7 +337,7 @@ private struct CommentPlace: View {
 
 private struct CommentEditor: View {
     let changes: CodeChanges
-    let draft: ReviewComment
+    let draft: LineComment
     let showsPath: Bool
     @FocusState private var isFocused: Bool
 

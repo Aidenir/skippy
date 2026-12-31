@@ -78,7 +78,7 @@ public struct DiffPart: Identifiable, Equatable, Sendable {
 }
 
 /// What the user says about some lines. It is only on this Mac until it is sent.
-public struct ReviewComment: Identifiable, Equatable, Sendable {
+public struct LineComment: Identifiable, Equatable, Sendable {
     public let id: UUID
     public let path: String
     public let lines: [DiffLine]
@@ -106,7 +106,7 @@ public struct ReviewComment: Identifiable, Equatable, Sendable {
 
     /// An ordinary message for the agent, with the lines, because their numbers can have
     /// changed by the time it reads this.
-    public static func message(_ comments: [ReviewComment], about name: String) -> String {
+    public static func message(_ comments: [LineComment], about name: String) -> String {
         let parts = comments.map { comment in
             var code = comment.lines.prefix(mostQuotedLines).map { line in
                 switch line.kind {
@@ -153,9 +153,9 @@ public final class CodeChanges {
     /// The files that show their lines.
     public private(set) var open: Set<String> = []
     private var contents: [String: Content] = [:]
-    public private(set) var comments: [ReviewComment] = []
+    public private(set) var comments: [LineComment] = []
     /// The one that is being written.
-    public var draft: ReviewComment?
+    public var draft: LineComment?
 
     /// An answer to an older question does not replace a newer one.
     @ObservationIgnored private var round = 0
@@ -240,7 +240,7 @@ public final class CodeChanges {
             if let start = lines.firstIndex(where: { $0.isSame(as: first) }),
                 let end = lines.firstIndex(of: line)
             {
-                self.draft = ReviewComment(
+                self.draft = LineComment(
                     id: draft.id, path: path,
                     lines: Array(lines[min(start, end)...max(start, end)]), text: draft.text)
                 return
@@ -248,7 +248,7 @@ public final class CodeChanges {
         }
         // What was typed for other lines is not lost.
         finishDraft()
-        draft = ReviewComment(path: path, lines: [line])
+        draft = LineComment(path: path, lines: [line])
     }
 
     /// Adds what was written to the comments. Without text, there is nothing to add.
@@ -259,18 +259,18 @@ public final class CodeChanges {
         if !done.text.isEmpty { comments.append(done) }
     }
 
-    public func edit(_ comment: ReviewComment) {
+    public func edit(_ comment: LineComment) {
         finishDraft()
         comments.removeAll { $0.id == comment.id }
         draft = comment
     }
 
-    public func remove(_ comment: ReviewComment) {
+    public func remove(_ comment: LineComment) {
         comments.removeAll { $0.id == comment.id }
     }
 
     /// The line that a comment is shown below, if that line is on screen and still the same.
-    public func line(for comment: ReviewComment) -> DiffLine? {
+    public func line(for comment: LineComment) -> DiffLine? {
         guard let last = comment.lines.last, open.contains(comment.path),
             case .parts(let parts) = content(of: comment.path)
         else { return nil }
@@ -281,7 +281,7 @@ public final class CodeChanges {
     public func send(to chatId: ChatId, about name: String) {
         finishDraft()
         guard !comments.isEmpty else { return }
-        session.sendMessage(ReviewComment.message(comments, about: name), to: chatId)
+        session.sendMessage(LineComment.message(comments, about: name), to: chatId)
         comments = []
     }
 }
