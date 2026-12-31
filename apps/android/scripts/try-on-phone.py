@@ -84,6 +84,7 @@ def main() -> None:
         shell("input keyevent KEYCODE_BACK")
         find("Folder on the server")
         tap("/", exact=False)
+        tap("Fake agent")
         picture("new-chat")
         tap("Start")
         find("is working", exact=False)
