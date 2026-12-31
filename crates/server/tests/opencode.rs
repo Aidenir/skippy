@@ -343,7 +343,7 @@ async fn a_task_in_a_project_uses_skippers_tools() {
             .system
             .lock()
             .unwrap()
-            .contains("The project is called")
+            .contains("The trip is called")
     );
 }
 
