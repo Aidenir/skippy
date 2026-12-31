@@ -49,15 +49,41 @@ pub struct Word {
 /// Every program that the command starts, in order, also those inside `$(...)`.
 /// Nothing if it cannot be taken apart.
 pub fn commands(text: &str) -> Option<Vec<Simple>> {
+    Some(parsed(text)?.found)
+}
+
+/// The same, but nothing if the shell also calculates or looks at a variable's value as
+/// code. Either can run what a variable or a quoted text holds.
+pub fn plain_commands(text: &str) -> Option<Vec<Simple>> {
+    let parser = parsed(text)?;
+    (!parser.evaluates).then_some(parser.found)
+}
+
+fn parsed(text: &str) -> Option<Parser> {
     let mut parser = Parser::new(text, 0, BTreeSet::new());
     parser.list(None)?;
     if parser.varying.is_empty() {
-        return Some(parser.found);
+        return Some(parser);
     }
     // Which of its values a variable has where is not worked out, so it has none.
     let mut parser = Parser::new(text, 0, parser.varying);
     parser.list(None)?;
-    Some(parser.found)
+    Some(parser)
+}
+
+/// Whether `${...}` with this in it gives no more than the variable's text or a part of it.
+/// `${a[b]}`, `${a:b}`, `${a@P}` and `${!a}` can run what the variables hold.
+fn is_plain_value(inside: &str) -> bool {
+    let is_name = |next: char| next.is_ascii_alphanumeric() || next == '_';
+    let name = inside.strip_prefix('#').unwrap_or(inside);
+    let rest = name.trim_start_matches(is_name);
+    if rest.len() == name.len() {
+        return ["", "@", "*", "?", "#", "$", "!", "-"].contains(&name);
+    }
+    let follows = [
+        ":-", ":+", ":?", ":=", "-", "+", "?", "=", "#", "%", "/", "^", ",",
+    ];
+    rest.is_empty() || follows.iter().any(|start| rest.starts_with(start))
 }
 
 const MAX_DEPTH: u32 = 20;
@@ -109,6 +135,8 @@ struct Parser {
     /// After `set -e`, a command that fails ends it all.
     stops_early: bool,
     follows_and: bool,
+    /// Whether it calculates, or takes what a variable holds as code.
+    evaluates: bool,
 }
 
 impl Parser {
@@ -135,6 +163,7 @@ impl Parser {
             last_chain: 0,
             stops_early: false,
             follows_and: false,
+            evaluates: false,
         }
     }
 
@@ -264,6 +293,7 @@ impl Parser {
                 }
                 '(' => {
                     self.at += 1;
+                    self.evaluates |= self.peek() == Some('(');
                     // `name()`, but not `list=()`
                     if self.peek() == Some(')')
                         && words.last().is_some_and(|word| !word.text.ends_with('='))
@@ -653,6 +683,7 @@ impl Parser {
             }
             let mut parser = Parser::new(&inner, self.depth, self.varying.clone());
             parser.list(None)?;
+            self.evaluates |= parser.evaluates;
             let mut found = parser.found;
             self.last_subshell += 1;
             let before = self.last_chain + 1;
@@ -679,6 +710,9 @@ impl Parser {
                     if !self.eat(')') {
                         return None;
                     }
+                    let inside = &self.rest[start..self.at];
+                    let is_number = |next: &char| !next.is_alphabetic() && !"_$`[".contains(*next);
+                    self.evaluates |= !inside.iter().all(is_number);
                     word.add(&unknown());
                     return Some(());
                 }
@@ -691,6 +725,7 @@ impl Parser {
                 let start = self.at;
                 self.skip_until('}')?;
                 let name: String = self.rest[start..self.at - 1].iter().collect();
+                self.evaluates |= !is_plain_value(&name);
                 word.add(&self.value(&name));
             }
             Some('\'') => {
@@ -723,9 +758,15 @@ impl Parser {
                 if name.is_empty() {
                     self.at += 1;
                 }
+                // Some shells take `$a[b]` as `${a[b]}`.
+                self.evaluates |= self.peek() == Some('[');
                 word.add(&self.value(&name));
             }
-            _ => word.text.push('$'),
+            next => {
+                // An old way to calculate.
+                self.evaluates |= next == Some('[');
+                word.text.push('$');
+            }
         }
         Some(())
     }
