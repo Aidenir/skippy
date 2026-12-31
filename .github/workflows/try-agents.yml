@@ -20,9 +20,17 @@ jobs:
       # The tests come right after the installation, when everything is slowest.
       - run: npm install --global @opencode/cli@2.7.0
       - run: |
-          failed=0
-          for round in 1 2 3; do
-            echo "Round $round"
-            RUST_LOG=error cargo test -p skipper-server --test opencode --locked -- --ignored || failed=1
-          done
-          exit $failed
+          program=$(ls target/debug/build/skipper-server/*/out/opencode-* | grep -v '\.d$' | head -1)
+          program="$PWD/$program"
+          cd crates/server
+          rounds() {
+            while [ $SECONDS -lt 900 ]; do
+              round=$((round + 1))
+              "$program" --ignored it_continues > "/tmp/run-$1-$round.log" 2>&1 || echo "Failed: $1-$round"
+            done
+          }
+          for worker in a b c d e f; do rounds "$worker" & done
+          wait
+          cat /tmp/run-*.log | grep -c 'test result: ok' || true
+          for log in $(grep -l panicked /tmp/run-*.log); do echo "== $log"; grep -v WARN "$log"; done
+          ! grep -q panicked /tmp/run-*.log

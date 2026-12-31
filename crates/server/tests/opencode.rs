@@ -295,12 +295,10 @@ async fn it_asks_the_user_questions() {
     assert_eq!(client.answer(answers).await, CommandOutcome::Done);
     client.until_idle(&chat).await;
     let seen: Value = serde_json::from_str(&model.seen.lock().unwrap()).unwrap();
-    let answers = seen["messages"].as_array().unwrap().last().unwrap();
-    let turns = &client.app.turns;
-    assert_eq!(
-        answers["content"][0]["type"], "tool_result",
-        "{seen:#} {turns:?}"
-    );
+    // OpenCode can add a note of its own after them, like one about tools that came late.
+    let mut messages = seen["messages"].as_array().unwrap().iter().rev();
+    let answers = messages.find(|message| message["role"] == "user").unwrap();
+    assert_eq!(answers["content"][0]["type"], "tool_result", "{seen:#}");
     let answers = answers.to_string();
     let is_there = |answer: &str| answers.contains(answer);
     assert!(is_there("Blue") && is_there("Red, Roof"), "{answers}");
@@ -467,8 +465,13 @@ async fn it_continues_after_its_process_is_killed() {
         ends(&client.app),
         [TurnEndReason::AgentLost, TurnEndReason::Finished]
     );
-    let said = &client.app.said()[1];
-    assert!(said.contains("You were interrupted"), "{said}");
+    let said = client.app.said();
+    assert!(
+        said[1].contains("You were interrupted"),
+        "{said:?} {:?} {}",
+        client.app.in_order(),
+        model.seen.lock().unwrap()
+    );
     assert!(model.seen.lock().unwrap().contains("count 100000"));
 }
 
