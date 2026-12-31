@@ -73,11 +73,20 @@ final class AppModel {
     var showsSidebar = true
     var showsChatSidebar = true
     var drafts: [ChatId: Draft] = [:]
+    /// Takes the keyboard as soon as it is on screen.
+    var newTerminal: TerminalId?
+    /// Kept while the app runs, so that nothing is lost when another chat is on screen.
+    @ObservationIgnored var files: [ChatId: ChatFiles] = [:]
+    /// The panel in each chat that the keyboard works in, named by its front tab.
+    var focusedPanels: [ChatId: PanelContent] = [:]
+    /// What was closed, with the layout it was in. The last one comes back first.
+    @ObservationIgnored var closedPanels: [ChatId: [ClosedPanel]] = [:]
     let preferences = Preferences()
 
     @ObservationIgnored private let file = ServerFile.standard
     @ObservationIgnored private var started = false
     @ObservationIgnored private var exampleId: UUID?
+    @ObservationIgnored private var exampleServer: FakeServer?
 
     var session: ServerSession? {
         sessions.first { $0.server.id == selectedServerId }
@@ -164,17 +173,34 @@ final class AppModel {
             AppAction(rawValue: name)?.run(in: self)
             if let page = SettingsPage(rawValue: name) { openSettings(page) }
         }
+        for argument in arguments where argument.hasPrefix("--file=") {
+            openFile(named: String(argument.dropFirst("--file=".count)))
+        }
+        if arguments.contains("--conflict") { await showConflict() }
+    }
+
+    /// Edits the file in front, while an agent changes it too.
+    private func showConflict() async {
+        try? await Task.sleep(for: .seconds(1))
+        guard let document = frontDocument else { return }
+        let text = document.text
+        await exampleServer?.change(
+            file: document.path, to: text.replacing("Math.min", with: "smallest"))
+        document.text = text.replacing("used", with: "spent")
+        await document.save()
     }
 
     private static let connect: TransportFactory = {
         try WebSocketTransport(address: $0, fingerprint: $1)
     }
 
-    private func add(_ server: SavedServer, connect: @escaping TransportFactory) {
+    @discardableResult
+    private func add(_ server: SavedServer, connect: @escaping TransportFactory) -> ServerSession {
         let session = ServerSession(server: server, connect: connect)
         sessions.append(session)
         if selectedServerId == nil { selectedServerId = server.id }
         session.start()
+        return session
     }
 
     func openSettings(_ page: SettingsPage) {
@@ -200,12 +226,17 @@ final class AppModel {
         let name = Host.current().localizedName ?? "Mac"
         var server = try await SkipperCore.pair(
             with: link, deviceName: name, connect: Self.connect)
-        // Pairing the same server again replaces the old key.
+        // Pairing the same server again replaces the old key. Its open files stay open.
+        let open = files.filter { $0.value.session.server.fingerprint == server.fingerprint }
         for session in sessions where session.server.fingerprint == server.fingerprint {
             server.name = session.server.name
             forget(session)
         }
-        add(server, connect: Self.connect)
+        let session = add(server, connect: Self.connect)
+        for (chatId, files) in open {
+            files.move(to: session)
+            self.files[chatId] = files
+        }
         selectedServerId = server.id
         pairing = nil
         save()
@@ -220,6 +251,7 @@ final class AppModel {
         do {
             let example = try await ExampleServer.make()
             exampleId = example.saved.id
+            exampleServer = example.server
             add(example.saved, connect: example.connect)
             selectedServerId = example.saved.id
             pairing = nil
@@ -251,6 +283,7 @@ final class AppModel {
     private func forget(_ session: ServerSession) {
         session.stop()
         sessions.removeAll { $0 === session }
+        files = files.filter { $0.value.session !== session }
         if session.server.id == exampleId { exampleId = nil }
         if selectedServerId == session.server.id {
             selectedServerId = sessions.first?.server.id
@@ -383,9 +416,15 @@ final class AppModel {
 @MainActor @Observable
 final class Preferences {
     private(set) var pinned: Set<ChatId>
+    private var layouts: [ChatId: PanelNode] = [:]
+    /// The path of the app that also opens files.
+    var editor: String? {
+        didSet { UserDefaults.standard.set(editor, forKey: "editor") }
+    }
 
     init() {
         pinned = Set(UserDefaults.standard.stringArray(forKey: "pinnedChats") ?? [])
+        editor = UserDefaults.standard.string(forKey: "editor")
     }
 
     func togglePin(_ id: ChatId) {
@@ -394,9 +433,21 @@ final class Preferences {
     }
 
     func layout(for id: ChatId) -> PanelNode {
-        guard let data = UserDefaults.standard.data(forKey: "layout-\(id)"),
-            let layout = try? JSONDecoder().decode(PanelNode.self, from: data)
+        if let layout = layouts[id] { return layout }
+        guard let data = UserDefaults.standard.data(forKey: "layout-\(id)")
         else { return .standard }
-        return layout
+        return PanelNode.restored(from: data)
+    }
+
+    /// While a line is dragged, there is nothing to save yet.
+    func setLayout(_ layout: PanelNode, for id: ChatId, isSaved: Bool = true) {
+        layouts[id] = layout
+        guard isSaved else { return }
+        let key = "layout-\(id)"
+        if layout == .standard {
+            UserDefaults.standard.removeObject(forKey: key)
+        } else if let data = try? JSONEncoder().encode(layout) {
+            UserDefaults.standard.set(data, forKey: key)
+        }
     }
 }

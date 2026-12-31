@@ -7,6 +7,9 @@ import SwiftUI
 /// Menus and shortcuts read this list, and so will the command palette.
 enum AppAction: String, CaseIterable, Identifiable {
     case newProject, newChat, newTask, rename, pin, archive, stopAgent
+    case newTerminal, showFiles, saveFile
+    case nextTab, nextPanel, movePanelLeft, movePanelRight, movePanelUp, movePanelDown
+    case widenPanel, narrowPanel, raisePanel, lowerPanel, closePanel, reopenPanel, resetPanels
     case showNeedsYou, toggleTasks, showAllProjects, showAllChats
     case toggleSidebar, toggleChatSidebar
     case connections, addServer, nextServer, openExample, removeServer
@@ -15,6 +18,7 @@ enum AppAction: String, CaseIterable, Identifiable {
     enum Menu: String, CaseIterable, Identifiable {
         case work = "Work"
         case view = "View"
+        case panel = "Panel"
         case server = "Server"
         case app = "Skipper"
 
@@ -25,7 +29,12 @@ enum AppAction: String, CaseIterable, Identifiable {
 
     var menu: Menu {
         switch self {
-        case .newProject, .newChat, .newTask, .rename, .pin, .archive, .stopAgent: .work
+        case .newProject, .newChat, .newTask, .rename, .pin, .archive, .stopAgent, .saveFile:
+            .work
+        case .newTerminal, .showFiles, .nextTab, .nextPanel, .movePanelLeft, .movePanelRight,
+            .movePanelUp, .movePanelDown, .widenPanel, .narrowPanel, .raisePanel, .lowerPanel,
+            .closePanel, .reopenPanel, .resetPanels:
+            .panel
         case .showNeedsYou, .toggleTasks, .showAllProjects, .showAllChats, .toggleSidebar,
             .toggleChatSidebar:
             .view
@@ -40,6 +49,21 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .newChat: KeyboardShortcut("n", modifiers: [.command, .shift])
         case .newTask: KeyboardShortcut("n", modifiers: [.command, .option])
         case .stopAgent: KeyboardShortcut(".")
+        case .newTerminal: KeyboardShortcut("`", modifiers: .control)
+        case .nextTab: KeyboardShortcut(.tab, modifiers: .control)
+        case .nextPanel: KeyboardShortcut("]", modifiers: [.command, .option])
+        case .movePanelLeft: KeyboardShortcut(.leftArrow, modifiers: [.command, .option, .control])
+        case .movePanelRight: KeyboardShortcut(.rightArrow, modifiers: [.command, .option, .control])
+        case .movePanelUp: KeyboardShortcut(.upArrow, modifiers: [.command, .option, .control])
+        case .movePanelDown: KeyboardShortcut(.downArrow, modifiers: [.command, .option, .control])
+        case .widenPanel: KeyboardShortcut("=", modifiers: [.command, .control])
+        case .narrowPanel: KeyboardShortcut("-", modifiers: [.command, .control])
+        case .raisePanel: KeyboardShortcut("=", modifiers: [.command, .option, .control])
+        case .lowerPanel: KeyboardShortcut("-", modifiers: [.command, .option, .control])
+        case .closePanel: KeyboardShortcut("w", modifiers: [.command, .shift])
+        case .reopenPanel: KeyboardShortcut("r", modifiers: [.command, .shift])
+        case .showFiles: KeyboardShortcut("e", modifiers: [.command, .shift])
+        case .saveFile: KeyboardShortcut("s")
         case .showNeedsYou: KeyboardShortcut("0")
         case .toggleTasks: KeyboardShortcut("t", modifiers: [.command, .shift])
         case .showAllProjects: KeyboardShortcut("p", modifiers: [.command, .shift])
@@ -47,7 +71,7 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .toggleSidebar: KeyboardShortcut("s", modifiers: [.command, .control])
         case .toggleChatSidebar: KeyboardShortcut("t", modifiers: [.command, .control])
         case .nextServer: KeyboardShortcut("`", modifiers: [.command, .control])
-        case .rename, .pin, .archive, .connections, .addServer, .openExample, .removeServer,
+        case .resetPanels, .rename, .pin, .archive, .connections, .addServer, .openExample, .removeServer,
             .checkForUpdates:
             nil
         }
@@ -62,6 +86,22 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .pin: "\(isPinned(in: model) ? "Unpin" : "Pin") \(kind(in: model))"
         case .archive: "Archive \(kind(in: model))…"
         case .stopAgent: "Stop Agent…"
+        case .newTerminal: "New Terminal"
+        case .nextTab: "Next Tab"
+        case .nextPanel: "Next Panel"
+        case .movePanelLeft: "Move Tab Left"
+        case .movePanelRight: "Move Tab Right"
+        case .movePanelUp: "Move Tab Up"
+        case .movePanelDown: "Move Tab Down"
+        case .widenPanel: "Make Panel Wider"
+        case .narrowPanel: "Make Panel Narrower"
+        case .raisePanel: "Make Panel Taller"
+        case .lowerPanel: "Make Panel Shorter"
+        case .closePanel: "Close Tab"
+        case .reopenPanel: "Reopen Closed Tab"
+        case .resetPanels: "Put Panels Back in Order"
+        case .showFiles: "Show Files"
+        case .saveFile: "Save File"
         case .showNeedsYou: "Show Needs You"
         case .toggleTasks: model.showsTasks ? "Show Project Chat" : "Show All Tasks"
         case .showAllProjects: "Show All Projects"
@@ -99,6 +139,13 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .pin: model.project.map { _ in isOnline } ?? (model.chat?.projectId == nil && model.chat != nil)
         case .toggleTasks: model.project != nil
         case .stopAgent: isOnline && model.canStop
+        case .newTerminal: isOnline && model.chat != nil
+        case .nextTab, .nextPanel, .movePanelLeft, .movePanelRight, .movePanelUp, .movePanelDown,
+            .widenPanel, .narrowPanel, .raisePanel, .lowerPanel, .closePanel, .reopenPanel,
+            .resetPanels:
+            model.canArrange(self)
+        case .showFiles: model.chat != nil
+        case .saveFile: isOnline && model.frontDocument?.isEdited == true
         case .nextServer: model.sessions.count > 1
         case .showNeedsYou, .showAllProjects, .showAllChats, .connections, .removeServer:
             model.session != nil
@@ -127,6 +174,13 @@ enum AppAction: String, CaseIterable, Identifiable {
                 model.confirmArchive(chat)
             }
         case .stopAgent: if let chat = model.chat { model.confirmStop(chat) }
+        case .newTerminal: if let chat = model.chat { model.openTerminal(beside: chat) }
+        case .nextTab, .nextPanel, .movePanelLeft, .movePanelRight, .movePanelUp, .movePanelDown,
+            .widenPanel, .narrowPanel, .raisePanel, .lowerPanel, .closePanel, .reopenPanel,
+            .resetPanels:
+            model.arrange(self)
+        case .showFiles: if let chat = model.chat { model.show(.files, in: chat) }
+        case .saveFile: if let document = model.frontDocument { model.saveFile(document) }
         case .showNeedsYou: model.destination = .needsYou
         case .toggleTasks:
             if let project = model.project {
@@ -227,6 +281,7 @@ struct ActionMenus: Commands {
         CommandGroup(after: .appInfo) { buttons(for: .app) }
         CommandGroup(replacing: .newItem) { buttons(for: .work) }
         CommandGroup(replacing: .sidebar) { buttons(for: .view) }
+        CommandMenu(AppAction.Menu.panel.rawValue) { buttons(for: .panel) }
         CommandMenu(AppAction.Menu.server.rawValue) { buttons(for: .server) }
     }
 
