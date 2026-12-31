@@ -3,9 +3,9 @@
 use anyhow::{Context, Result};
 use rusqlite::params;
 use skipper_protocol::{
-    AgentId, AutomaticWork, ChatId, CommandOutcome, ContinuedWork, Decision, DecisionAnswer,
-    DecisionId, DecisionKind, DecisionState, FailureReason, PausedWork, PlanLimit, PlanLimits,
-    QuestionOption, StartTask, TaskId, Timestamp,
+    AgentId, AnswerPlace, AskedFirst, AutomaticWork, ChatId, CommandOutcome, ContinuedWork,
+    Decision, DecisionAnswer, DecisionId, DecisionKind, DecisionState, FailureReason, PausedWork,
+    PlanLimit, PlanLimits, QuestionOption, StartTask, TaskId, Timestamp,
 };
 
 use crate::chats::{Affected, failed};
@@ -65,7 +65,8 @@ fn question(limits: &PlanLimits, pause: &PausedWork, name: &str, now: Timestamp)
         text: format!("Your {name} plan is used up. Go on with automatic work?"),
         details: Some(format!(
             "Skipper starts no new tasks or fixes with {name} until the limit resets. Work that \
-             is already running and your own messages go on."
+             is already running and your own messages go on, and so does work where you have \
+             allowed going past the limit."
         )),
         quote: None,
         options: vec![
@@ -82,13 +83,28 @@ fn question(limits: &PlanLimits, pause: &PausedWork, name: &str, now: Timestamp)
 
 impl Tx<'_> {
     /// Ask this before starting anything with an agent that the user did not just ask for.
-    pub fn may_start_automatic_work(&self, agent: &AgentId) -> Result<bool> {
-        Ok(match self.plan_limits_of(agent)? {
-            Some(saved) => !matches!(
-                work_under(&saved.automatic_work, &saved.limits, self.now),
-                AutomaticWork::Paused(_)
-            ),
-            None => true,
+    /// `place` is where the work comes from.
+    pub fn may_start_automatic_work(&self, agent: &AgentId, place: &AnswerPlace) -> Result<bool> {
+        let Some(saved) = self.plan_limits_of(agent)? else {
+            return Ok(true);
+        };
+        match work_under(&saved.automatic_work, &saved.limits, self.now) {
+            AutomaticWork::Paused(_) => self.is_allowed_at(AskedFirst::PaidUsage, place),
+            _ => Ok(true),
+        }
+    }
+
+    /// What the limits mean, given what the user allows everywhere. Permission for less than
+    /// that leaves the pause in place for the rest.
+    fn work_now(&self, before: &AutomaticWork, limits: &[PlanLimit]) -> Result<AutomaticWork> {
+        let work = work_under(before, limits, self.now);
+        let is_allowed = matches!(work, AutomaticWork::Paused(_))
+            && self.is_allowed_at(AskedFirst::PaidUsage, &AnswerPlace::Server)?;
+        // Not `Continued`, which would go on after the user has taken the permission back.
+        Ok(if is_allowed {
+            AutomaticWork::Allowed
+        } else {
+            work
         })
     }
 
@@ -99,7 +115,7 @@ impl Tx<'_> {
             Some(saved) => saved.automatic_work,
             None => AutomaticWork::Allowed,
         };
-        limits.automatic_work = work_under(&before, &limits.limits, self.now);
+        limits.automatic_work = self.work_now(&before, &limits.limits)?;
         self.put_plan_limits(&limits)?;
         match (&before, &limits.automatic_work) {
             (AutomaticWork::Paused(_), AutomaticWork::Paused(_)) => Ok(()),
@@ -129,9 +145,12 @@ impl Tx<'_> {
 
     /// Limits also reset between two readings.
     fn is_plan_outdated(&self) -> Result<bool> {
-        Ok(self.plan_limits()?.iter().any(|saved| {
-            work_under(&saved.automatic_work, &saved.limits, self.now) != saved.automatic_work
-        }))
+        for saved in self.plan_limits()? {
+            if self.work_now(&saved.automatic_work, &saved.limits)? != saved.automatic_work {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Whether `resume_work` has something to do.
@@ -202,10 +221,11 @@ impl Tx<'_> {
     }
 
     /// Starts the task by itself once automatic work goes on.
-    pub(crate) fn let_task_wait(&self, task: &TaskId) -> Result<()> {
+    pub(crate) fn let_task_wait(&self, task: &TaskId, asked_by: &ChatId) -> Result<()> {
         self.run(
-            "INSERT INTO waiting_tasks (task_id, at) VALUES (?1, ?2) ON CONFLICT DO NOTHING",
-            params![task.0, i64::try_from(self.now)?],
+            "INSERT INTO waiting_tasks (task_id, at, chat_id) VALUES (?1, ?2, ?3)
+             ON CONFLICT DO NOTHING",
+            params![task.0, i64::try_from(self.now)?, asked_by.0],
         )?;
         Ok(())
     }
@@ -229,8 +249,17 @@ impl Tx<'_> {
         for task in waiting {
             let project = self.project(&task.project_id)?;
             let project = project.context("the project is missing")?;
+            let asked_by: Option<String> = self.sql.query_row(
+                "SELECT chat_id FROM waiting_tasks WHERE task_id = ?1",
+                [&task.id.0],
+                |row| row.get(0),
+            )?;
+            let place = match asked_by {
+                Some(chat) => AnswerPlace::Chat(ChatId(chat)),
+                None => AnswerPlace::Task(task.id.clone()),
+            };
             if drivers.find(&project.agent_id).is_none()
-                || !self.may_start_automatic_work(&project.agent_id)?
+                || !self.may_start_automatic_work(&project.agent_id, &place)?
                 || self.has_enough_work(&project.id)?
             {
                 continue;
