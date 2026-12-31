@@ -170,6 +170,7 @@ fn question(
             text: reason.chars().take(MAX_REASON_CHARS).collect(),
             url: None,
         }),
+        quotes: Vec::new(),
         options: vec![option(YES, "Add it"), option(NO, "No")],
         project_id: Some(project.id.clone()),
         task_id,

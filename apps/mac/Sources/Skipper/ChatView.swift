@@ -18,9 +18,10 @@ struct ChatView: View {
                 let sidebar = ChatSidebar(
                     session: session, chat: chat, timeline: holder.timeline,
                     terminals: model.hiddenTerminals(of: chat))
+                let hasRoom = space.size.width >= Self.roomForBoth
                 let showsSidebar =
-                    model.showsChatSidebar && sidebar.hasContent
-                    && space.size.width >= Self.roomForBoth
+                    model.allowsDetails
+                    && (model.openedDetails.contains(chat.id) || sidebar.hasContent && hasRoom)
                 VStack(spacing: 0) {
                     MessagesView(session: session, chat: chat, holder: holder)
                     let pages = session.overview.webPages(beside: chat)
@@ -35,7 +36,27 @@ struct ChatView: View {
                         .padding(.bottom, 18)
                 }
                 .frame(maxWidth: .infinity)
-                if showsSidebar {
+                .overlay(alignment: .trailing) {
+                    // Asked for in a narrow panel, where it lies over the messages.
+                    if showsSidebar, !hasRoom {
+                        sidebar.frame(width: min(300, space.size.width))
+                            .overlay(alignment: .leading) {
+                                Rectangle().fill(Theme.line).frame(width: 1)
+                            }
+                    }
+                }
+                .onChange(of: showsSidebar, initial: true) {
+                    if showsSidebar {
+                        model.detailsOnScreen = chat.id
+                    } else if model.detailsOnScreen == chat.id {
+                        model.detailsOnScreen = nil
+                    }
+                }
+                .onChange(of: hasRoom) {
+                    // It must not cover the messages only because the panel became narrower.
+                    if !hasRoom { model.openedDetails.remove(chat.id) }
+                }
+                if showsSidebar, hasRoom {
                     Rectangle().fill(Theme.line).frame(width: 1)
                     sidebar.frame(width: 300)
                 }

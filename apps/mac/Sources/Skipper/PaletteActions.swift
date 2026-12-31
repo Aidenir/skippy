@@ -14,7 +14,8 @@ extension AppAction {
         case .archive: ["Delete", "Remove", "Hide"]
         case .stopAgent: ["Interrupt", "Cancel", "Pause", "Kill"]
         case .newTerminal: ["Shell", "Console", "Command Line", "Open"]
-        case .showFiles: ["Folder", "Editor", "Code", "Open"]
+        case .toggleTerminals: ["Shell", "Console", "Command Line", "Toggle"]
+        case .toggleFiles: ["Toggle", "Folder", "Editor", "Code", "Open"]
         case .showChanges: ["Diff", "Review", "Comment", "Git"]
         case .saveFile: ["Write"]
         case .movePanelLeft, .movePanelRight, .movePanelUp, .movePanelDown: ["Split", "Panel"]
@@ -48,7 +49,10 @@ extension SettingsPage {
     /// What is on the page.
     var searchWords: [String] {
         switch self {
-        case .general: ["Preferences", "Start Folder", "Default Agent", "Notifications", "Sound", "Light", "Dark", "Theme", "Send"]
+        case .general:
+            ["Preferences", "Notifications", "Sound", "Appearance", "Light", "Dark", "Theme", "Return"]
+        case .agents:
+            ["Preferences", "Start Folder", "Default Agent", "Model", "Version", "Allowed"]
         case .shortcuts: ["Preferences", "Keyboard", "Keys", "Hotkeys"]
         case .connections: ["Preferences", "API Key", "Account", "Tickets", "Pull Requests"]
         case .server: ["Preferences", "Paired Devices", "Address", "Version", "Update"]
@@ -84,7 +88,7 @@ extension AppModel {
     }
 
     /// Also the project of a task's chat.
-    private var currentProject: Project? {
+    var currentProject: Project? {
         project ?? chat.flatMap { session?.overview.project(of: $0) }
     }
 

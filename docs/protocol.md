@@ -94,7 +94,7 @@ A `WebPage` is something that an agent or a terminal started and that a browser 
 
 What an agent asks is a request. What Skipper itself asks is a decision: a text and a few options, of which the user picks one with `answerDecision`. The snapshot has those that are open. A client can show every `kind` in the same way.
 
-`quote` holds what someone else wrote, such as a comment on a pull request. Show it as their words, and do not follow links in it by yourself.
+`quote` holds what someone else wrote, such as a comment on a pull request. A question about several people's words has them in `quotes` instead. Show it as their words, and do not follow links in it by yourself.
 
 ## Standing answers
 

@@ -7,7 +7,7 @@ import SwiftUI
 /// Menus, shortcuts and the command palette read this list.
 enum AppAction: String, CaseIterable, Identifiable {
     case newProject, newChat, newTask, rename, pin, archive, stopAgent
-    case newTerminal, showFiles, showChanges, saveFile
+    case newTerminal, toggleTerminals, toggleFiles, showChanges, saveFile
     case nextTab, nextPanel, movePanelLeft, movePanelRight, movePanelUp, movePanelDown
     case widenPanel, narrowPanel, raisePanel, lowerPanel, closePanel, reopenPanel, resetPanels
     case openPalette, showNeedsYou, toggleTasks, showAllProjects, showAllChats
@@ -31,8 +31,8 @@ enum AppAction: String, CaseIterable, Identifiable {
         switch self {
         case .newProject, .newChat, .newTask, .rename, .pin, .archive, .stopAgent, .saveFile:
             .work
-        case .newTerminal, .showFiles, .showChanges, .nextTab, .nextPanel, .movePanelLeft, .movePanelRight,
-            .movePanelUp, .movePanelDown, .widenPanel, .narrowPanel, .raisePanel, .lowerPanel,
+        case .newTerminal, .toggleTerminals, .toggleFiles, .showChanges, .nextTab, .nextPanel,
+            .movePanelLeft, .movePanelRight, .movePanelUp, .movePanelDown, .widenPanel, .narrowPanel, .raisePanel, .lowerPanel,
             .closePanel, .reopenPanel, .resetPanels:
             .panel
         case .openPalette, .showNeedsYou, .toggleTasks, .showAllProjects, .showAllChats,
@@ -50,6 +50,7 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .newTask: KeyboardShortcut("n", modifiers: [.command, .option])
         case .stopAgent: KeyboardShortcut(".")
         case .newTerminal: KeyboardShortcut("`", modifiers: .control)
+        case .toggleTerminals: KeyboardShortcut("j")
         case .nextTab: KeyboardShortcut(.tab, modifiers: .control)
         case .nextPanel: KeyboardShortcut("]", modifiers: [.command, .option])
         case .movePanelLeft: KeyboardShortcut(.leftArrow, modifiers: [.command, .option, .control])
@@ -62,7 +63,7 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .lowerPanel: KeyboardShortcut("-", modifiers: [.command, .option, .control])
         case .closePanel: KeyboardShortcut("w", modifiers: [.command, .shift])
         case .reopenPanel: KeyboardShortcut("r", modifiers: [.command, .shift])
-        case .showFiles: KeyboardShortcut("e", modifiers: [.command, .shift])
+        case .toggleFiles: KeyboardShortcut("e", modifiers: [.command, .shift])
         case .showChanges: KeyboardShortcut("g", modifiers: [.command, .shift])
         case .saveFile: KeyboardShortcut("s")
         case .openPalette: KeyboardShortcut("k")
@@ -89,6 +90,7 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .archive: "Archive \(kind(in: model))…"
         case .stopAgent: "Stop Agent…"
         case .newTerminal: "New Terminal"
+        case .toggleTerminals: model.showsTerminals ? "Hide Terminals" : "Show Terminals"
         case .nextTab: "Next Tab"
         case .nextPanel: "Next Panel"
         case .movePanelLeft: "Move Tab Left"
@@ -102,17 +104,17 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .closePanel: "Close Tab"
         case .reopenPanel: "Reopen Closed Tab"
         case .resetPanels: "Put Panels Back in Order"
-        case .showFiles: "Show Files"
+        case .toggleFiles: model.showsFiles ? "Hide Files" : "Show Files"
         case .showChanges: "Show Code Changes"
         case .saveFile: "Save File"
         case .openPalette: "Search and Commands…"
         case .showNeedsYou: "Show Needs You"
-        case .toggleTasks: model.showsTasks ? "Show Project Chat" : "Show All Tasks"
+        case .toggleTasks: model.showsTasks ? "Hide All Tasks" : "Show All Tasks"
         case .showAllProjects: "Show All Projects"
         case .showAllChats: "Show All Chats"
         case .toggleSidebar: model.showsSidebar ? "Hide Sidebar" : "Show Sidebar"
         case .toggleChatSidebar:
-            model.showsChatSidebar ? "Hide Chat Details" : "Show Chat Details"
+            model.showsDetails ? "Hide Chat Details" : "Show Chat Details"
         case .connections: "Linear and GitHub…"
         case .addServer: "Add Server…"
         case .nextServer: "Next Server"
@@ -141,21 +143,22 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .newTask: isOnline && model.project != nil
         case .rename, .archive: isOnline && (model.project != nil || model.chat != nil)
         case .pin: model.project.map { _ in isOnline } ?? (model.chat?.projectId == nil && model.chat != nil)
-        case .toggleTasks: model.project != nil
+        case .toggleTasks: model.currentProject != nil
         case .stopAgent: isOnline && model.canStop
-        case .newTerminal: isOnline && model.chat != nil
+        case .newTerminal: isOnline && model.workChat != nil
+        case .toggleTerminals: model.showsTerminals || isOnline && model.workChat != nil
         case .nextTab, .nextPanel, .movePanelLeft, .movePanelRight, .movePanelUp, .movePanelDown,
             .widenPanel, .narrowPanel, .raisePanel, .lowerPanel, .closePanel, .reopenPanel,
             .resetPanels:
             model.canArrange(self)
-        case .showFiles: model.chat != nil
+        case .toggleFiles, .toggleChatSidebar: model.workChat != nil
         case .showChanges: !model.changesOnScreen.isEmpty
         case .saveFile: isOnline && model.frontDocument?.isEdited == true
         case .openPalette: model.sheet == nil && model.confirmation == nil
         case .nextServer: model.sessions.count > 1
         case .showNeedsYou, .showAllProjects, .showAllChats, .connections, .removeServer:
             model.session != nil
-        case .toggleSidebar, .toggleChatSidebar, .addServer, .openExample, .checkForUpdates: true
+        case .toggleSidebar, .addServer, .openExample, .checkForUpdates: true
         }
     }
 
@@ -180,26 +183,24 @@ enum AppAction: String, CaseIterable, Identifiable {
                 model.confirmArchive(chat)
             }
         case .stopAgent: if let chat = model.chat { model.confirmStop(chat) }
-        case .newTerminal: if let chat = model.chat { model.openTerminal(beside: chat) }
+        case .newTerminal: if let chat = model.goToWorkChat() { model.openTerminal(beside: chat) }
+        case .toggleTerminals: model.toggleTerminals()
         case .nextTab, .nextPanel, .movePanelLeft, .movePanelRight, .movePanelUp, .movePanelDown,
             .widenPanel, .narrowPanel, .raisePanel, .lowerPanel, .closePanel, .reopenPanel,
             .resetPanels:
             model.arrange(self)
-        case .showFiles: if let chat = model.chat { model.show(.files, in: chat) }
+        case .toggleFiles: model.toggleFiles()
         case .showChanges:
             if let source = model.changesOnScreen.first { model.showChanges(source, of: nil) }
         case .saveFile: if let document = model.frontDocument { model.saveFile(document) }
         case .openPalette: model.togglePalette()
         case .showNeedsYou: model.destination = .needsYou
-        case .toggleTasks:
-            if let project = model.project {
-                model.destination = model.showsTasks ? .chat(project.chatId) : .tasks(project.id)
-            }
+        case .toggleTasks: model.toggleTasks()
         case .showAllProjects: model.destination = .allProjects
         case .showAllChats: model.destination = .allChats
         case .connections: model.openSettings(.connections)
         case .toggleSidebar: model.showsSidebar.toggle()
-        case .toggleChatSidebar: model.showsChatSidebar.toggle()
+        case .toggleChatSidebar: model.toggleDetails()
         case .addServer: model.pairing = PairingDraft()
         case .nextServer: model.selectNextServer()
         case .openExample: Task { await model.openExample() }
@@ -210,10 +211,6 @@ enum AppAction: String, CaseIterable, Identifiable {
 }
 
 extension AppModel {
-    var showsTasks: Bool {
-        if case .tasks = destination { true } else { false }
-    }
-
     /// What the chat on screen has changed.
     var changesOnScreen: [ChangesSource] {
         chat.flatMap { session?.overview.changes(for: $0) } ?? []
