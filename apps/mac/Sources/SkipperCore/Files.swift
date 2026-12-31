@@ -11,7 +11,7 @@ public final class ChatFiles {
     private var contents: [String: FolderState] = [:]
     private var openFolders: Set<String> = [""]
 
-    @ObservationIgnored public let session: ServerSession
+    @ObservationIgnored public private(set) var session: ServerSession
     @ObservationIgnored private let place: FilesPlace
 
     enum FolderState: Equatable {
@@ -40,6 +40,12 @@ public final class ChatFiles {
         self.session = session
         folder = chat.folder
         place = .chat(chat.id)
+    }
+
+    /// Goes on with a new connection to the same server, with what the user typed.
+    public func move(to session: ServerSession) {
+        self.session = session
+        for document in documents.values { document.session = session }
     }
 
     // MARK: Open files
@@ -156,7 +162,7 @@ public final class OpenFile {
     /// What was last read or saved.
     private var saved: TextFile?
     @ObservationIgnored private let place: FilesPlace
-    @ObservationIgnored private let session: ServerSession
+    @ObservationIgnored fileprivate var session: ServerSession
 
     init(path: String, place: FilesPlace, session: ServerSession) {
         self.path = path

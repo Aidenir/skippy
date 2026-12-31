@@ -10,13 +10,18 @@ private struct TimedOut: Error {}
 @MainActor @Suite struct EditorTests {
     private let path = "src/orders.ts"
 
-    private func open() async throws -> (ChatFiles, FakeServer) {
-        let example = try await ExampleServer.make(pace: .milliseconds(1))
+    private func connect(to example: ExampleServer) async throws -> ServerSession {
         let session = ServerSession(server: example.saved, connect: example.connect)
         session.start()
         for _ in 0..<1000 where session.status != .online {
             try await Task.sleep(for: .milliseconds(5))
         }
+        return session
+    }
+
+    private func open() async throws -> (ChatFiles, FakeServer) {
+        let example = try await ExampleServer.make(pace: .milliseconds(1))
+        let session = try await connect(to: example)
         guard let chat = session.overview.chatsByActivity.first else { throw TimedOut() }
         return (ChatFiles(session: session, chat: chat), example.server)
     }
@@ -37,6 +42,26 @@ private struct TimedOut: Error {}
         #expect(files.rows?.contains { $0.path == "src/new.ts" } == true)
         await files.toggle("src")
         #expect(files.rows?.count == 4)
+    }
+
+    @Test func whatWasTypedSurvivesPairingAgain() async throws {
+        let example = try await ExampleServer.make(pace: .milliseconds(1))
+        let old = try await connect(to: example)
+        let chat = try #require(old.overview.chatsByActivity.first)
+        let files = ChatFiles(session: old, chat: chat)
+        let document = files.document(path)
+        await document.reload()
+        document.text += "// mine\n"
+        old.stop()
+
+        let new = try await connect(to: example)
+        defer { new.stop() }
+        files.move(to: new)
+        #expect(files.document(path) === document)
+        #expect(document.isEdited)
+        await document.save()
+        #expect(!document.isEdited)
+        #expect(await example.server.files.texts[path]?.hasSuffix("// mine\n") == true)
     }
 
     @Test func aFileIsEditedAndSaved() async throws {
