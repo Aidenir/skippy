@@ -1,6 +1,7 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 /** The app has the version of everything else in the repository. */
@@ -9,7 +10,9 @@ val release = Regex("^version = \"(\\d+)\\.(\\d+)\\.(\\d+)\"", RegexOption.MULTI
 
 android {
     namespace = "skipper.app"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
 
     defaultConfig {
         applicationId = "io.github.aidenir.skipper"

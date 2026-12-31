@@ -129,7 +129,7 @@ fun Composer(chat: Chat, prompt: String, onSend: () -> Unit) {
 private fun RoundButton(
     icon: ImageVector, label: String, isMain: Boolean, enabled: Boolean = true, onClick: () -> Unit,
 ) = Box(
-    Modifier.size(48.dp).clip(CircleShape).clickable(enabled, label, Role.Button, onClick)
+    Modifier.size(48.dp).clip(CircleShape).clickable(enabled, label, Role.Button, onClick = onClick)
         .alpha(if (enabled) 1f else 0.4f),
     Alignment.Center,
 ) {
