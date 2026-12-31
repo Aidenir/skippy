@@ -37,6 +37,41 @@ struct TrustCard: View {
     }
 }
 
+/// Finished work that is only on the server, so Skipper did not clean it up.
+struct KeptWorkCard: View {
+    let worktree: Worktree
+    let kept: KeptWorktree
+    @Environment(AppModel.self) private var model
+
+    private var task: ProjectTask? {
+        worktree.taskId.flatMap { model.session?.overview.tasks[$0] }
+    }
+
+    var body: some View {
+        CardBox {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                StatusIcon(mark: .needsYou, size: 16)
+                    .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 3 }
+                Text("“\(task?.title ?? worktree.branch)” is over, but not all of it was pushed")
+                    .font(.system(size: 14, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(kept.message)
+                .font(.system(size: 13)).foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(worktree.folder)
+                .font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.muted)
+                .textSelection(.enabled)
+            Text("Skipper looks again every few minutes, and removes the folder once it is pushed.")
+                .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            if let task {
+                Button("Open the task") { model.open(task) }.buttonStyle(PrimaryButton())
+            }
+        }
+    }
+}
+
 /// A pull request, what keeps it from being merged, and the button that merges it.
 struct PullRequestCard: View {
     let pullRequest: PullRequest
@@ -69,6 +104,13 @@ struct PullRequestCard: View {
                 }
                 ForEach(pullRequest.reasonsToWait.dropFirst(), id: \.self) {
                     Text($0.asSentence).foregroundStyle(Theme.muted)
+                }
+                if let fix = pullRequest.fix, pullRequest.isOpen {
+                    HStack(spacing: 6) {
+                        if fix.state == .working { StatusIcon(mark: .working, size: 12) }
+                        Text(fix.summary)
+                    }
+                    .foregroundStyle(fix.state == .needsYou ? Theme.blue : Theme.muted)
                 }
                 if let checks = pullRequest.details?.checksSummary, pullRequest.isOpen {
                     Text(checks).foregroundStyle(Theme.muted)

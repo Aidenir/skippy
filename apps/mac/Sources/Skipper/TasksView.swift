@@ -17,6 +17,7 @@ struct TasksView: View {
                 heading
                 tasks
                 repositories
+                automatic
                 allowed
             }
             .padding(24)
@@ -75,6 +76,26 @@ struct TasksView: View {
             .background(Theme.card, in: .rect(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line))
         }
+    }
+
+    private var automatic: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Toggle(
+                "Fix failing checks and review comments without being asked",
+                isOn: Binding {
+                    project.automaticFixes
+                } set: { isOn in
+                    model.perform(
+                        .editProject(
+                            EditProject(
+                                projectId: project.id, title: nil, agentId: nil, pinned: nil,
+                                archived: nil, automaticFixes: isOn)))
+                }
+            )
+            Text("Skipper asks you when three attempts in a row did not help.")
+                .font(.system(size: 12)).foregroundStyle(Theme.muted)
+        }
+        .disabled(session.status != .online)
     }
 
     @ViewBuilder private var allowed: some View {

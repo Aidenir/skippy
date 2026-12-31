@@ -431,11 +431,10 @@ async fn much_output_and_much_input_arrive_whole() {
 #[tokio::test]
 async fn programs_set_the_title_and_get_answers() {
     let (_server, _, mut client, mut view) = start().await;
-    for number in 0..50 {
-        let title = format!("printf '\\033]0;step {number}\\007'\r");
-        view.write(&mut client, &title).await;
-    }
     let start = client.app.cursor.as_ref().unwrap().seq;
+    // One command, because macOS loses commands when many are typed ahead of the shell.
+    let titles = "for n in $(seq 0 49); do printf '\\033]0;step %d\\007' $n; done\r";
+    view.write(&mut client, titles).await;
     client
         .until(|app| app.terminals[&view.terminal].title == "step 49")
         .await;
@@ -453,6 +452,22 @@ async fn programs_set_the_title_and_get_answers() {
         text.contains("[") && text.contains("033   [   1   ;   1   R")
     })
     .await;
+}
+
+#[tokio::test]
+async fn a_large_paste_arrives_whole() {
+    let (server, _, mut client, mut view) = start().await;
+    let text: String = (0..20_000).map(|number| format!("{number}\n")).collect();
+    let command = format!(
+        "clear; stty raw -echo; echo rea''dy; head -c {} > pasted; stty sane; echo do''ne\r",
+        text.len()
+    );
+    view.write(&mut client, &command).await;
+    view.until(&mut client, |text| text.contains("ready")).await;
+    view.write(&mut client, &text).await;
+    view.until(&mut client, |text| text.contains("done")).await;
+    let pasted = std::fs::read_to_string(Path::new(&server.folder()).join("pasted")).unwrap();
+    assert!(pasted == text, "{} of {} bytes", pasted.len(), text.len());
 }
 
 #[tokio::test]

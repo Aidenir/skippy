@@ -52,6 +52,8 @@ public final class ServerSession {
     public private(set) var overview = Overview()
     public private(set) var outgoing: [OutgoingMessage] = []
 
+    /// Hears about news as it happens, and not about what was missed while offline.
+    @ObservationIgnored public var onNews: ((News) -> Void)?
     @ObservationIgnored private let connect: TransportFactory
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var pause: Task<Void, Never>?
@@ -206,7 +208,9 @@ public final class ServerSession {
     private func apply(_ event: Event) {
         guard let cursor, event.seq > cursor.seq else { return }
         self.cursor = Cursor(logId: cursor.logId, seq: event.seq)
+        let news = status == .online ? overview.news(in: event.change) : nil
         overview.apply(event.change)
+        if let news { onNews?(news) }
         switch event.change {
         case .turn(let turn): timelines[turn.chatId]?.timeline?.update(turn)
         case .request(let request): timelines[request.chatId]?.timeline?.update(request)

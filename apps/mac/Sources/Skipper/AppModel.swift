@@ -86,6 +86,7 @@ final class AppModel {
     @ObservationIgnored var closedPanels: [ChatId: [ClosedPanel]] = [:]
     let preferences = Preferences()
 
+    @ObservationIgnored let notifications = Notifications()
     @ObservationIgnored private let file = ServerFile.standard
     @ObservationIgnored private var started = false
     @ObservationIgnored private var exampleId: UUID?
@@ -140,6 +141,7 @@ final class AppModel {
         // The settings window does not take this from its view.
         NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
         reconnectOnWake()
+        notifications.start(in: self)
         if arguments.contains("--example") {
             await openExample()
             if arguments.contains("--pairing") { pairing = PairingDraft() }
@@ -203,7 +205,12 @@ final class AppModel {
     @discardableResult
     private func add(_ server: SavedServer, connect: @escaping TransportFactory) -> ServerSession {
         let session = ServerSession(server: server, connect: connect)
+        session.onNews = { [weak self, weak session] news in
+            guard let self, let session else { return }
+            notifications.show(news, from: session)
+        }
         sessions.append(session)
+        if server.id != exampleId, preferences.notifies { notifications.askForPermission() }
         if selectedServerId == nil { selectedServerId = server.id }
         session.start()
         return session
@@ -422,6 +429,12 @@ final class AppModel {
 @MainActor @Observable
 final class Preferences {
     private(set) var pinned: Set<ChatId>
+    var notifies: Bool {
+        didSet { UserDefaults.standard.set(notifies, forKey: "notifies") }
+    }
+    var playsSound: Bool {
+        didSet { UserDefaults.standard.set(playsSound, forKey: "playsSound") }
+    }
     private var layouts: [ChatId: PanelNode] = [:]
     /// The path of the app that also opens files.
     var editor: String? {
@@ -429,6 +442,8 @@ final class Preferences {
     }
 
     init() {
+        notifies = UserDefaults.standard.object(forKey: "notifies") as? Bool ?? true
+        playsSound = UserDefaults.standard.object(forKey: "playsSound") as? Bool ?? true
         pinned = Set(UserDefaults.standard.stringArray(forKey: "pinnedChats") ?? [])
         editor = UserDefaults.standard.string(forKey: "editor")
     }
