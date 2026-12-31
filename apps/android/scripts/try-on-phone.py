@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ElementTree
+from collections.abc import Callable
 from pathlib import Path
 
 APP = "io.github.aidenir.skipper.debug"
@@ -20,7 +21,10 @@ pictures.mkdir(parents=True, exist_ok=True)
 
 
 def adb(*arguments: str) -> str:
-    return subprocess.run(["adb", *arguments], check=True, capture_output=True, text=True).stdout
+    result = subprocess.run(["adb", *arguments], capture_output=True, text=True)
+    if result.returncode != 0:
+        sys.exit(f"adb {' '.join(arguments)} failed: {result.stdout}{result.stderr}")
+    return result.stdout
 
 
 def shell(command: str) -> str:
@@ -68,6 +72,21 @@ def wait_for_focus() -> None:
     sys.exit("No field has the focus.")
 
 
+def type_line(text: str) -> None:
+    escaped = re.sub(r"([;>'\"&|])", r"\\\1", text).replace(" ", "%s")
+    shell(f"input text {escaped}")
+    shell("input keyevent KEYCODE_ENTER")
+
+
+def wait_until(is_done: Callable[[], bool], problem: str) -> None:
+    end = time.monotonic() + 20
+    while not is_done():
+        if time.monotonic() > end:
+            picture("failed")
+            sys.exit(problem)
+        time.sleep(1)
+
+
 def main() -> None:
     folder = tempfile.mkdtemp(prefix="skipper-")
     program = [str(programs / "skipper-server"), "--data-dir", folder]
@@ -113,7 +132,29 @@ def main() -> None:
         time.sleep(2)
         picture("notification")
         shell("cmd statusbar collapse")
-        print("The app paired, ran a chat and told that the agent was done.")
+
+        # A terminal. What is typed shows on the server's side, and Ctrl comes from the app's own key.
+        shell(f"am start -W -n {APP}/skipper.app.MainActivity")
+        tap("More")
+        tap("Terminals")
+        tap("New terminal")
+        find("Escape")
+        time.sleep(3)
+        proof = Path(folder) / "typed"
+        type_line(f"echo typed on a phone; echo yes > {proof}")
+        wait_until(lambda: proof.exists(), "What was typed did not reach the shell.")
+        type_line(f"sleep 600; rm {proof}")
+        time.sleep(2)
+        tap("Control")
+        shell("input text c")
+        time.sleep(2)
+        type_line(f"echo again >> {proof}")
+        wait_until(lambda: "again" in proof.read_text(), "Ctrl+C did not stop the command.")
+        time.sleep(1)
+        picture("terminal")
+        type_line("true; exit")
+        find("New terminal")
+        print("The app paired, ran a chat, told that the agent was done, and used a terminal.")
     finally:
         print(shell("logcat -d -s AndroidRuntime:E skipper:V")[-6000:])
         server.terminate()

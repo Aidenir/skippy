@@ -178,10 +178,11 @@ fun ListRow(
 fun Field(
     text: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier, minLines: Int = 1,
     maxLines: Int = 1, boxed: Boolean = true, options: KeyboardOptions = KeyboardOptions.Default,
+    /** Only for what has to know about the cursor. It starts with [text]. */
+    state: TextFieldState = remember { TextFieldState(text) },
 ) {
     val box = if (!boxed) Modifier else Modifier.border(1.dp, palette.strongLine, RoundedCornerShape(14.dp))
         .padding(PaddingValues(16.dp, 14.dp))
-    val state = remember { TextFieldState(text) }
     val known by rememberUpdatedState(text)
     val report by rememberUpdatedState(onChange)
     var last by remember { mutableStateOf(text) }

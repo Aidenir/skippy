@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
@@ -47,6 +48,13 @@ import skipper.protocol.*
 fun LinkText(text: String, color: Color = palette.blue, onClick: () -> Unit) = Box(
     Modifier.clickable(role = Role.Button, onClick = onClick).heightIn(min = 32.dp), Alignment.CenterStart,
 ) { Words(text, color = color, size = 14.sp, maxLines = 2) }
+
+/** Words at the top of a page that do something with it. */
+@Composable
+fun PageAction(text: String, onClick: () -> Unit) = Box(
+    Modifier.clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 16.dp),
+    Alignment.Center,
+) { Words(text, color = palette.blue, size = 15.sp, maxLines = 1) }
 
 /** Text that comes from a server, so only links to web pages open. */
 @Composable

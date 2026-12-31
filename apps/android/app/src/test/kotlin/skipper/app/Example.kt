@@ -2,6 +2,7 @@ package skipper.app
 
 import kotlinx.coroutines.channels.Channel
 import skipper.core.DeviceKey
+import skipper.core.Incoming
 import skipper.core.SavedServer
 import skipper.core.Transport
 import skipper.protocol.*
@@ -31,10 +32,10 @@ class Example {
     private val snapshot by lazy { makeSnapshot() }
 
     private inner class Connection(private val fingerprint: String) : Transport {
-        private val answers = Channel<String>(Channel.UNLIMITED)
+        private val answers = Channel<Incoming>(Channel.UNLIMITED)
 
         fun answer(message: ServerMessage) {
-            answers.trySend(protocolJson.encodeToString(ServerMessage.serializer(), message))
+            answers.trySend(Incoming.Text(protocolJson.encodeToString(ServerMessage.serializer(), message)))
         }
 
         override suspend fun open(): String {
@@ -59,6 +60,7 @@ class Example {
             }
         }
 
+        override fun send(bytes: ByteArray) = error("The app sent bytes")
         override suspend fun receive() = answers.receive()
         override fun close() = Unit
     }
@@ -78,6 +80,7 @@ class Example {
                 change(Change.Item(item))
                 return CommandOutcome.MessageSaved(MessageSaved(item.id))
             }
+            is Command.SaveFile -> return CommandOutcome.FileSaved(FileSaved("2"))
             else -> Unit
         }
         return CommandOutcome.Done
@@ -95,7 +98,9 @@ class Example {
                 listOf(
                     Model("large", "Large", "For the hardest work", listOf("low", "medium", "high"), "high", true, true),
                     Model("small", "Small", "Quick and cheap", listOf("low", "high"), "low", false)),
-                emptyList()))
+                listOf(
+                    AgentCommand("review", "Looks for mistakes in the changes", "[file]"),
+                    AgentCommand("compact", "Makes room in the memory"))))
         is Query.ChangedFiles -> QueryOutcome.ChangedFiles(
             ChangedFiles(
                 listOf(
@@ -118,6 +123,14 @@ class Example {
         is Query.FindTickets -> QueryOutcome.Tickets(Tickets(tickets.filter { it.state.kind == TicketStateKind.Unstarted }))
         is Query.FindFolders ->
             QueryOutcome.Folders(Folders(listOf(Folder("/work/shop", true), Folder("/work/emails", true))))
+        is Query.ListFolder -> QueryOutcome.Folder(
+            FolderContents(
+                if (query.data.path.isEmpty()) listOf(FolderEntry("src", true), FolderEntry("README.md", false))
+                else listOf(FolderEntry("total.ts", false)), false))
+        is Query.ReadFile -> QueryOutcome.File(
+            FileContent.Text(TextFile("export function total(order: Order) {\n  return sum(order.lines)\n}\n", "1")))
+        is Query.FindFiles -> QueryOutcome.Files(
+            FoundFiles(listOf(FoundFile("src/orders", true), FoundFile("src/orders/total.ts", false))))
         else -> QueryOutcome.Failed(Failure(FailureReason.Unsupported, "Not in the example"))
     }
 
@@ -256,7 +269,10 @@ class Example {
             pullRequests = listOf(
                 pullRequest(31, tasks[0], failed = false), pullRequest(32, tasks[1], failed = true, fix = fix),
                 pullRequest(30, tasks[4], failed = false, state = PullRequestState.Merged)),
-            worktrees = emptyList(), terminals = emptyList(),
+            worktrees = emptyList(), terminals = listOf(
+                Terminal("dev", "gift", null, "pnpm dev", "/work", 80u, 24u, TerminalState.Running, now - hour),
+                Terminal(
+                    "tests", "gift", null, "", "/work/shop", 80u, 24u, TerminalState.Exited(TerminalExit(1)), now)),
             planLimits = listOf(
                 PlanLimits(
                     "claude", listOf(
@@ -266,7 +282,10 @@ class Example {
                     "codex", listOf(limit(PlanLimitKind.Weekly, 31.0, 110.5, 168u)), false, AutomaticWork.Allowed, now)),
             webPages = listOf(WebPage("page", "gift", null, "gift-chat", null, 3000u, false, true)),
             services = listOf(Service(ServiceId.Linear, ServiceState.Connected, "you@example.com")),
-            standingAnswers = emptyList(),
+            standingAnswers = listOf(
+                StandingAnswer(
+                    "merge", AskedFirst.Merge, AnswerPlace.Project("gift"), true,
+                    UsersWords("gift-chat", "item", "You can merge these yourself"), now)),
             settings = ServerSettings("/work", listOf("/work", "/clients"), agentDefaults = emptyList()))
     }
 }

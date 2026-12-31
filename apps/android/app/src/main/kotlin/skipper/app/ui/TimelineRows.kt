@@ -68,10 +68,7 @@ fun TimelineRowView(row: TimelineRow) {
         is TimelineRow.Notice -> Small(
             row.notice.text, color = if (row.notice.level == NoticeLevel.Error) palette.red else palette.muted)
         is TimelineRow.AgentSwitch -> AgentSwitchView(row.change)
-        is TimelineRow.StandingAnswer -> {
-            val summary = row.note.answer.summary
-            Small(if (row.note.removed) "No longer holds: $summary" else "From now on: $summary")
-        }
+        is TimelineRow.StandingAnswer -> StandingAnswerNotice(row.note)
         is TimelineRow.Answered -> AnsweredView(row.request, row.answer)
         is TimelineRow.Stopped -> Small(listOfNotNull(reason(row.end), row.end.message).joinToString(" "))
     }

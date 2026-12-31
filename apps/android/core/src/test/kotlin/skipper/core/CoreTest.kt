@@ -60,6 +60,31 @@ class CoreTest {
         assertEquals(listOf(MarkdownBlock.Code("unfinished")), markdownBlocks("```\nunfinished"))
     }
 
+    @Test fun wordsWithAMarkCanBeCompleted() {
+        fun find(text: String) = Completion.find(text, text.length)
+        assertEquals(Completion(Completion.Kind.File, "src/or", 8, 15), find("Look at @src/or"))
+        assertEquals(Completion(Completion.Kind.Command, "rev", 0, 4), find("/rev"))
+        for (text in listOf("/usr/bin", "Then /rev", "me@example.com", "@done ", "")) assertNull(find(text))
+        assertEquals(Completion(Completion.Kind.File, "or", 4, 7), Completion.find("See @or now", 7))
+        assertNull(Completion.find("See @old.kt", 6))
+
+        val commands = listOf("preview", "review", "commit").map { AgentCommand(it, "") }
+        val found = AgentOptions(emptyList(), commands).commands("Rev")
+        assertEquals(listOf("review", "preview"), found.map { it.name })
+    }
+
+    @Test fun lastingAnswersShowWhereTheyCount() {
+        val task = StandingAnswer("a", AskedFirst.Merge, AnswerPlace.Task("task"), true, null, 1u)
+        val everywhere = StandingAnswer("b", AskedFirst.PaidUsage, AnswerPlace.Server, false, null, 2u)
+        val overview = Overview(tasks = mapOf("task" to ProjectTask(
+            "task", "p", title = "Task", description = "", status = TaskStatus.Working, createdAt = 0u, updatedAt = 0u)))
+            .applying(Change.StandingAnswer(task)).applying(Change.StandingAnswer(everywhere))
+        assertEquals(listOf(task), overview.standingAnswers("p"))
+        assertEquals(listOf(everywhere), overview.otherStandingAnswers)
+        val removed = overview.applying(Change.StandingAnswerRemoved(StandingAnswerRemoved("a")))
+        assertTrue(removed.standingAnswers("p").isEmpty())
+    }
+
     @Test fun olderServersHaveOneStartFolder() {
         val old = ServerSettings("/a", agentDefaults = emptyList())
         assertEquals(listOf("/a"), old.foldersToStartIn)
@@ -118,4 +143,27 @@ class CoreTest {
     @Test fun durations() = assertEquals(
         listOf("5m", "1h 24m", "2d 1h", "0m"),
         listOf(5L, 84, 2940, -3).map { shortDuration(it * 60_000) })
+
+    @Test fun aTerminalFrameStaysTheSame() {
+        val output = TerminalFrame.Output(0x01020304u, 5uL, true, byteArrayOf(27, 91))
+        assertEquals(listOf<Byte>(2, 1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 5, 27, 91), output.encoded().toList())
+        val read = TerminalFrame.parse(output.encoded()) as TerminalFrame.Output
+        assertEquals(output.channel to output.position, read.channel to read.position)
+        assertTrue(read.reset)
+        assertEquals(output.bytes.toList(), read.bytes.toList())
+        assertEquals(
+            listOf<Byte>(3, 0, 0, 0, 7, 97), TerminalFrame.Input(7u, byteArrayOf(97)).encoded().toList())
+        assertNull(TerminalFrame.parse(byteArrayOf(1, 0, 0, 0, 1, 0)))
+        assertNull(TerminalFrame.parse(byteArrayOf(9, 0, 0, 0, 1)))
+    }
+
+    @Test fun onlyTheServerAnswersPrograms() {
+        val answers = listOf(
+            "\u001b[12;40R", "\u001b[?1;2c", "\u001b[>0;100;0c", "\u001b[0n", "\u001b[?2004;1\$y", "\u001b[?0u",
+            "\u001b[8;24;80t", "\u001b]11;rgb:1c1c/1919/1717\u001b\\", "\u001bP1\$r0m\u001b\\", "\u001b[0n\u001b[1;1R")
+        for (answer in answers) assertTrue(isTerminalAnswer(answer.toByteArray()), answer.drop(1))
+        val keys = listOf(
+            "a", "\r", "\u001b", "\u001b[A", "\u001bOA", "\u001b[1;5C", "\u001b[3~", "\u0003", "\u001b[200~hi\u001b[201~", "é")
+        for (key in keys) assertFalse(isTerminalAnswer(key.toByteArray()), key.drop(1))
+    }
 }

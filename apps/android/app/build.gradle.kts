@@ -64,6 +64,8 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.core:core-ktx:1.20.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+    // Draws terminals. The emulator is libvterm, which is also in Neovim.
+    implementation("org.connectbot:termlib:0.6.0")
     // Reads the pairing code with the camera, without anything from Google on the phone.
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 

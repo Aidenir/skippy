@@ -66,7 +66,7 @@ fun ChatPage(chatId: ChatId) {
 }
 
 @Composable
-private fun Missing(text: String) {
+fun Missing(text: String) {
     // Before the first connection nothing is known yet, which is not the same as gone.
     val isLoaded = place.state.serverVersion != null
     Page("", "") { Note(if (isLoaded) text else "Loading…") }
@@ -129,9 +129,17 @@ private fun Messages(chat: Chat, scroll: LazyListState, modifier: Modifier) {
 
 @Composable
 private fun TasksButton(project: Project, onClick: () -> Unit) {
-    val tasks = place.overview.tasks(project.id)
-    if (tasks.isEmpty()) return
-    val waiting = tasks.count { place.overview.stage(it) == TaskStage.NeedsYou }
+    val overview = place.overview
+    val tasks = overview.tasks(project.id)
+    if (tasks.isEmpty()) {
+        // The same sheet has more than tasks.
+        val hasMore = overview.standingAnswers(project.id).isNotEmpty() ||
+            overview.webPages.values.any { it.projectId == project.id } ||
+            overview.runningWork.values.any { overview.chats[it.chatId]?.projectId == project.id }
+        if (hasMore) TextButton(onClick) { Words("Details", size = 15.sp, weight = FontWeight.SemiBold) }
+        return
+    }
+    val waiting = tasks.count { overview.stage(it) == TaskStage.NeedsYou }
     TextButton(onClick) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Words("Tasks", size = 15.sp, weight = FontWeight.SemiBold)
@@ -167,8 +175,7 @@ private fun TasksSheet(project: Project) {
     val chats = here.overview.chats.values.filter { it.projectId == project.id }.map { it.id }.toSet()
     val work = here.overview.runningWork.values.filter { it.chatId in chats }.sortedBy { it.createdAt }
     val pages = here.overview.webPages.values.filter { it.projectId == project.id }.sortedBy { it.port }
-    if (work.isEmpty() && pages.isEmpty()) return
-    GroupTitle("Running now", note = "${work.size + pages.size}")
+    if (work.isNotEmpty() || pages.isNotEmpty()) GroupTitle("Running now", note = "${work.size + pages.size}")
     for (item in work) {
         val title = when (val content = item.content) {
             is ItemContent.Subagent -> content.data.title
@@ -179,6 +186,7 @@ private fun TasksSheet(project: Project) {
         ListRow(title, kind, Mark.Working) { here.model.openChat(item.chatId) }
     }
     for (page in pages) WebPageRow(page)
+    StandingAnswerList(here.overview.standingAnswers(project.id))
 }
 
 /** A web page that runs on the server. */
@@ -209,6 +217,8 @@ private fun ChatMenu(chat: Chat, project: Project?) = Box {
         action()
     })
     DropdownMenu(isOpen, { isOpen = false }) {
+        entry("Files") { model.open(Screen.Folder(chat.id, "")) }
+        entry("Terminals") { model.open(Screen.Terminals(chat.id)) }
         entry("Rename") { isRenaming = true }
         if (project != null) {
             fun edit(edit: EditProject) = model.perform(Command.EditProject(edit))
@@ -313,7 +323,16 @@ private fun TaskMenu(task: ProjectTask) = Box {
         isOpen = false
         model.perform(Command.CloseTask(CloseTask(task.id, closed)))
     })
+    val chat = place.overview.chats(task.id).firstOrNull()
     DropdownMenu(isOpen, { isOpen = false }) {
+        if (chat != null) DropdownMenuItem({ Words("Files") }, {
+            isOpen = false
+            model.open(Screen.Folder(chat.id, ""))
+        })
+        if (chat != null) DropdownMenuItem({ Words("Terminals") }, {
+            isOpen = false
+            model.open(Screen.Terminals(chat.id))
+        })
         if (task.closed == null) {
             entry("Mark as done", TaskClosure.Done)
             entry("Cancel this task", TaskClosure.Canceled)

@@ -20,6 +20,8 @@ data class Overview(
     /** Subagents and shells, in every chat. */
     val runningWork: Map<ItemId, Item> = emptyMap(),
     val settings: ServerSettings = ServerSettings(agentDefaults = emptyList()),
+    val standingAnswers: Map<StandingAnswerId, StandingAnswer> = emptyMap(),
+    val terminals: Map<TerminalId, Terminal> = emptyMap(),
 ) {
     constructor(snapshot: Snapshot) : this(
         chats = snapshot.chats.associateBy { it.id },
@@ -37,6 +39,8 @@ data class Overview(
         services = snapshot.services.associateBy { it.id },
         runningWork = snapshot.runningWork.associateBy { it.id },
         settings = snapshot.settings,
+        standingAnswers = snapshot.standingAnswers.associateBy { it.id },
+        terminals = snapshot.terminals.associateBy { it.id },
     )
 
     /** Items and their text belong to a [Timeline], apart from work that is running. */
@@ -70,8 +74,12 @@ data class Overview(
             null -> this
             else -> copy(runningWork = runningWork + (item.id to item.appending(change.data.text)))
         }
-        // The phone app has no terminals and no list of lasting answers yet.
-        is Change.Terminal, is Change.StandingAnswer, is Change.StandingAnswerRemoved -> this
+        is Change.StandingAnswer -> copy(standingAnswers = standingAnswers + (change.data.id to change.data))
+        is Change.StandingAnswerRemoved ->
+            copy(standingAnswers = standingAnswers.with(change.data.standingAnswerId, null))
+        is Change.Terminal -> copy(
+            terminals = terminals.with(
+                change.data.id, change.data.takeIf { it.state !is TerminalState.Closed }))
     }
 
     // Chats
@@ -111,6 +119,24 @@ data class Overview(
     fun chats(taskId: TaskId) = chats.values.filter { it.taskId == taskId }.sortedByDescending { it.updatedAt }
 
     fun pullRequests(taskId: TaskId) = pullRequests.values.filter { it.taskId == taskId }.sortedBy { it.number }
+
+    /** What the user allowed or refused for good in a project, its tasks and its chats. */
+    fun standingAnswers(projectId: ProjectId) = standingAnswers {
+        when (it) {
+            is AnswerPlace.Chat -> chats[it.data]?.projectId == projectId
+            is AnswerPlace.Task -> tasks[it.data]?.projectId == projectId
+            is AnswerPlace.Project -> it.data == projectId
+            is AnswerPlace.Server -> false
+        }
+    }
+
+    /** Those that no project shows: for the whole server, and for quick chats. */
+    val otherStandingAnswers get() = standingAnswers {
+        it is AnswerPlace.Server || it is AnswerPlace.Chat && chats[it.data]?.projectId == null
+    }
+
+    private fun standingAnswers(isIncluded: (AnswerPlace) -> Boolean) = standingAnswers.values
+        .filter { isIncluded(it.place) }.sortedWith(compareBy({ it.givenAt }, { it.id }))
 
     /** What is going on in a project, as one status. Null when nothing is. */
     fun status(project: Project): TaskStatus? {
