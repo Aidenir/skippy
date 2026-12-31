@@ -4,7 +4,7 @@
 //! example when a command in the background ends. Such a turn begins with what the agent
 //! says and ends once it has been quiet for a while.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 use std::time::Duration;
 
@@ -48,8 +48,9 @@ pub struct State {
     /// What the chat starts with, until the agent was told.
     wanted: ChatSettings,
     settings: Settings,
-    /// Changes of the settings that the agent has not confirmed.
-    unanswered: BTreeSet<String>,
+    /// Changes of the settings that the agent has not confirmed. The first was sent. It works
+    /// on what it gets at the same time, so the others and any message wait for it.
+    changes: VecDeque<String>,
     /// What to continue with once the conversation is open.
     recovery: Option<String>,
     turn: Option<Turn>,
@@ -201,7 +202,7 @@ impl State {
         let is_busy = self.turn.is_some() && !self.can_join;
         match (self.broken, self.open) {
             (true, _) => Phase::Broken,
-            (false, true) if self.unanswered.is_empty() && !is_busy => Phase::Ready,
+            (false, true) if self.changes.is_empty() && !is_busy => Phase::Ready,
             (false, _) => Phase::Starting,
         }
     }
@@ -212,8 +213,13 @@ impl State {
         self.can_join && turn.is_some_and(|turn| turn.prompt.is_some())
     }
 
-    pub fn configure(&self, old: &ChatSettings, new: &ChatSettings) -> String {
-        self.settings.change(&self.session, old, new)
+    /// The input to send now, if there is any.
+    pub fn configure(&mut self, old: &ChatSettings, new: &ChatSettings) -> Option<String> {
+        let was_waiting = !self.changes.is_empty();
+        let input = self.settings.change(&self.session, old, new);
+        self.changes
+            .extend(input.lines().map(|line| format!("{line}\n")));
+        self.changes.front().filter(|_| !was_waiting).cloned()
     }
 
     pub fn settles_after(&self) -> Option<Duration> {
@@ -321,7 +327,7 @@ impl Reader<'_> {
             OPEN if failed => self.not_opened(error),
             OPEN => self.opened(answer),
             MODEL | EFFORT => {
-                self.state.unanswered.remove(id);
+                self.state.changes.pop_front();
                 if failed {
                     let text = format!(
                         "{} could not change its {id}: {}",
@@ -332,6 +338,10 @@ impl Reader<'_> {
                 } else {
                     self.state.settings.hear(answer, false);
                 }
+                if let Some(next) = self.state.changes.front().cloned() {
+                    self.send(next);
+                }
+                self.recover();
             }
             RECOVER | GO_ON => self.prompt_ended(id, message),
             INTERRUPTED => self.interrupted(),
@@ -419,20 +429,15 @@ impl Reader<'_> {
             true => ChatSettings::default(),
             false => self.state.settings.left_over(answer, &self.state.wanted),
         };
-        let input = self.state.configure(&old, &self.state.wanted);
-        for call in input.lines() {
-            let call: Value = serde_json::from_str(call).unwrap_or_default();
-            let id = text_of(&call["id"]).to_owned();
-            self.state.unanswered.insert(id);
-        }
-        if !input.is_empty() {
+        let wanted = self.state.wanted.clone();
+        if let Some(input) = self.state.configure(&old, &wanted) {
             self.send(input);
         }
         self.recover();
     }
 
     fn recover(&mut self) {
-        if !self.state.open {
+        if !self.state.open || !self.state.changes.is_empty() {
             return;
         }
         if let Some(text) = self.state.recovery.take() {

@@ -3,14 +3,17 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use skipper_protocol::{AgentCommand, AgentOptions, ChatSettings, Model};
+use skipper_protocol::{AgentCommand, AgentOptions, ChatSettings, Model, Timestamp};
 
 use crate::acp_driver::{EFFORT, INITIALIZE, MODEL, OPEN, USUAL_EFFORT, call, set_option};
+use crate::store::now;
 
 const DELETE: &str = "delete";
 /// Which efforts a model has is only known once it is picked. More than these would take
 /// too long.
 const MAX_ASKED: usize = 100;
+/// The same on a slow machine, well before Skipper stops waiting for the list.
+const MAX_ASKING_MS: Timestamp = 12_000;
 
 fn text(value: &Value) -> Option<String> {
     let text = value.as_str()?.trim();
@@ -68,6 +71,8 @@ pub struct Heard {
     models: Vec<Model>,
     /// How many models were asked about.
     asked: usize,
+    /// When it began to ask about them.
+    began: Timestamp,
     commands: Vec<AgentCommand>,
 }
 
@@ -138,6 +143,7 @@ impl Heard {
                     // The user would find one more conversation in their list for each change.
                     return Some(self.options());
                 }
+                self.began = now();
                 let asks = !self.models.is_empty();
                 self.next = Some(if asks { Step::PickModel } else { Step::Delete });
             }
@@ -148,7 +154,8 @@ impl Heard {
                     model.effort_levels = efforts.filter(|level| level != USUAL_EFFORT).collect();
                 }
                 self.asked += 1;
-                let is_done = self.asked >= self.models.len().min(MAX_ASKED);
+                let is_done = self.asked >= self.models.len().min(MAX_ASKED)
+                    || now() > self.began + MAX_ASKING_MS;
                 self.next = Some(if is_done {
                     Step::Delete
                 } else {

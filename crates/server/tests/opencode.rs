@@ -441,7 +441,17 @@ async fn it_continues_after_its_process_is_killed() {
     client.say(&chat, "count 100000").await;
     client.until(|app| words(app) > 10).await;
     server.kill_agent();
-    client.until(|app| ends(app).len() == 2).await;
+    // It would take half an hour to say all of it.
+    client
+        .until(|app| ends(app).len() == 2 || words(app) > 1000)
+        .await;
+    assert_eq!(
+        ends(&client.app).len(),
+        2,
+        "{:?} {:?}",
+        client.app.turns,
+        client.app.said()
+    );
     client.until_idle(&chat).await;
 
     assert_eq!(

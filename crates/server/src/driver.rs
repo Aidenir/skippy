@@ -64,8 +64,9 @@ pub trait Driver: Send + Sync {
     fn message(&self, state: &Value, message: &Message) -> String;
 
     /// The input that changes the settings of a running agent, for agents that are told
-    /// apart from the next message.
-    fn configure(&self, _state: &Value, _old: &ChatSettings, _new: &ChatSettings) -> String {
+    /// apart from the next message. The driver can say in `state` that it is not ready until
+    /// the agent has confirmed them, and then messages wait for that.
+    fn configure(&self, _state: &mut Value, _old: &ChatSettings, _new: &ChatSettings) -> String {
         String::new()
     }
 

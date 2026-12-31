@@ -189,7 +189,7 @@ impl Tx<'_> {
     /// Queues the messages that this process has not been given yet.
     pub fn hand_over_messages(
         &self,
-        session: &Session,
+        session: &mut Session,
         driver: &dyn Driver,
         dir: &DataDir,
     ) -> Result<()> {
@@ -209,7 +209,9 @@ impl Tx<'_> {
         if waiting.is_empty() {
             if let Some(brief) = self.brief_to_go_on(session)? {
                 let text = format!("{brief}\n\n{GO_ON_TEXT}");
-                self.configure(session, driver, &chat.settings)?;
+                if !self.configure(session, driver, &chat.settings)? {
+                    return Ok(());
+                }
                 if let Some(input) = driver.recover(&session.driver_state, &text, &chat.settings) {
                     self.add_input(&session.id, &input)?;
                     self.briefed(session)?;
@@ -217,7 +219,9 @@ impl Tx<'_> {
             }
             return Ok(());
         }
-        self.configure(session, driver, &chat.settings)?;
+        if !self.configure(session, driver, &chat.settings)? {
+            return Ok(());
+        }
         for item in waiting {
             if let ItemContent::UserMessage(message) = &item.content {
                 let files = message.attachments.iter().map(|attachment| SentFile {
@@ -255,24 +259,30 @@ impl Tx<'_> {
         Ok(())
     }
 
-    /// Tells the running agent about settings that changed since it was last told.
+    /// Tells the running agent about settings that changed since it was last told. Returns
+    /// whether it can get messages now.
     fn configure(
         &self,
-        session: &Session,
+        session: &mut Session,
         driver: &dyn Driver,
         settings: &ChatSettings,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let told: ChatSettings = self
             .one("SELECT settings FROM sessions WHERE id = ?1", [&session.id])?
             .context("the session is missing")?;
         if told == *settings {
-            return Ok(());
+            return Ok(true);
         }
-        let input = driver.configure(&session.driver_state, &told, settings);
+        let input = driver.configure(&mut session.driver_state, &told, settings);
         if !input.is_empty() {
             self.add_input(&session.id, &input)?;
+            self.run(
+                "UPDATE sessions SET driver_state = ?2 WHERE id = ?1",
+                [&session.id, &session.driver_state.to_string()],
+            )?;
         }
-        self.told(session, settings)
+        self.told(session, settings)?;
+        Ok(driver.phase(&session.driver_state) == Phase::Ready)
     }
 
     pub(crate) fn told_plan_approved(&self, session: &Session) -> Result<()> {
