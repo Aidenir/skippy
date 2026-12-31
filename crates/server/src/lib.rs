@@ -1,6 +1,10 @@
 //! Skipper's server. `docs/server.md` explains how the parts fit together.
 
 pub mod access;
+pub mod acp_driver;
+mod acp_options;
+mod acp_output;
+mod acp_tools;
 pub mod agent_events;
 pub mod agent_tools;
 pub mod asks_first;
@@ -42,6 +46,7 @@ pub mod linear;
 pub mod linear_service;
 pub mod link;
 pub mod listener;
+pub mod opencode;
 pub mod options;
 pub mod paths;
 pub mod permission_check;

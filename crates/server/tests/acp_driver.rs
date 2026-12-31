@@ -1,0 +1,282 @@
+//! What the driver for the Agent Client Protocol makes of lines that are hard to get from a
+//! real agent.
+
+use serde_json::{Value, json};
+use skipper_protocol::*;
+use skipper_server::acp_driver::AcpDriver;
+use skipper_server::driver::{AgentEvent, Driver, Message, Phase, Start};
+use skipper_server::opencode::OpenCode;
+
+const DRIVER: AcpDriver<OpenCode> = AcpDriver(OpenCode { program: None });
+
+fn read(state: &mut Value, lines: &[Value]) -> Vec<AgentEvent> {
+    lines
+        .iter()
+        .flat_map(|line| DRIVER.read(state, &line.to_string()))
+        .collect()
+}
+
+fn greeting(version: &str, steers: bool) -> Value {
+    json!({ "id": "initialize", "result": {
+        "protocolVersion": 1,
+        "agentInfo": { "name": "OpenCode", "version": version },
+        "_meta": { "steering": { "supported": steers } },
+    }})
+}
+
+/// A process that is ready for messages in the conversation `main`.
+fn ready(steers: bool) -> Value {
+    let start = Start {
+        folder: "/work".into(),
+        ..Start::default()
+    };
+    let mut state = DRIVER.begin(&start).state;
+    let open = json!({ "id": "open", "result": { "sessionId": "main" } });
+    assert_eq!(read(&mut state, &[greeting("2.7.0", steers)]), []);
+    assert_eq!(DRIVER.phase(&state), Phase::Starting);
+    assert_eq!(read(&mut state, &[open]), []);
+    assert_eq!(DRIVER.phase(&state), Phase::Ready);
+    state
+}
+
+fn mark(id: &str) -> Value {
+    json!({ "id": id, "error": { "code": -32601, "message": "Method not found" } })
+}
+
+fn working(steers: bool) -> Value {
+    let mut state = ready(steers);
+    let events = read(&mut state, &[mark("began:prompt-one")]);
+    let taken = AgentEvent::MessageTaken {
+        id: ItemId("one".into()),
+    };
+    assert!(events.contains(&taken));
+    state
+}
+
+fn update(update: &Value) -> Value {
+    let params = json!({ "sessionId": "main", "update": update });
+    json!({ "method": "session/update", "params": params })
+}
+
+fn says(message: &str, text: &str) -> Value {
+    update(&json!({
+        "sessionUpdate": "agent_message_chunk", "messageId": message,
+        "content": { "type": "text", "text": text },
+    }))
+}
+
+fn asks(id: u32, name: &str, input: &Value) -> Value {
+    json!({ "id": id, "method": "session/request_permission", "params": {
+        "sessionId": "main",
+        "toolCall": { "toolCallId": "call", "name": name, "status": "pending", "rawInput": input },
+        "options": [
+            { "optionId": "always", "kind": "allow_always", "name": "" },
+            { "optionId": "once", "kind": "allow_once", "name": "" },
+            { "optionId": "no", "kind": "reject_once", "name": "" },
+        ],
+    }})
+}
+
+fn ended(id: &str, reason: &str) -> Value {
+    json!({ "id": id, "result": { "stopReason": reason } })
+}
+
+/// Everything that is sent back, line by line.
+fn sent(events: &[AgentEvent]) -> Vec<Value> {
+    let inputs = events.iter().filter_map(|event| match event {
+        AgentEvent::Send { input } => Some(input),
+        _ => None,
+    });
+    let lines = inputs.flat_map(|input| input.lines());
+    lines
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+fn picked(events: &[AgentEvent]) -> Vec<String> {
+    let sent = sent(events);
+    let options = sent
+        .iter()
+        .map(|line| &line["result"]["outcome"]["optionId"]);
+    options
+        .filter_map(|option| option.as_str().map(str::to_owned))
+        .collect()
+}
+
+fn end(events: &[AgentEvent]) -> Option<TurnEndReason> {
+    events.iter().find_map(|event| match event {
+        AgentEvent::TurnEnded { reason, .. } => Some(*reason),
+        _ => None,
+    })
+}
+
+#[test]
+fn an_old_version_is_refused_with_what_to_do() {
+    let mut state = DRIVER.begin(&Start::default()).state;
+    let events = read(&mut state, &[greeting("1.19.6", false)]);
+    assert_eq!(DRIVER.phase(&state), Phase::Broken);
+    let [AgentEvent::Item { content, .. }] = events.as_slice() else {
+        panic!("expected one notice, got {events:?}");
+    };
+    let ItemContent::Notice(notice) = content else {
+        panic!("expected a notice");
+    };
+    assert!(notice.text.contains("opencode upgrade --major"));
+}
+
+#[test]
+fn a_yes_never_lasts_and_counts_for_the_whole_call() {
+    let mut state = working(true);
+    let harmless = json!({ "command": "ls", "cwd": "/work" });
+    let events = read(&mut state, &[asks(1, "shell", &harmless)]);
+    assert_eq!(picked(&events), ["once"]);
+
+    let merge = json!({ "code": "await tools.github.merge_pull_request({})" });
+    let mut request = asks(2, "execute", &merge);
+    request["params"]["toolCall"]["toolCallId"] = "merge".into();
+    let events = read(&mut state, &[request.clone()]);
+    assert!(matches!(events.last(), Some(AgentEvent::Asked { .. })));
+    assert_eq!(sent(&events), Vec::<Value>::new());
+    // The user said no, and the script goes on to its next call.
+    request["id"] = 3.into();
+    let events = read(&mut state, &[mark("answered:2"), request]);
+    assert_eq!(picked(&events), ["no"]);
+}
+
+#[test]
+fn a_tool_is_known_with_its_server_in_front() {
+    let push = json!({ "owner": "a", "repo": "b", "branch": "main" });
+    for (tool, waits) in [
+        ("my_github_push_files", true),
+        ("github_merge_pull_request", true),
+        ("github_add_comment", false),
+    ] {
+        let events = read(&mut working(true), &[asks(1, tool, &push)]);
+        let is_asked = |event: &AgentEvent| matches!(event, AgentEvent::Asked { .. });
+        assert_eq!(events.iter().any(is_asked), waits, "{tool}");
+    }
+}
+
+/// A no ends the turn, although it only was about one thing.
+#[test]
+fn an_agent_goes_on_after_a_no_but_not_after_an_interrupt() {
+    let mut state = working(true);
+    let stop = [mark("denied:Because"), ended("prompt-one", "cancelled")];
+    let events = read(&mut state, &stop);
+    assert_eq!(end(&events), None);
+    let told = &sent(&events)[0];
+    assert_eq!(told["method"], "session/prompt");
+    assert!(
+        told["params"]["prompt"][0]["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Because")
+    );
+    let events = read(&mut state, &[says("m", "ok"), ended("go-on", "end_turn")]);
+    assert_eq!(end(&events), Some(TurnEndReason::Finished));
+
+    let mut state = working(true);
+    let stop = [
+        mark("denied:Because"),
+        mark("interrupted:"),
+        ended("prompt-one", "cancelled"),
+    ];
+    let events = read(&mut state, &stop);
+    assert_eq!(end(&events), Some(TurnEndReason::Interrupted));
+    assert_eq!(sent(&events), Vec::<Value>::new());
+}
+
+#[test]
+fn work_without_a_prompt_ends_once_it_is_quiet() {
+    let mut state = ready(true);
+    assert_eq!(DRIVER.settles_after(&state), None);
+    let events = read(&mut state, &[says("m", "The build is done")]);
+    let by = TurnStart::Agent;
+    assert_eq!(events[0], AgentEvent::TurnStarted { by });
+    let after_words = DRIVER.settles_after(&state).unwrap();
+
+    let call = |kind: &str, status: &str| {
+        update(
+            &json!({ "sessionUpdate": kind, "toolCallId": "call", "name": "read",
+                        "status": status, "rawInput": { "path": "/work/a" } }),
+        )
+    };
+    read(&mut state, &[call("tool_call", "pending")]);
+    assert_eq!(DRIVER.settles_after(&state), None);
+    read(&mut state, &[call("tool_call_update", "completed")]);
+    // The model may be thinking.
+    assert!(DRIVER.settles_after(&state).unwrap() > after_words);
+    assert_eq!(
+        end(&DRIVER.settle(&mut state)),
+        Some(TurnEndReason::Finished)
+    );
+    assert_eq!(DRIVER.settles_after(&state), None);
+}
+
+#[test]
+fn messages_wait_if_the_agent_takes_none_during_a_turn() {
+    let mut state = working(false);
+    assert_eq!(DRIVER.phase(&state), Phase::Starting);
+    read(
+        &mut state,
+        &[says("m", "Done"), ended("prompt-one", "end_turn")],
+    );
+    assert_eq!(DRIVER.phase(&state), Phase::Ready);
+
+    let id = ItemId("two".into());
+    let message = Message {
+        id: &id,
+        text: "hello",
+        files: Vec::new(),
+        settings: &ChatSettings::default(),
+    };
+    let method = |state: &Value| {
+        let input = DRIVER.message(state, &message);
+        let first: Value = serde_json::from_str(input.lines().next().unwrap()).unwrap();
+        first["method"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(method(&state), "session/prompt");
+    assert_eq!(method(&working(true)), "_session/steering");
+}
+
+#[test]
+fn a_message_that_came_too_late_or_too_early_is_given_again() {
+    let mut state = working(true);
+    let lost = |id: &str| AgentEvent::MessageLost {
+        id: ItemId(id.into()),
+    };
+    let late = json!({ "id": "join-two", "result": { "outcome": "promptRequired" } });
+    assert_eq!(read(&mut state, &[late]), [lost("two")]);
+    let error = json!({ "code": -32603, "message": "Session already has an active ACP prompt" });
+    let early = json!({ "id": "prompt-three", "error": error });
+    let events = read(&mut state, &[early, mark("began:prompt-three")]);
+    assert_eq!(events, [lost("three")]);
+}
+
+#[test]
+fn subagents_get_no_more_permissions_after_an_interrupt() {
+    let mut state = ready(true);
+    let news = json!({ "method": "opencode/session/child_update", "params": {
+        "childSessionId": "child", "parentSessionId": "main", "title": "Look",
+        "type": "status", "status": "running",
+    }});
+    let mut request = asks(1, "shell", &json!({ "command": "ls", "cwd": "/work" }));
+    let about = json!({ "opencode/child-session": { "id": "child" } });
+    request["params"]["toolCall"]["_meta"] = about;
+    let events = read(&mut state, &[news, request.clone()]);
+    assert_eq!(picked(&events), ["once"]);
+    let events = read(&mut state, &[mark("interrupted:"), request]);
+    assert_eq!(picked(&events), ["no"]);
+}
+
+#[test]
+fn what_skipper_cannot_show_is_refused_at_once() {
+    let mut state = working(true);
+    let request = json!({ "id": 9, "method": "terminal/create", "params": {} });
+    let events = read(&mut state, &[request]);
+    let sent = sent(&events);
+    assert_eq!(
+        (&sent[0]["id"], sent[0]["error"].is_object()),
+        (&json!(9), true)
+    );
+}

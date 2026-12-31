@@ -80,6 +80,12 @@ public actor FakeServer {
                 interrupt: true, steer: false, resume: true, attachments: true,
                 editWaiting: true, planFirst: true),
             version: AgentVersion(installed: "0.52.0", tested: "0.50.0")),
+        Agent(
+            id: "opencode", name: "OpenCode",
+            abilities: AgentAbilities(
+                interrupt: true, steer: true, resume: true, attachments: true,
+                editWaiting: false, planFirst: false),
+            version: AgentVersion(installed: "2.7.0", tested: "2.7.0")),
     ]
 
     public init(name: String, fingerprint: String, pace: Duration = .milliseconds(60)) {
