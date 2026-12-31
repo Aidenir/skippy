@@ -171,6 +171,11 @@ fn words(asked: &str) -> Vec<String> {
     if let Some(verdict) = asked.strip_prefix("verdict ") {
         return vec![verdict.to_owned()];
     }
+    // An answer that repeats what happened before would be told to the next agent again.
+    let asked = match asked.rsplit_once(")\n\n") {
+        Some((news, message)) if news.contains("in this chat") => message,
+        _ => asked,
+    };
     let to = asked.strip_prefix("count ");
     match to.and_then(|to| to.parse::<u32>().ok()) {
         Some(to) => (1..=to).map(|number| format!("{number} ")).collect(),
@@ -186,8 +191,16 @@ async fn answer_codex(
     delay: Duration,
     seen: &Mutex<String>,
 ) -> Option<()> {
-    let (asked, results) = latest_codex(request);
-    *seen.lock().unwrap() = request["input"].to_string();
+    let (mut asked, results) = latest_codex(request);
+    if request.to_string().contains("one word: YES or NO") {
+        asked = if asked.contains("From now on") {
+            "verdict YES"
+        } else {
+            "verdict NO"
+        }
+        .into();
+    }
+    *seen.lock().unwrap() = request.to_string();
     if asked == "fail" {
         let error = json!({ "error": { "message": "The model said no", "type": "invalid" } });
         let error = error.to_string();

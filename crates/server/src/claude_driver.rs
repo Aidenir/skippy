@@ -17,14 +17,19 @@ use time::format_description::well_known::Rfc3339;
 
 use crate::claude_output::{State, read};
 use crate::driver::{
-    AgentEvent, AskOptions, Beginning, Driver, Judge, Launch, Message, ProjectStart, RECOVERY_TEXT,
-    Start,
+    AgentEvent, AskOptions, Beginning, Driver, Judge, Launch, Message, ProjectStart, Start,
 };
 use crate::plan_limits::{LimitsAnswer, LimitsQuestion, is_used_up};
 use crate::programs::{find_program, version_output};
 
 /// The version this driver was written for and is tested with.
 pub const TESTED_VERSION: &str = "2.1.358";
+
+/// Commands that Claude Code carries out itself. All others are texts for the model, which
+/// gets to see what follows them.
+const OWN_COMMANDS: &[&str] = &[
+    "/clear", "/compact", "/config", "/context", "/cost", "/effort", "/fast", "/model", "/usage",
+];
 
 pub(crate) const ALLOW: &str = "allow";
 pub(crate) const DENY: &str = "deny";
@@ -124,30 +129,18 @@ fn settings_input(old: &ChatSettings, new: &ChatSettings, with_mode: bool) -> St
     input
 }
 
-/// Claude sees these pictures right away. It has to open other files itself.
-const PICTURES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-/// Larger ones do not fit in a request to the model.
-const MAX_PICTURE_BYTES: u64 = 3_750_000;
-
 fn with_files(message: &Message) -> Value {
     let mut content = Vec::new();
-    let mut list = String::new();
-    for file in &message.files {
-        let attachment = &file.attachment;
-        let is_picture = PICTURES.contains(&attachment.mime_type.as_str())
-            && attachment.size_bytes <= MAX_PICTURE_BYTES;
-        if is_picture && let Ok(bytes) = std::fs::read(&file.path) {
+    for file in message.pictures() {
+        if let Ok(bytes) = std::fs::read(&file.path) {
             content.push(json!({ "type": "image", "source": {
                 "type": "base64",
-                "media_type": attachment.mime_type,
+                "media_type": file.attachment.mime_type,
                 "data": BASE64_STANDARD.encode(bytes),
             }}));
         }
-        // Also for pictures, because Claude may want to copy one.
-        list.push_str(&format!("\n- {}: {}", attachment.name, file.path.display()));
     }
-    let text = format!("{}\n\nThe user attached these files:{list}", message.text);
-    content.push(json!({ "type": "text", "text": text.trim_start() }));
+    content.push(json!({ "type": "text", "text": message.text_with_files() }));
     content.into()
 }
 
@@ -259,6 +252,11 @@ impl Driver for ClaudeDriver {
         })
     }
 
+    fn command_takes_notes(&self, text: &str) -> bool {
+        let name = text.split_whitespace().next().unwrap_or_default();
+        !OWN_COMMANDS.contains(&name)
+    }
+
     fn judge(&self, instructions: &str, message: &str) -> Option<Judge> {
         let mut launch = self.launch(&Start::default());
         // Without the user's hooks, memory and tool servers, which have no part in this.
@@ -284,7 +282,7 @@ impl Driver for ClaudeDriver {
         })
     }
 
-    fn read_options(&self, line: &str) -> Option<AgentOptions> {
+    fn read_options(&self, _heard: &mut Value, line: &str) -> Option<AgentOptions> {
         crate::claude_options::read(line)
     }
 
@@ -356,10 +354,10 @@ impl Driver for ClaudeDriver {
         }))
     }
 
-    fn recover(&self, _state: &Value) -> Option<String> {
+    fn recover(&self, _state: &Value, text: &str) -> Option<String> {
         let id = uuid::Uuid::new_v4().to_string();
         let id = format!("{RECOVERY_MARK}{}", &id[RECOVERY_MARK.len()..]);
-        Some(user_message(&id, RECOVERY_TEXT))
+        Some(user_message(&id, text))
     }
 
     fn limits_question(&self, folder: &Path) -> Option<LimitsQuestion> {
