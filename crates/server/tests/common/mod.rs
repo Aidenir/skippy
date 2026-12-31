@@ -215,6 +215,19 @@ impl TestServer {
         server
     }
 
+    /// The real Claude Code, with stand-ins for its model, GitHub and Linear.
+    pub fn start_with_everything(model: &str, github: &std::path::Path, linear: &str) -> Self {
+        let mut server = Self::start_with_claude(model);
+        server.github = Some(GitHub {
+            config: github.to_owned(),
+            options: &["--github-host", "github.localhost", "--github-seconds", "1"],
+            is_real: false,
+        });
+        server.linear_url = Some(linear.to_owned());
+        server.restart();
+        server
+    }
+
     fn start_with(github: GitHub) -> Self {
         let mut server = Self::prepare(5, None);
         server.github = Some(github);
