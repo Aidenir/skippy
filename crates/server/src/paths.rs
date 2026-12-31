@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use skipper_protocol::{ProjectId, TaskId};
+use skipper_protocol::{ProjectId, TaskId, TerminalId};
 
 /// Where a server keeps everything it stores. Only the user can read it.
 #[derive(Debug, Clone)]
@@ -22,6 +22,7 @@ impl DataDir {
         create_private_dir(&path.join("agents"))?;
         create_private_dir(&path.join("attachments"))?;
         create_private_dir(&path.join("backups"))?;
+        create_private_dir(&path.join("terminals"))?;
         create_private_dir(&path.join("empty"))?;
         create_private_dir(&path.join("work"))?;
         Ok(Self(path))
@@ -113,6 +114,15 @@ impl DataDir {
         self.0.join("agents").join(session_id)
     }
 
+    pub fn terminals(&self) -> PathBuf {
+        self.0.join("terminals")
+    }
+
+    /// Short, because it holds a socket.
+    pub fn terminal(&self, id: &TerminalId) -> PathBuf {
+        self.terminals().join(short(&id.0))
+    }
+
     /// Where the project's own chat works.
     pub fn project_chat(&self, project: &ProjectId) -> PathBuf {
         self.project(project).join("chat")
@@ -124,7 +134,12 @@ impl DataDir {
     }
 
     fn project(&self, project: &ProjectId) -> PathBuf {
-        self.0.join("work").join(short(&project.0))
+        self.work().join(short(&project.0))
+    }
+
+    /// Holds the folders of all projects.
+    pub fn work(&self) -> PathBuf {
+        self.0.join("work")
     }
 
     /// Makes sure only one server uses this folder. The lock lasts as long as the file.
@@ -147,7 +162,8 @@ impl DataDir {
     }
 }
 
-/// The random end of an id, because these paths show up in chats and terminals.
+/// The random end of an id, because these paths show up in chats and terminals. The end of
+/// that is the same, so the name of a folder finds the folder too.
 fn short(id: &str) -> &str {
     &id[id.len().saturating_sub(10)..]
 }
@@ -173,5 +189,25 @@ pub fn lock_file(path: &Path) -> Result<Option<File>> {
         Ok(()) => Ok(Some(file)),
         Err(TryLockError::WouldBlock) => Ok(None),
         Err(TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sockets_fit_below_a_macs_folder_for_temporary_files() {
+        let folder = format!(
+            "/private/var/folders/ab/{}/T/skipper-12345678",
+            "x".repeat(30)
+        );
+        let dir = DataDir(folder.into());
+        let id = TerminalId("0123456789abcdef0123456789abcdef".into());
+        let folder = dir.terminal(&id);
+        // A Mac allows 104 bytes, and one of them ends the text.
+        assert!(folder.join("socket").as_os_str().len() < 104);
+        let name = folder.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(dir.terminal(&TerminalId(name)), folder);
     }
 }

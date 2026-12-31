@@ -37,8 +37,10 @@ public struct ServerFile: Sendable {
     }
 
     public static var standard: ServerFile {
-        ServerFile(
-            url: .applicationSupportDirectory.appending(path: "Skipper/servers.json"))
+        // This way of asking for the folder also exists on Linux.
+        let folder = FileManager.default.urls(
+            for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        return ServerFile(url: folder.appending(path: "Skipper/servers.json"))
     }
 
     public func load() throws -> [SavedServer] {

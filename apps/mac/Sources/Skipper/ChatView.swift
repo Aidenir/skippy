@@ -19,7 +19,9 @@ struct ChatView: View {
                     .padding(.bottom, 18)
             }
             .frame(maxWidth: .infinity)
-            let sidebar = ChatSidebar(session: session, chat: chat, timeline: holder.timeline)
+            let sidebar = ChatSidebar(
+                session: session, chat: chat, timeline: holder.timeline,
+                terminals: model.hiddenTerminals(of: chat))
             if model.showsChatSidebar, sidebar.hasContent {
                 Rectangle().fill(Theme.line).frame(width: 1)
                 sidebar.frame(width: 300)

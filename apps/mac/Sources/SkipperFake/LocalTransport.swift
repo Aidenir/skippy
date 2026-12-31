@@ -6,20 +6,20 @@ import SkipperProtocol
 public final class LocalTransport: Transport {
     private let server: FakeServer
     private let expected: String
-    private let outgoing: AsyncStream<Data>.Continuation
-    private let outgoingMessages: AsyncStream<Data>
-    private let incoming: AsyncStream<Data>.Continuation
+    private let outgoing: AsyncStream<TransportMessage>.Continuation
+    private let outgoingMessages: AsyncStream<TransportMessage>
+    private let incoming: AsyncStream<TransportMessage>.Continuation
     private let reader: Reader
 
     /// An iterator can only be used from one place at a time, which the actor sees to.
     private actor Reader {
-        private var iterator: AsyncStream<Data>.Iterator
+        private var iterator: AsyncStream<TransportMessage>.Iterator
 
-        init(_ stream: AsyncStream<Data>) {
+        init(_ stream: AsyncStream<TransportMessage>) {
             iterator = stream.makeAsyncIterator()
         }
 
-        func next() async -> Data? {
+        func next() async -> TransportMessage? {
             var copy = iterator
             defer { iterator = copy }
             return await copy.next(isolation: self)
@@ -30,7 +30,7 @@ public final class LocalTransport: Transport {
         self.server = server
         expected = fingerprint
         (outgoingMessages, outgoing) = AsyncStream.makeStream()
-        let (messages, incoming) = AsyncStream.makeStream(of: Data.self)
+        let (messages, incoming) = AsyncStream.makeStream(of: TransportMessage.self)
         self.incoming = incoming
         reader = Reader(messages)
     }
@@ -40,29 +40,29 @@ public final class LocalTransport: Transport {
         let incoming = incoming
         let id = await server.connect { message in
             if let message, let data = try? JSONEncoder().encode(message) {
-                incoming.yield(data)
+                incoming.yield(.text(data))
             } else {
                 incoming.finish()
             }
+        } frames: {
+            incoming.yield(.binary($0.encoded()))
         }
         Task { [server, outgoingMessages] in
-            for await data in outgoingMessages {
-                guard let message = try? JSONDecoder().decode(ClientMessage.self, from: data)
-                else { break }
-                await server.receive(message, from: id)
+            for await message in outgoingMessages {
+                guard await server.receive(message, from: id) else { break }
             }
             await server.disconnect(id)
         }
         return server.fingerprint
     }
 
-    public func send(_ message: Data) {
+    public func send(_ message: TransportMessage) {
         outgoing.yield(message)
     }
 
-    public func receive() async throws -> Data {
-        guard let data = await reader.next() else { throw TransportError.closed }
-        return data
+    public func receive() async throws -> TransportMessage {
+        guard let message = await reader.next() else { throw TransportError.closed }
+        return message
     }
 
     public func close() {
