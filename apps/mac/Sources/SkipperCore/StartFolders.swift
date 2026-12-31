@@ -7,6 +7,9 @@ extension ServerSettings {
         return usual + (startFolders ?? []).filter { $0 != startFolder }
     }
 
+    /// Whether projects can have one too. Older servers would ignore it without a word.
+    public var projectsHaveStartFolders: Bool { startFolders != nil }
+
     /// Adds a start folder. Servers from before there could be several only know one, which
     /// this replaces.
     public func adding(startFolder path: String) -> EditSettings {

@@ -135,17 +135,17 @@ fn create_notes_or_warn(folder: &Path) {
 /// Writes a first version from what is in the folder. A file that is there stays as it is.
 fn create_notes(folder: &Path) -> Result<()> {
     let path = folder.join(NOTES);
-    if path.symlink_metadata().is_ok() {
-        return Ok(());
+    if path.symlink_metadata().is_err() {
+        let text = first_notes(folder);
+        match File::options().write(true).create_new(true).open(&path) {
+            Ok(mut file) => file.write_all(text.as_bytes())?,
+            // Someone was faster.
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
     }
-    let text = first_notes(folder);
-    let mut file = match File::options().write(true).create_new(true).open(&path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => return Ok(()),
-        Err(error) => return Err(error.into()),
-    };
-    file.write_all(text.as_bytes())?;
-    // It is about this machine, so it should not end up in someone's commit.
+    // It is about this machine, so it should not end up in someone's commit. The folder can
+    // have become a repository since the file was written.
     exclude(folder, NOTES)
 }
 
@@ -305,6 +305,17 @@ mod tests {
         create_notes(&inside).unwrap();
         assert!(inside.join(NOTES).exists());
         assert_eq!(git(&folder, &["status", "--short"]), "A  README.md\n");
+
+        // The folder became a repository after it got its file.
+        let later = home.path().join("later");
+        std::fs::create_dir(&later).unwrap();
+        create_notes(&later).unwrap();
+        git(&later, &["init", "-q"]);
+        create_notes(&later).unwrap();
+        create_notes(&later).unwrap();
+        assert_eq!(git(&later, &["status", "--short"]), "");
+        let excluded = std::fs::read_to_string(later.join(".git/info/exclude")).unwrap();
+        assert_eq!(excluded.matches("/SKIPPER.md").count(), 1);
     }
 
     #[test]

@@ -48,7 +48,7 @@ struct NewWorkView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             if kind == .project { TicketPicker(ticket: $ticket) }
-            startFolder
+            if kind == .chat || projectsHaveStartFolders { startFolder }
             if kind == .project { repositories }
             VStack(alignment: .leading, spacing: 6) {
                 FieldLabel(
@@ -121,7 +121,12 @@ struct NewWorkView: View {
         session?.overview.settings.foldersToStartIn ?? []
     }
 
+    private var projectsHaveStartFolders: Bool {
+        model.session?.overview.settings.projectsHaveStartFolders ?? false
+    }
+
     private var chosenPlace: Place {
+        if kind == .project, !projectsHaveStartFolders { return .nowhere }
         switch place {
         // Only a project can do without.
         case .nowhere where kind == .chat: break

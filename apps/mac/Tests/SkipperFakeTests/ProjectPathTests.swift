@@ -121,6 +121,7 @@ private func wait(for what: String, until condition: () -> Bool) async throws {
     let old = ServerSettings(
         startFolder: "/work", startFolders: nil, defaultAgentId: nil, agentDefaults: [])
     #expect(old.foldersToStartIn == ["/work"])
+    #expect(!old.projectsHaveStartFolders && settings.projectsHaveStartFolders)
     #expect(old.adding(startFolder: "/a") == .startFolder("/a"))
 }
 
