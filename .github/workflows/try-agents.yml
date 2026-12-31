@@ -1,0 +1,38 @@
+name: Try agents on a Mac
+on:
+  push:
+    branches: [claude/project-thread-q6uxea]
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo test -p skipper-server --test opencode --locked --no-run
+      # The tests come right after the installation, when everything is slowest.
+      - run: npm install --global @opencode/cli@2.7.0
+      - run: |
+          program=$(ls target/debug/build/skipper-server/*/out/opencode-* | grep -v '\.d$' | head -1)
+          program="$PWD/$program"
+          cd crates/server
+          rounds() {
+            while [ $SECONDS -lt 500 ]; do
+              round=$((round + 1))
+              perl -e "alarm 200; exec @ARGV" "$program" --ignored it_continues > "/tmp/run-$1-$round.log" 2>&1 || echo panicked >> "/tmp/run-$1-$round.log" || echo "Failed: $1-$round"
+            done
+          }
+          for worker in a b c d e f; do rounds "$worker" & done
+          wait
+          cat /tmp/run-*.log | grep -c 'test result: ok' || true
+          for log in $(grep -l panicked /tmp/run-*.log); do echo "== $log"; grep -v WARN "$log" | cut -c1-6000; done
+          ! grep -q panicked /tmp/run-*.log
+      - if: always()
+        run: cargo test -p skipper-server --test opencode --locked -- --ignored
