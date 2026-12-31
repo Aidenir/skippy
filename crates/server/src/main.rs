@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
+use qrcode::{EcLevel, QrCode, render::unicode::Dense1x2};
 use semver::Version;
 use skipper_protocol::{DeviceId, PairingLink};
 use skipper_server::agent_tools;
@@ -97,6 +98,9 @@ enum Action {
         /// Host and port the device should use, if not the first one listened on.
         #[arg(long)]
         address: Option<String>,
+        /// Also show the link as a code that a phone can scan.
+        #[arg(long)]
+        qr: bool,
     },
     /// Show or change which GitHub account this server uses. It starts as the active
     /// account of gh, and stays the same when gh switches to another one.
@@ -225,7 +229,7 @@ fn main() -> Result<()> {
                 github,
             ))
         }
-        Action::Pair { address } => pair(&dir, address),
+        Action::Pair { address, qr } => pair(&dir, address, qr),
         Action::GithubAccount {
             account,
             github_host,
@@ -520,7 +524,7 @@ async fn look_after_data(server: Arc<Server>) {
     }
 }
 
-fn pair(dir: &DataDir, address: Option<String>) -> Result<()> {
+fn pair(dir: &DataDir, address: Option<String>, qr: bool) -> Result<()> {
     if !dir.is_locked()? {
         bail!("the server is not running. Start it with `skipper-server run`");
     }
@@ -534,8 +538,21 @@ fn pair(dir: &DataDir, address: Option<String>) -> Result<()> {
         fingerprint: Identity::load(dir)?.fingerprint(),
         code,
     };
+    if qr {
+        println!("{}", scannable(&link.to_string())?);
+    }
     println!("{link}");
     Ok(())
+}
+
+/// Draws a code that a camera can read, in black on white whatever colors the terminal has.
+fn scannable(text: &str) -> Result<String> {
+    let code = QrCode::with_error_correction_level(text, EcLevel::L)?;
+    let drawing = code.render::<Dense1x2>().build();
+    let lines = drawing
+        .lines()
+        .map(|line| format!("\x1b[30;107m{line}\x1b[0m\n"));
+    Ok(lines.collect())
 }
 
 fn linear(dir: &DataDir, action: LinearAction) -> Result<()> {

@@ -1,0 +1,112 @@
+package skipper.core
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import skipper.protocol.*
+
+class CoreTest {
+    private fun item(id: String, position: Int, content: ItemContent, parent: String? = null) =
+        Item(id, "chat", "turn", parent, position.toULong(), position.toULong(), content)
+
+    private fun text(text: String) = ItemContent.AgentMessage(AgentText(text, emptyList(), false))
+
+    private fun tool(kind: ToolKind, status: ToolStatus = ToolStatus.Succeeded) = ItemContent.ToolCall(
+        ToolCall(title = "Title", kind = kind, status = status, content = emptyList(), locations = emptyList()))
+
+    private fun page(vararg items: Item, more: Boolean = false) =
+        ChatItems("chat", items.toList(), emptyList(), emptyList(), more)
+
+    @Test fun textIsAppendedToItsItemOnly() {
+        val timeline = Timeline(page(item("a", 1, text("One")), item("b", 2, text("Two"))))
+            .with(TextAppended("chat", "b", " more")).with(TextAppended("chat", "gone", "x"))
+        assertEquals(listOf("One", "Two more"), timeline.rows.map { (it as TimelineRow.AgentMessage).message.text })
+    }
+
+    @Test fun aDeliveredMessageMoves() {
+        val timeline = Timeline(page(item("a", 1, text("A")), item("b", 2, text("B"))))
+            .with(item("a", 3, text("A")))
+        assertEquals(listOf("b", "a"), timeline.items.map { it.id })
+    }
+
+    @Test fun anItemFromAPartThatIsNotLoadedWaits() {
+        val timeline = Timeline(page(item("b", 5, text("B")), more = true))
+        assertEquals(timeline, timeline.with(item("a", 1, text("A"))))
+        assertEquals(listOf("a", "b"), timeline.withOlder(page(item("a", 1, text("A")))).items.map { it.id })
+    }
+
+    @Test fun toolCallsInARowAreOneLine() {
+        val rows = Timeline(page(
+            item("a", 1, tool(ToolKind.Read)), item("b", 2, tool(ToolKind.Read)),
+            item("c", 3, tool(ToolKind.Execute)), item("d", 4, text("Done")))).rows
+        assertEquals("Read 2 files, ran 1 command", summary((rows[0] as TimelineRow.Activity).items))
+        assertEquals(2, rows.size)
+        assertEquals("Title", summary(listOf(item("e", 5, tool(ToolKind.Edit, ToolStatus.Running)))))
+    }
+
+    @Test fun markdown() {
+        val blocks = markdownBlocks("# Title\nText\nmore\n\n- one\n  1. two\n> said\n```kt\nval a\n\n- b\n```\n---")
+        assertEquals(
+            listOf(
+                MarkdownBlock.Heading(1, "Title"), MarkdownBlock.Paragraph("Text\nmore"),
+                MarkdownBlock.ListItem("•", 0, "one"), MarkdownBlock.ListItem("1.", 1, "two"),
+                MarkdownBlock.Quote("said"), MarkdownBlock.Code("val a\n\n- b"), MarkdownBlock.Rule),
+            blocks)
+        assertEquals(
+            listOf(MarkdownBlock.Table(listOf("a", "b"), listOf(listOf("1|2", "")))),
+            markdownBlocks("| a | b |\n|---|:-:|\n| 1\\|2 |"))
+        assertEquals(listOf(MarkdownBlock.Code("unfinished")), markdownBlocks("```\nunfinished"))
+    }
+
+    @Test fun onlyWebLinksOpen() {
+        assertEquals(
+            listOf(
+                Span("Run "), Span("a*b*", code = true), Span(" on "), Span("this", bold = true), Span(", see "),
+                Span("docs", link = "https://a.example/x"), Span(" or "),
+                Span("https://b.example", link = "https://b.example"), Span(".")),
+            markdownSpans("Run `a*b*` on **this**, see [docs](https://a.example/x) or https://b.example."))
+        assertNull(markdownSpans("[x](file:///etc) [y](intent:z)").firstOrNull { it.link != null })
+        assertEquals(listOf(Span("2 * 3 * 4")), markdownSpans("2 * 3 * 4"))
+    }
+
+    private fun pullRequest(vararg blockers: MergeBlocker, merge: MergeProgress? = null) = PullRequest(
+        id = "pr", projectId = "p", taskId = "t", repository = GitHubRepository("github.com", "a/b"), number = 7u,
+        url = "", merge = merge, updatedAt = 1u, details = PullRequestDetails(
+            title = "Title", state = PullRequestState.Open, draft = false, branch = "b", targetBranch = "main",
+            commit = "c", checks = listOf(Check("Tests", CheckStatus.Failed, required = true)),
+            openComments = emptyList(), blockers = blockers.toList(), mergeMethods = listOf(MergeMethod.Squash)))
+
+    @Test fun whatAPullRequestWaitsFor() {
+        val stuck = pullRequest(MergeBlocker.ReviewNeeded, MergeBlocker.ChecksFailed)
+        assertEquals("1 check failed", stuck.summary)
+        assertEquals(listOf("1 check failed", "needs a review"), stuck.reasonsToWait)
+        assertFalse(stuck.isReady)
+        assertTrue(pullRequest().isReady)
+        assertFalse(pullRequest(merge = MergeProgress.Requested).isReady)
+        assertTrue(pullRequest(merge = MergeProgress.Failed(MergeFailure("No"))).isReady)
+    }
+
+    @Test fun newsComesOnce() {
+        val decision = Decision(
+            id = "d", kind = DecisionKind.Other, text = "Go on?", options = emptyList(), createdAt = 1u,
+            state = DecisionState.Open)
+        val overview = Overview()
+        val news = overview.news(Change.Decision(decision))
+        assertEquals("Go on?", news?.text)
+        val after = overview.applying(Change.Decision(decision))
+        assertNull(after.news(Change.Decision(decision)))
+        assertEquals(listOf<Attention>(Attention.Decide(decision)), after.needsYou)
+        assertTrue(after.applying(Change.Decision(decision.copy(state = DecisionState.Withdrawn))).needsYou.isEmpty())
+    }
+
+    @Test fun addressesOfRepositories() {
+        for (yes in listOf("https://github.com/a/b", "git@github.com:a/b.git", "a/b")) assertTrue(isRepositoryAddress(yes))
+        for (no in listOf("", "~/git/a", "/work/a", "a", "https://", "a b/c", "../x")) assertFalse(isRepositoryAddress(no))
+    }
+
+    @Test fun durations() = assertEquals(
+        listOf("5m", "1h 24m", "2d 1h", "0m"),
+        listOf(5L, 84, 2940, -3).map { shortDuration(it * 60_000) })
+}

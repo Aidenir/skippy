@@ -1,0 +1,189 @@
+package skipper.app
+
+import android.app.Application
+import android.graphics.Bitmap
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import java.io.File
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import org.junit.Rule
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import skipper.app.ui.Root
+import skipper.protocol.*
+
+/** Uses the app like a person would, and keeps a picture of each screen to look at. */
+@OptIn(ExperimentalTestApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [36], qualifiers = "w411dp-h891dp-night-xhdpi")
+class ScreensTest {
+    @get:Rule val app = createAndroidComposeRule<ComponentActivity>()
+
+    private val example = Example()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val storage = TestStorage(Saved(servers = listOf(example.saved), currentId = "home"))
+    private lateinit var model: AppModel
+
+    @AfterTest fun end() = scope.cancel()
+
+    private fun start() {
+        model = AppModel(scope, storage, TestKeys(), example::connect)
+        app.setContent { Root(model) }
+        app.runOnUiThread { model.start() }
+    }
+
+    private fun waitFor(text: String) = app.waitUntil(20_000) {
+        app.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    private fun tap(text: String) {
+        waitFor(text)
+        app.onAllNodesWithText(text).onFirst().performClick()
+    }
+
+    private fun picture(name: String) {
+        app.waitForIdle()
+        val folder = File(System.getProperty("screenshots") ?: return).apply { mkdirs() }
+        // A menu or a sheet is a window of its own, above the rest.
+        val image = app.onAllNodes(isRoot()).onLast().captureToImage().asAndroidBitmap()
+        File(folder, "$name.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun anAnswerFromTheFirstScreenReachesTheServer() {
+        start()
+        waitFor("npm install qrcode")
+        picture("needs-you")
+        tap("Allow")
+        app.waitUntil(10_000) { app.onAllNodesWithText("npm install qrcode").fetchSemanticsNodes().isEmpty() }
+        val answer = example.commands.filterIsInstance<Command.AnswerRequest>().single().data
+        assertEquals(Answer.Permission(PermissionAnswer("yes")), answer.answer)
+    }
+
+    @Test fun aQuestionNeedsAChoiceFirst() {
+        start()
+        waitFor("Which order should the wish list")
+        app.onNodeWithText("Answer").performScrollTo().assertIsNotEnabled()
+        tap("Price")
+        app.onNodeWithText("Answer").performScrollTo().performClick()
+        app.waitUntil(10_000) { example.commands.isNotEmpty() }
+        val answer = assertIs<Command.AnswerRequest>(example.commands.single()).data.answer
+        assertEquals(Answer.Questions(QuestionsAnswer(listOf(QuestionAnswer("order", listOf("price"))))), answer)
+    }
+
+    @Test fun aProjectShowsItsChatAndTasks() {
+        start()
+        tap("Projects")
+        waitFor("Size guide")
+        picture("projects")
+        tap("Gift cards")
+        waitFor("Ask, or give it new work")
+        waitFor("I split the work")
+        picture("project-chat")
+        tap("Tasks")
+        waitFor("Email the card to the recipient")
+        picture("tasks")
+        tap("Email the card to the recipient")
+        waitFor("Start it")
+        picture("task-not-started")
+        tap("Start it")
+        app.waitUntil(10_000) { example.commands.any { it is Command.StartTask } }
+    }
+
+    @Test fun mergingAsksFirst() {
+        start()
+        waitFor("npm install qrcode")
+        app.runOnUiThread { model.open(Screen.TaskScreen("task-1")) }
+        waitFor("Each card now has its own balance")
+        picture("task")
+        tap("Changes")
+        tap("total.ts")
+        waitFor("const paid")
+        picture("changes")
+        app.runOnUiThread { model.back() }
+        tap("Merge")
+        waitFor("Merge #31 into main?")
+        assertTrue(example.commands.none { it is Command.MergePullRequest })
+        picture("merge")
+        app.onAllNodesWithText("Merge").onLast().performClick()
+        app.waitUntil(10_000) { example.commands.isNotEmpty() }
+        assertEquals("abc", assertIs<Command.MergePullRequest>(example.commands.single()).data.commit)
+    }
+
+    @Test fun aMessageShowsUpInTheChat() {
+        start()
+        tap("Chats")
+        waitFor("Why is the build slow?")
+        picture("chats")
+        tap("Why is the build slow?")
+        waitFor("Give it some work")
+        app.onNodeWithContentDescription("Give it some work").performTextInput("Look at the cache")
+        app.onNodeWithContentDescription("Send").performClick()
+        waitFor("Look at the cache")
+        assertEquals("Look at the cache", example.commands.filterIsInstance<Command.SendMessage>().single().data.text)
+        app.waitUntil(10_000) { model.session?.state?.value?.outgoing?.isEmpty() == true }
+        assertTrue(model.drafts.isEmpty())
+    }
+
+    @Test fun aProjectStartsFromATicket() {
+        start()
+        waitFor("npm install qrcode")
+        app.runOnUiThread { model.open(Screen.NewWork(isProject = true)) }
+        waitFor("Let people follow a product")
+        picture("new-project")
+        app.onNodeWithText("Let people follow a product").performScrollTo().performClick()
+        app.onNodeWithText("Start").performClick()
+        app.waitUntil(10_000) { example.commands.any { it is Command.SendMessage } }
+        assertEquals("ticket-60", example.commands.filterIsInstance<Command.CreateProject>().single().data.ticketId)
+        assertEquals("Start on SHOP-60.", example.commands.filterIsInstance<Command.SendMessage>().single().data.text)
+        waitFor("Ask, or give it new work")
+    }
+
+    @Test fun settings() {
+        start()
+        tap("Settings")
+        waitFor("Stay connected in the background")
+        picture("settings")
+        app.onNodeWithText("Light").performScrollTo().performClick()
+        assertEquals(Look.Light, storage.saved.look)
+        tap("Needs you")
+        waitFor("npm install qrcode")
+        picture("needs-you-light")
+    }
+
+    @Test fun aLinkFromOutsideOnlyPairsAfterAYes() {
+        storage.saved = Saved()
+        start()
+        waitFor("Connect to your server")
+        picture("pair")
+        app.runOnUiThread { model.offeredLink = PairingLink("home:7420", "f".repeat(64), "code") }
+        waitFor("Pair with home:7420?")
+        assertTrue(storage.saved.servers.isEmpty())
+        app.onNode(hasText("Pair")).performClick()
+        waitFor("npm install qrcode")
+        assertNotNull(storage.saved.currentId)
+    }
+}
