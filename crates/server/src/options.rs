@@ -19,21 +19,25 @@ use crate::runner::Server;
 const MAX_WAIT: Duration = Duration::from_secs(30);
 /// Clients ask every time the user opens a list.
 const KEPT: Duration = Duration::from_secs(5 * 60);
+/// An agent that needed this long can have left something out.
+const SLOW: Duration = Duration::from_secs(8);
+const KEPT_IF_SLOW: Duration = Duration::from_secs(20);
 
-/// The latest answers, by agent and folder.
+/// The latest answers and until when they count, by agent and folder.
 #[derive(Default)]
 pub struct KnownOptions(Mutex<HashMap<(AgentId, PathBuf), (Instant, AgentOptions)>>);
 
 impl KnownOptions {
     fn get(&self, key: &(AgentId, PathBuf)) -> Option<AgentOptions> {
         let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        known.retain(|_, (since, _)| since.elapsed() < KEPT);
+        known.retain(|_, (end, _)| Instant::now() < *end);
         known.get(key).map(|(_, options)| options.clone())
     }
 
-    fn put(&self, key: (AgentId, PathBuf), options: AgentOptions) {
+    fn put(&self, key: (AgentId, PathBuf), options: AgentOptions, took: Duration) {
+        let kept = if took < SLOW { KEPT } else { KEPT_IF_SLOW };
         let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        known.insert(key, (Instant::now(), options));
+        known.insert(key, (Instant::now() + kept, options));
     }
 }
 
@@ -80,9 +84,10 @@ impl Server {
         if let Some(options) = self.options.get(&key) {
             return Ok(QueryOutcome::AgentOptions(options));
         }
+        let began = Instant::now();
         let asked = tokio::time::timeout(MAX_WAIT, ask(&*driver, &key.1)).await;
         let options = asked.context("the agent did not say what it offers")??;
-        self.options.put(key, options.clone());
+        self.options.put(key, options.clone(), began.elapsed());
         Ok(QueryOutcome::AgentOptions(options))
     }
 }

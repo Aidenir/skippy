@@ -22,7 +22,7 @@ use crate::acp_driver::{
     INTERRUPTED, JOIN, MODEL, OPEN, OWN_WORDS, PROMPT, RECOVER, RECOVERY, SubagentChange, deny,
     pick, refuse, say, words,
 };
-use crate::acp_options::Settings;
+use crate::acp_options::{CHANGED, Settings};
 use crate::acp_tools::{self as tools, list, text_of};
 use crate::asks_first::{Verdict, check_command, check_file, check_script, check_tool};
 use crate::driver::{AgentEvent, Phase, Start};
@@ -686,6 +686,7 @@ impl Reader<'_> {
                     content: ItemContent::Plan(Plan { entries }),
                 });
             }
+            CHANGED if is_own && self.state.is_new => self.state.settings.hear_change(update),
             "usage_update" if is_own => {
                 let number = |name: &str| update[name].as_u64();
                 if let (Some(used_tokens), Some(size_tokens)) = (number("used"), number("size")) {

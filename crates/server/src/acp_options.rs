@@ -13,7 +13,10 @@ const DELETE: &str = "delete";
 /// too long.
 const MAX_ASKED: usize = 100;
 /// The same on a slow machine, well before Skipper stops waiting for the list.
-const MAX_ASKING_MS: Timestamp = 12_000;
+const MAX_ASKING_MS: Timestamp = 15_000;
+
+/// An agent that starts slowly can first offer a part of its models, and tell the rest later.
+pub const CHANGED: &str = "config_option_update";
 
 fn text(value: &Value) -> Option<String> {
     let text = value.as_str()?.trim();
@@ -71,8 +74,10 @@ pub struct Heard {
     models: Vec<Model>,
     /// How many models were asked about.
     asked: usize,
-    /// When it began to ask about them.
+    /// When the agent was there.
     began: Timestamp,
+    /// Whether it has other models by now, so that it has to be asked anew.
+    is_outdated: bool,
     commands: Vec<AgentCommand>,
 }
 
@@ -114,11 +119,18 @@ impl Heard {
             self.commands = commands(update);
             return None;
         }
+        if update["sessionUpdate"] == CHANGED {
+            let models = choices(option(update, MODEL_CATEGORY)).into_iter();
+            let models = models.filter_map(|model| text(&model["value"]));
+            self.is_outdated |= !models.eq(self.models.iter().map(|model| model.id.clone()));
+            return None;
+        }
         let answer = &message["result"];
         match message["id"].as_str()? {
             INITIALIZE => {
                 let abilities = &answer["agentCapabilities"]["sessionCapabilities"];
                 self.can_delete = abilities["delete"].is_object();
+                self.began = now();
                 self.next = Some(Step::Open);
             }
             OPEN => {
@@ -143,7 +155,7 @@ impl Heard {
                     // The user would find one more conversation in their list for each change.
                     return Some(self.options());
                 }
-                self.began = now();
+                self.asked = 0;
                 let asks = !self.models.is_empty();
                 self.next = Some(if asks { Step::PickModel } else { Step::Delete });
             }
@@ -154,7 +166,8 @@ impl Heard {
                     model.effort_levels = efforts.filter(|level| level != USUAL_EFFORT).collect();
                 }
                 self.asked += 1;
-                let is_done = self.asked >= self.models.len().min(MAX_ASKED)
+                let is_done = self.is_outdated
+                    || self.asked >= self.models.len().min(MAX_ASKED)
                     || now() > self.began + MAX_ASKING_MS;
                 self.next = Some(if is_done {
                     Step::Delete
@@ -162,6 +175,7 @@ impl Heard {
                     Step::PickModel
                 });
             }
+            DELETE if std::mem::take(&mut self.is_outdated) => self.next = Some(Step::Open),
             DELETE => return Some(self.options()),
             _ => {}
         }
@@ -184,6 +198,8 @@ pub struct Settings {
     /// What a new conversation begins with, to go back to.
     usual_model: Option<String>,
     effort: Option<String>,
+    /// Whether the chat has a model of its own.
+    is_picked: bool,
 }
 
 impl Settings {
@@ -225,10 +241,18 @@ impl Settings {
         }
     }
 
+    /// A new conversation can begin before the agent knows the user's usual model.
+    pub fn hear_change(&mut self, update: &Value) {
+        if let (false, Some((_, model))) = (self.is_picked, current(update, MODEL_CATEGORY)) {
+            self.usual_model = Some(model);
+        }
+    }
+
     /// The input that changes from `old` to `new`.
-    pub fn change(&self, session: &str, old: &ChatSettings, new: &ChatSettings) -> String {
+    pub fn change(&mut self, session: &str, old: &ChatSettings, new: &ChatSettings) -> String {
         let mut input = String::new();
         let changes_model = old.model != new.model;
+        self.is_picked |= new.model.is_some();
         let model = new.model.as_ref().or(self.usual_model.as_ref());
         if let (true, Some(option), Some(model)) = (changes_model, &self.model, model) {
             input += &set_option(MODEL, session, option, model);

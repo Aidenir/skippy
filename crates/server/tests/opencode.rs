@@ -295,7 +295,7 @@ async fn it_asks_the_user_questions() {
     client.until_idle(&chat).await;
     let seen: Value = serde_json::from_str(&model.seen.lock().unwrap()).unwrap();
     let answers = seen["messages"].as_array().unwrap().last().unwrap();
-    assert_eq!(answers["content"][0]["type"], "tool_result");
+    assert_eq!(answers["content"][0]["type"], "tool_result", "{seen:#}");
     let answers = answers.to_string();
     let is_there = |answer: &str| answers.contains(answer);
     assert!(is_there("Blue") && is_there("Red, Roof"), "{answers}");
