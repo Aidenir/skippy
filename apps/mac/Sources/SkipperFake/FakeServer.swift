@@ -258,7 +258,6 @@ public actor FakeServer {
         case .findFiles(let query): return .files(Self.findFiles(query))
         case .agentOptions(let query): return .agentOptions(Self.options(for: query.agentId))
         case .attachment(let query): return answer(query)
-        default: return .failed(Self.notYet)
         }
     }
 
