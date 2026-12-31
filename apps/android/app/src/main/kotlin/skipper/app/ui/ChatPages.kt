@@ -66,7 +66,7 @@ fun ChatPage(chatId: ChatId) {
 }
 
 @Composable
-private fun Missing(text: String) {
+fun Missing(text: String) {
     // Before the first connection nothing is known yet, which is not the same as gone.
     val isLoaded = place.state.serverVersion != null
     Page("", "") { Note(if (isLoaded) text else "Loading…") }
@@ -218,6 +218,7 @@ private fun ChatMenu(chat: Chat, project: Project?) = Box {
     })
     DropdownMenu(isOpen, { isOpen = false }) {
         entry("Files") { model.open(Screen.Folder(chat.id, "")) }
+        entry("Terminals") { model.open(Screen.Terminals(chat.id)) }
         entry("Rename") { isRenaming = true }
         if (project != null) {
             fun edit(edit: EditProject) = model.perform(Command.EditProject(edit))
@@ -327,6 +328,10 @@ private fun TaskMenu(task: ProjectTask) = Box {
         if (chat != null) DropdownMenuItem({ Words("Files") }, {
             isOpen = false
             model.open(Screen.Folder(chat.id, ""))
+        })
+        if (chat != null) DropdownMenuItem({ Words("Terminals") }, {
+            isOpen = false
+            model.open(Screen.Terminals(chat.id))
         })
         if (task.closed == null) {
             entry("Mark as done", TaskClosure.Done)

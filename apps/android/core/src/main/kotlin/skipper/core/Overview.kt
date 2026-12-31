@@ -21,6 +21,7 @@ data class Overview(
     val runningWork: Map<ItemId, Item> = emptyMap(),
     val settings: ServerSettings = ServerSettings(agentDefaults = emptyList()),
     val standingAnswers: Map<StandingAnswerId, StandingAnswer> = emptyMap(),
+    val terminals: Map<TerminalId, Terminal> = emptyMap(),
 ) {
     constructor(snapshot: Snapshot) : this(
         chats = snapshot.chats.associateBy { it.id },
@@ -39,6 +40,7 @@ data class Overview(
         runningWork = snapshot.runningWork.associateBy { it.id },
         settings = snapshot.settings,
         standingAnswers = snapshot.standingAnswers.associateBy { it.id },
+        terminals = snapshot.terminals.associateBy { it.id },
     )
 
     /** Items and their text belong to a [Timeline], apart from work that is running. */
@@ -75,8 +77,9 @@ data class Overview(
         is Change.StandingAnswer -> copy(standingAnswers = standingAnswers + (change.data.id to change.data))
         is Change.StandingAnswerRemoved ->
             copy(standingAnswers = standingAnswers.with(change.data.standingAnswerId, null))
-        // The phone app has no terminals yet.
-        is Change.Terminal -> this
+        is Change.Terminal -> copy(
+            terminals = terminals.with(
+                change.data.id, change.data.takeIf { it.state !is TerminalState.Closed }))
     }
 
     // Chats

@@ -28,6 +28,8 @@ sealed interface Screen {
     /** Relative to the folder of the chat, which is itself the empty path. */
     data class Folder(val chatId: ChatId, val path: String) : Screen
     data class File(val chatId: ChatId, val path: String) : Screen
+    data class Terminals(val chatId: ChatId) : Screen
+    data class TerminalScreen(val terminalId: TerminalId) : Screen
     data class NewWork(val isProject: Boolean) : Screen
     data object PairServer : Screen
 }

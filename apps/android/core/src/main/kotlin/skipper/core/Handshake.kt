@@ -98,9 +98,11 @@ private const val HANDSHAKE_MILLIS = 20_000L
 internal fun Transport.send(message: ClientMessage) =
     send(protocolJson.encodeToString(ClientMessage.serializer(), message))
 
+internal suspend fun Transport.receiveMessage(): ServerMessage =
+    (receive() as? Incoming.Text)?.message() ?: throw ConnectError.Unexpected()
+
 /** Reads it on another thread, because the first message about a server can be large. */
-internal suspend fun Transport.receiveMessage(): ServerMessage = try {
-    val text = receive()
+internal suspend fun Incoming.Text.message(): ServerMessage = try {
     withContext(Dispatchers.Default) { protocolJson.decodeFromString(ServerMessage.serializer(), text) }
 } catch (_: kotlinx.serialization.SerializationException) {
     throw ConnectError.Unexpected()

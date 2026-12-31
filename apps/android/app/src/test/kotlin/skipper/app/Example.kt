@@ -2,6 +2,7 @@ package skipper.app
 
 import kotlinx.coroutines.channels.Channel
 import skipper.core.DeviceKey
+import skipper.core.Incoming
 import skipper.core.SavedServer
 import skipper.core.Transport
 import skipper.protocol.*
@@ -31,10 +32,10 @@ class Example {
     private val snapshot by lazy { makeSnapshot() }
 
     private inner class Connection(private val fingerprint: String) : Transport {
-        private val answers = Channel<String>(Channel.UNLIMITED)
+        private val answers = Channel<Incoming>(Channel.UNLIMITED)
 
         fun answer(message: ServerMessage) {
-            answers.trySend(protocolJson.encodeToString(ServerMessage.serializer(), message))
+            answers.trySend(Incoming.Text(protocolJson.encodeToString(ServerMessage.serializer(), message)))
         }
 
         override suspend fun open(): String {
@@ -59,6 +60,7 @@ class Example {
             }
         }
 
+        override fun send(bytes: ByteArray) = error("The app sent bytes")
         override suspend fun receive() = answers.receive()
         override fun close() = Unit
     }
@@ -267,7 +269,10 @@ class Example {
             pullRequests = listOf(
                 pullRequest(31, tasks[0], failed = false), pullRequest(32, tasks[1], failed = true, fix = fix),
                 pullRequest(30, tasks[4], failed = false, state = PullRequestState.Merged)),
-            worktrees = emptyList(), terminals = emptyList(),
+            worktrees = emptyList(), terminals = listOf(
+                Terminal("dev", "gift", null, "pnpm dev", "/work", 80u, 24u, TerminalState.Running, now - hour),
+                Terminal(
+                    "tests", "gift", null, "", "/work/shop", 80u, 24u, TerminalState.Exited(TerminalExit(1)), now)),
             planLimits = listOf(
                 PlanLimits(
                     "claude", listOf(

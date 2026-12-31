@@ -143,4 +143,27 @@ class CoreTest {
     @Test fun durations() = assertEquals(
         listOf("5m", "1h 24m", "2d 1h", "0m"),
         listOf(5L, 84, 2940, -3).map { shortDuration(it * 60_000) })
+
+    @Test fun aTerminalFrameStaysTheSame() {
+        val output = TerminalFrame.Output(0x01020304u, 5uL, true, byteArrayOf(27, 91))
+        assertEquals(listOf<Byte>(2, 1, 2, 3, 4, 0, 0, 0, 0, 0, 0, 0, 5, 27, 91), output.encoded().toList())
+        val read = TerminalFrame.parse(output.encoded()) as TerminalFrame.Output
+        assertEquals(output.channel to output.position, read.channel to read.position)
+        assertTrue(read.reset)
+        assertEquals(output.bytes.toList(), read.bytes.toList())
+        assertEquals(
+            listOf<Byte>(3, 0, 0, 0, 7, 97), TerminalFrame.Input(7u, byteArrayOf(97)).encoded().toList())
+        assertNull(TerminalFrame.parse(byteArrayOf(1, 0, 0, 0, 1, 0)))
+        assertNull(TerminalFrame.parse(byteArrayOf(9, 0, 0, 0, 1)))
+    }
+
+    @Test fun onlyTheServerAnswersPrograms() {
+        val answers = listOf(
+            "\u001b[12;40R", "\u001b[?1;2c", "\u001b[>0;100;0c", "\u001b[0n", "\u001b[?2004;1\$y", "\u001b[?0u",
+            "\u001b[8;24;80t", "\u001b]11;rgb:1c1c/1919/1717\u001b\\", "\u001bP1\$r0m\u001b\\", "\u001b[0n\u001b[1;1R")
+        for (answer in answers) assertTrue(isTerminalAnswer(answer.toByteArray()), answer.drop(1))
+        val keys = listOf(
+            "a", "\r", "\u001b", "\u001b[A", "\u001bOA", "\u001b[1;5C", "\u001b[3~", "\u0003", "\u001b[200~hi\u001b[201~", "é")
+        for (key in keys) assertFalse(isTerminalAnswer(key.toByteArray()), key.drop(1))
+    }
 }

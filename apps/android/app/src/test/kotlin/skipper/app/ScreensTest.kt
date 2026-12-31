@@ -162,6 +162,23 @@ class ScreensTest {
         assertEquals("/review @src/orders/total.ts", sent)
     }
 
+    // What a terminal shows needs a phone, so scripts/try-on-phone.py tries that.
+    @Test fun aTerminalStartsWhereTheChatWorks() {
+        start()
+        tap("Trips")
+        tap("Gift cards")
+        waitFor("I split the work")
+        app.onNodeWithContentDescription("More").performClick()
+        tap("Terminals")
+        waitFor("pnpm dev")
+        waitFor("The shell ended with code 1.")
+        picture("terminals")
+        tap("New terminal")
+        waitUntil { example.commands.any { it is Command.OpenTerminal } }
+        val opened = example.commands.filterIsInstance<Command.OpenTerminal>().single().data
+        assertEquals(TerminalPlace.Project("gift"), opened.place)
+    }
+
     @Test fun aFileCanBeEdited() {
         start()
         tap("Trips")

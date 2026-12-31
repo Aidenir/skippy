@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -133,6 +134,39 @@ class RealServerTest {
         val chat = session.chat(chatId).first { "messages." in it.timeline.said() }
         assertEquals(1, chat.timeline!!.rows.filterIsInstance<TimelineRow.UserMessage>().size)
         session.wait { it.outgoing.isEmpty() }
+    }
+
+    @Test fun aTerminalGoesOnAfterTheServerIsKilled() = test {
+        val session = session()
+        val place = TerminalPlace.Folder(System.getProperty("java.io.tmpdir"))
+        val opened = session.perform(Command.OpenTerminal(OpenTerminal(place, 80u, 24u)))
+        val id = assertIs<CommandOutcome.TerminalOpened>(opened).data.terminalId
+        session.wait { id in it.overview.terminals }
+        val shown = MutableStateFlow("")
+        val attachment = session.attach(id) { frame ->
+            val text = frame.bytes.toString(Charsets.UTF_8)
+            shown.value = if (frame.reset) text else shown.value + text
+        }
+        attachment.resize(TerminalSize(60, 20))
+        session.wait { it.overview.terminals[id]?.size == TerminalSize(60, 20) }
+        shown.first { it.isNotEmpty() }
+        // Written so that what is typed does not look like what it prints.
+        attachment.send("echo fi''rst\r".toByteArray())
+        shown.first { "first" in it }
+
+        server.kill()
+        session.wait { it.status != Status.Online }
+        server.start()
+        session.wait { it.status == Status.Online }
+        attachment.send("echo sec''ond; stty size\r".toByteArray())
+        shown.first { "second" in it && "20 60" in it }
+
+        attachment.send("exit 3\r".toByteArray())
+        val ended = session.wait { it.overview.terminals[id]?.isRunning == false }.overview.terminals.getValue(id)
+        assertEquals("The shell ended with code 3.", ended.ending)
+        assertIs<CommandOutcome.Done>(session.perform(Command.CloseTerminal(CloseTerminal(id))))
+        session.wait { id !in it.overview.terminals }
+        attachment.detach()
     }
 
     @Test fun aFileThatChangedMeanwhileIsNotOverwritten() = test {

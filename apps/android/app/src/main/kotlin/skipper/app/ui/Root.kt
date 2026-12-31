@@ -113,6 +113,8 @@ private fun Screens(model: AppModel) {
             is Screen.ChangesScreen -> ChangesPage(screen.pullRequestId)
             is Screen.Folder -> FolderPage(screen.chatId, screen.path)
             is Screen.File -> FilePage(screen.chatId, screen.path)
+            is Screen.Terminals -> TerminalsPage(screen.chatId)
+            is Screen.TerminalScreen -> TerminalPage(screen.terminalId)
             is Screen.NewWork -> NewWorkPage(screen.isProject)
             Screen.PairServer -> Unit
         }
