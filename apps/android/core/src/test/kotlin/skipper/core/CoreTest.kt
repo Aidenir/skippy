@@ -60,6 +60,30 @@ class CoreTest {
         assertEquals(listOf(MarkdownBlock.Code("unfinished")), markdownBlocks("```\nunfinished"))
     }
 
+    @Test fun wordsWithAMarkCanBeCompleted() {
+        fun find(text: String) = Completion.find(text, text.length)
+        assertEquals(Completion(Completion.Kind.File, "src/or", 8, 15), find("Look at @src/or"))
+        assertEquals(Completion(Completion.Kind.Command, "rev", 0, 4), find("/rev"))
+        for (text in listOf("/usr/bin", "Then /rev", "me@example.com", "@done ", "")) assertNull(find(text))
+        assertEquals(Completion(Completion.Kind.File, "or", 4, 7), Completion.find("See @or now", 7))
+
+        val commands = listOf("preview", "review", "commit").map { AgentCommand(it, "") }
+        val found = AgentOptions(emptyList(), commands).commands("Rev")
+        assertEquals(listOf("review", "preview"), found.map { it.name })
+    }
+
+    @Test fun lastingAnswersShowWhereTheyCount() {
+        val task = StandingAnswer("a", AskedFirst.Merge, AnswerPlace.Task("task"), true, null, 1u)
+        val everywhere = StandingAnswer("b", AskedFirst.PaidUsage, AnswerPlace.Server, false, null, 2u)
+        val overview = Overview(tasks = mapOf("task" to ProjectTask(
+            "task", "p", title = "Task", description = "", status = TaskStatus.Working, createdAt = 0u, updatedAt = 0u)))
+            .applying(Change.StandingAnswer(task)).applying(Change.StandingAnswer(everywhere))
+        assertEquals(listOf(task), overview.standingAnswers("p"))
+        assertEquals(listOf(everywhere), overview.otherStandingAnswers)
+        val removed = overview.applying(Change.StandingAnswerRemoved(StandingAnswerRemoved("a")))
+        assertTrue(removed.standingAnswers("p").isEmpty())
+    }
+
     @Test fun olderServersHaveOneStartFolder() {
         val old = ServerSettings("/a", agentDefaults = emptyList())
         assertEquals(listOf("/a"), old.foldersToStartIn)

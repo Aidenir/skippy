@@ -34,6 +34,8 @@ fun SettingsTab() {
         GroupTitle("Servers")
         for (server in model.saved.servers) ServerRow(server)
         ListRow("Pair another server", hasMarkColumn = false) { model.open(Screen.PairServer) }
+        Connections()
+        StandingAnswerList(here.overview.otherStandingAnswers)
         GroupTitle("Notifications")
         SwitchRow(
             "Stay connected in the background",

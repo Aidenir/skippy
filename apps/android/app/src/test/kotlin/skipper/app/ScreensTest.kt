@@ -143,6 +143,37 @@ class ScreensTest {
         assertEquals("abc", assertIs<Command.MergePullRequest>(example.commands.single()).data.commit)
     }
 
+    @Test fun filesAndCommandsCompleteWhileWriting() {
+        start()
+        tap("Chats")
+        tap("Why is the build slow?")
+        val field = { app.onNodeWithContentDescription("Give it some work") }
+        waitFor("Give it some work")
+        field().performTextInput("/rev")
+        waitFor("Looks for mistakes")
+        app.onNodeWithText("/review [file]").performClick()
+        field().performTextInput("@tot")
+        waitFor("src/orders/total.ts")
+        picture("completion")
+        app.onNodeWithText("src/orders/total.ts").performClick()
+        app.onNodeWithContentDescription("Send").performClick()
+        waitUntil { example.commands.any { it is Command.SendMessage } }
+        val sent = example.commands.filterIsInstance<Command.SendMessage>().single().data.text
+        assertEquals("/review @src/orders/total.ts", sent)
+    }
+
+    @Test fun whatWasAllowedCanBeTakenBack() {
+        start()
+        tap("Trips")
+        tap("Gift cards")
+        tap("Tasks")
+        waitFor("What you allowed")
+        app.onNodeWithText("Take back").performScrollTo()
+        picture("allowed")
+        app.onNodeWithText("Take back").performClick()
+        waitUntil { example.commands.any { it is Command.RemoveStandingAnswer } }
+    }
+
     /** Android can have ended the app since, so that nothing is known about the chat yet. */
     @Test fun aNotificationThatStartsTheAppOpensTheTask() {
         model = AppModel(scope, storage, TestKeys(), example::connect)

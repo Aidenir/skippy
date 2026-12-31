@@ -167,8 +167,7 @@ private fun TasksSheet(project: Project) {
     val chats = here.overview.chats.values.filter { it.projectId == project.id }.map { it.id }.toSet()
     val work = here.overview.runningWork.values.filter { it.chatId in chats }.sortedBy { it.createdAt }
     val pages = here.overview.webPages.values.filter { it.projectId == project.id }.sortedBy { it.port }
-    if (work.isEmpty() && pages.isEmpty()) return
-    GroupTitle("Running now", note = "${work.size + pages.size}")
+    if (work.isNotEmpty() || pages.isNotEmpty()) GroupTitle("Running now", note = "${work.size + pages.size}")
     for (item in work) {
         val title = when (val content = item.content) {
             is ItemContent.Subagent -> content.data.title
@@ -179,6 +178,7 @@ private fun TasksSheet(project: Project) {
         ListRow(title, kind, Mark.Working) { here.model.openChat(item.chatId) }
     }
     for (page in pages) WebPageRow(page)
+    StandingAnswerList(here.overview.standingAnswers(project.id))
 }
 
 /** A web page that runs on the server. */

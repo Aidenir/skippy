@@ -148,6 +148,26 @@ val StandingAnswer.summary: String get() {
     return if (allowed) "$deed without asking" else "Ask before: ${deed.replaceFirstChar { it.lowercase() }}"
 }
 
+/** Such as "in “Gift cards”". Null when the place is gone. */
+fun Overview.name(place: AnswerPlace): String? = when (place) {
+    is AnswerPlace.Chat -> chats[place.data]?.let { "in “${name(it)}”" }
+    is AnswerPlace.Task -> tasks[place.data]?.let { "for “${it.title}”" }
+    is AnswerPlace.Project -> projects[place.data]?.let { "in “${it.name}”" }
+    is AnswerPlace.Server -> "everywhere on this server"
+}
+
+// Services
+
+val ServiceState.summary: String get() = when (this) {
+    ServiceState.Unknown -> "Not checked yet"
+    ServiceState.Connected -> "Connected"
+    ServiceState.NotInstalled -> "Not installed on the server"
+    ServiceState.SignedOut -> "Not connected"
+    ServiceState.SignInRejected -> "The sign-in no longer works"
+    is ServiceState.LimitReached -> "Too many requests. Goes on later"
+    ServiceState.Unreachable -> "Does not answer. The server keeps trying"
+}
+
 /** What the user chose, in the words of the question. */
 fun words(request: Request, answer: Answer): String = when (answer) {
     is Answer.Permission -> (request.content as? RequestContent.Permission)?.data?.options

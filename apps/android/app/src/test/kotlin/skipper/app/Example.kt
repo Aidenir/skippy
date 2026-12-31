@@ -95,7 +95,9 @@ class Example {
                 listOf(
                     Model("large", "Large", "For the hardest work", listOf("low", "medium", "high"), "high", true, true),
                     Model("small", "Small", "Quick and cheap", listOf("low", "high"), "low", false)),
-                emptyList()))
+                listOf(
+                    AgentCommand("review", "Looks for mistakes in the changes", "[file]"),
+                    AgentCommand("compact", "Makes room in the memory"))))
         is Query.ChangedFiles -> QueryOutcome.ChangedFiles(
             ChangedFiles(
                 listOf(
@@ -118,6 +120,8 @@ class Example {
         is Query.FindTickets -> QueryOutcome.Tickets(Tickets(tickets.filter { it.state.kind == TicketStateKind.Unstarted }))
         is Query.FindFolders ->
             QueryOutcome.Folders(Folders(listOf(Folder("/work/shop", true), Folder("/work/emails", true))))
+        is Query.FindFiles -> QueryOutcome.Files(
+            FoundFiles(listOf(FoundFile("src/orders", true), FoundFile("src/orders/total.ts", false))))
         else -> QueryOutcome.Failed(Failure(FailureReason.Unsupported, "Not in the example"))
     }
 
@@ -266,7 +270,10 @@ class Example {
                     "codex", listOf(limit(PlanLimitKind.Weekly, 31.0, 110.5, 168u)), false, AutomaticWork.Allowed, now)),
             webPages = listOf(WebPage("page", "gift", null, "gift-chat", null, 3000u, false, true)),
             services = listOf(Service(ServiceId.Linear, ServiceState.Connected, "you@example.com")),
-            standingAnswers = emptyList(),
+            standingAnswers = listOf(
+                StandingAnswer(
+                    "merge", AskedFirst.Merge, AnswerPlace.Project("gift"), true,
+                    UsersWords("gift-chat", "item", "You can merge these yourself"), now)),
             settings = ServerSettings("/work", listOf("/work", "/clients"), agentDefaults = emptyList()))
     }
 }
