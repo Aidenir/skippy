@@ -40,14 +40,25 @@ import Testing
         #expect(tabs.keeping { $0 != .chat } == .tabs([one, two], selected: 1))
     }
 
+    @Test func savingFollowsTheKeyboard() {
+        let a = PanelContent.file("a.ts")
+        let b = PanelContent.file("b.ts")
+        let layout = PanelNode.standard.adding(file: a).adding(file: b)
+            .moving(b, to: .side(.right, of: a))
+        #expect(layout.frontFile(focused: a) == "a.ts")
+        #expect(layout.frontFile(focused: b) == "b.ts")
+        #expect(layout.frontFile(focused: .chat) == nil)
+        #expect(layout.frontFile(focused: .file("closed.ts")) == nil)
+    }
+
     @Test func filesGoToTheRightAndTerminalsStayBelow() {
         let layout = PanelNode.standard.adding(terminal: "one").adding(file: .files)
             .adding(file: .file("src/a:b.ts"))
         #expect(layout.front == [.chat, one, .file("src/a:b.ts")])
-        #expect(layout.frontFile == "src/a:b.ts")
+        #expect(layout.frontFile(focused: .chat) == "src/a:b.ts")
         let left = layout.keeping { $0 != .file("src/a:b.ts") }
         #expect(left.front == [.chat, one, .files])
-        #expect(left.frontFile == nil)
+        #expect(left.frontFile(focused: nil) == nil)
         #expect(layout.adding(terminal: "two").front == [.chat, two, .file("src/a:b.ts")])
         for content in layout.contents {
             #expect(PanelContent(rawValue: content.rawValue) == content)
