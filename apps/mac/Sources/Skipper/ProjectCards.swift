@@ -62,15 +62,11 @@ struct KeptWorkCard: View {
             Text(worktree.folder)
                 .font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.muted)
                 .textSelection(.enabled)
-            HStack(spacing: 8) {
-                if let task {
-                    Button("Open the task") { model.open(task) }.buttonStyle(PrimaryButton())
-                }
-                Button("Check again") {
-                    model.perform(.removeWorktree(RemoveWorktree(worktreeId: worktree.id)))
-                }
-                .buttonStyle(SecondaryButton())
-                .help("Removes the folder if everything in it is pushed by now")
+            Text("Skipper looks again every few minutes, and removes the folder once it is pushed.")
+                .font(.system(size: 12)).foregroundStyle(Theme.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            if let task {
+                Button("Open the task") { model.open(task) }.buttonStyle(PrimaryButton())
             }
         }
     }
