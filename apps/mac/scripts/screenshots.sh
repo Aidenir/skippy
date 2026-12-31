@@ -27,6 +27,9 @@ shoot file --example --run=showFiles --file=src/gift-cards/balance.ts:9
 shoot file-conflict --example --file=src/gift-cards/balance.ts --conflict
 shoot changes --example --changes
 shoot panels --example --run=newTerminal --run=showFiles --run=movePanelLeft --run=movePanelDown --run=widenPanel
+shoot palette --example --run=openPalette
+shoot palette-search --example --run=openPalette "--type=blance acount"
+shoot palette-messages --example --run=openPalette "--type=balance"
 shoot tasks --example --run=toggleTasks
 shoot needs-you --example --run=showNeedsYou
 shoot new-project --example --run=newProject

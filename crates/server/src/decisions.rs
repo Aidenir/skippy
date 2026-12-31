@@ -75,6 +75,10 @@ impl Tx<'_> {
         if decision.kind == DecisionKind::PlanLimit {
             return self.answer_plan_limit(&decision, option, drivers, dir);
         }
+        let started = self.answer_about_later_task(&decision, option, drivers, dir)?;
+        if let Some((outcome @ CommandOutcome::Failed(_), affected)) = started {
+            return Ok((outcome, affected));
+        }
         decision.state = DecisionState::Answered(DecisionAnswer {
             option_id: option.clone(),
         });
@@ -82,7 +86,12 @@ impl Tx<'_> {
         if self.answer_about_claim(&decision.id, option)? {
             return Ok((CommandOutcome::Done, Vec::new()));
         }
-        let affected = self.answer_about_fix(&decision, option)?;
-        Ok((CommandOutcome::Done, affected.unwrap_or_default()))
+        let affected = match started {
+            Some((_, affected)) => affected,
+            None => self
+                .answer_about_fix(&decision, option)?
+                .unwrap_or_default(),
+        };
+        Ok((CommandOutcome::Done, affected))
     }
 }

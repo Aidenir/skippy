@@ -140,3 +140,27 @@ private func timeline(_ items: [Item], hasMore: Bool = false) -> Timeline {
     }
     #expect(inner.map(\.id) == ["5", "7"])
 }
+
+@Test func theSubagentsAroundAMessageAreFound() {
+    let subagent = { (title: String) in
+        ItemContent.subagent(Subagent(title: title, status: .succeeded))
+    }
+    let chat = timeline(
+        [
+            item("5", at: 5, under: "1", subagent("Inner")),
+            item("6", at: 6, under: "5", wrote("Found it")),
+            item("7", at: 7, wrote("Hi")),
+        ], hasMore: true)
+    // The folds that have to be open for it to show, also when the outer one is not loaded.
+    #expect(chat.parents(of: "6") == ["5", "1"])
+    guard case .earlierSubagent("1", let outer) = chat.rows.first,
+        case .subagent(let item, _, let inner) = outer.first
+    else {
+        Issue.record("The subagents are missing")
+        return
+    }
+    #expect(item.id == "5")
+    #expect(inner.map(\.id) == ["6"])
+    #expect(chat.parents(of: "7").isEmpty)
+    #expect(chat.parents(of: "unknown").isEmpty)
+}

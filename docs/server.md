@@ -95,6 +95,8 @@ The server asks Claude and Codex how much of the user's plan is used up, and sho
 
 When a limit that covers everything is reached, Skipper starts nothing with that agent that the user did not just ask for, and asks whether to wait or to go on. Tasks that agents want to start meanwhile wait, and start by themselves when the limit resets or the user goes on. Work that is already running goes on, and so do the user's own messages and the tasks they start. Going on counts until the limit resets, so the next limit pauses again.
 
+The user can also allow going past the limit for good, in a chat, a task, a project or everywhere. Work that comes from there goes on without a question, and the rest still pauses. Once the user takes that back, the pause counts again.
+
 Claude Code marks this question as experimental. If it stops working after an update, the last known limits stay, with the time they were read.
 
 ### Switching agents
@@ -145,7 +147,7 @@ A repository can suggest a command in the file `.skipper/setup`. Anyone who can 
 
 ### Web pages
 
-`web_pages.rs` finds the web pages that agents have running, such as a site in development. It looks at the ports that the agents' own processes listen on, and asks each new one for a page once in a while until it gets one, for about a minute. Only what answers with a page or sends the browser on to one is shown.
+`web_pages.rs` finds the web pages that agents have running or that the user started in a terminal, such as a site in development. It looks at the ports that the processes of agents and terminals listen on, and asks each new one for a page once in a while until it gets one, for about a minute. Only what answers with a page or sends the browser on to one is shown.
 
 ### Tools for agents
 
@@ -166,6 +168,7 @@ Merging, starting related tickets and a few other things wait for the user, unti
 - **In Codex chats** the question uses the user's plan, but not their settings. Codex always offers a tool that changes files, and refuses to use it here. The user gets the question instead if they have their own `AGENTS.md` for all of Codex, because it would take part in the answer, or if their Codex works with another service.
 - **Used by the server.** Agents ask Skipper before they push to the main branch or change a branch's rules. `let_through.rs` answers for the user if they have allowed it, and only for the project's own repositories on github.com. A push that could throw commits away or delete a branch always asks. So does anything that goes to GitHub through a program such as `curl`, or through a tool of a connected server. When it is not clear what a command would do, the user still has to look. Where merging is allowed, an agent of a task that tries it is told that Skipper merges by itself.
 - **Taken back.** Once the user has undone an answer, older messages can no longer bring it back.
+- **Tickets that were added later.** Anyone in a team can add a ticket below the one the user chose. An agent starts on it only once the user has said yes. The user can also start it in the app.
 - **Agents hear about changes** with the next message they get.
 
 The second model can be wrong too, for example about text that the user pasted into their message. That is why every answer is shown.

@@ -8,24 +8,30 @@ struct ChatView: View {
     let chat: Chat
     @Environment(AppModel.self) private var model
 
+    /// In a panel narrower than this, the messages need all of it.
+    private static let roomForBoth = 660.0
+
     var body: some View {
-        let holder = session.timeline(for: chat.id)
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                MessagesView(session: session, chat: chat, holder: holder)
-                ComposerView(session: session, chat: chat)
-                    .frame(maxWidth: 860)
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 18)
+        GeometryReader { space in
+            HStack(spacing: 0) {
+                let holder = session.timeline(for: chat.id)
+                VStack(spacing: 0) {
+                    MessagesView(session: session, chat: chat, holder: holder)
+                    ComposerView(session: session, chat: chat)
+                        .frame(maxWidth: 860)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 18)
+                }
+                .frame(maxWidth: .infinity)
+                let sidebar = ChatSidebar(
+                    session: session, chat: chat, timeline: holder.timeline,
+                    terminals: model.hiddenTerminals(of: chat))
+                if model.showsChatSidebar, sidebar.hasContent, space.size.width >= Self.roomForBoth {
+                    Rectangle().fill(Theme.line).frame(width: 1)
+                    sidebar.frame(width: 300)
+                }
             }
-            .frame(maxWidth: .infinity)
-            let sidebar = ChatSidebar(
-                session: session, chat: chat, timeline: holder.timeline,
-                terminals: model.hiddenTerminals(of: chat))
-            if model.showsChatSidebar, sidebar.hasContent {
-                Rectangle().fill(Theme.line).frame(width: 1)
-                sidebar.frame(width: 300)
-            }
+            .frame(width: space.size.width, height: space.size.height)
         }
         .onAppear { session.open(chat.id) }
     }
@@ -36,7 +42,26 @@ private struct MessagesView: View {
     let chat: Chat
     let holder: ChatTimeline
 
+    @Environment(AppModel.self) private var model
+    @State private var openFolds: Set<ItemId> = []
+
     var body: some View {
+        ScrollViewReader { scroll in
+            messages.environment(\.openFolds, openFolds).task(id: model.revealed) {
+                guard let revealed = model.revealed, revealed.chatId == chat.id else { return }
+                let isLoaded = await session.load(back: revealed.position, in: chat.id)
+                openFolds = Set(holder.timeline?.parents(of: revealed.itemId) ?? [])
+                defer { openFolds = [] }
+                // The new rows need a moment to get their places.
+                try? await Task.sleep(for: .milliseconds(100))
+                if Task.isCancelled { return }
+                if isLoaded { scroll.scrollTo(revealed.itemId, anchor: .center) }
+                model.revealed = nil
+            }
+        }
+    }
+
+    private var messages: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 loading

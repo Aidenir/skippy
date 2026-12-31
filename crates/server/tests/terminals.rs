@@ -496,3 +496,36 @@ async fn a_terminal_opens_where_a_project_works() {
         assert_eq!(failure.reason, reason);
     }
 }
+
+#[tokio::test]
+async fn shows_the_web_pages_that_run_in_a_terminal() {
+    let server = TestServer::start(0);
+    let device = server.pair().await;
+    let mut client = server.connect(&device, App::default()).await;
+    let (project, _) = client.create_project("fake", Vec::new()).await;
+    let size = Size(80, 24);
+    let place = TerminalPlace::Project(project.clone());
+    let terminal = open(&mut client, place, size).await;
+    let view = View::new(&terminal, 1, size);
+    view.attach(&mut client).await;
+    let start = "python3 -m http.server --bind 127.0.0.1 0\r";
+    view.write(&mut client, start).await;
+    client.until(|app| !app.web_pages.is_empty()).await;
+    let page = client.app.web_pages.values().next().unwrap().clone();
+    assert_eq!(page.terminal_id.as_ref(), Some(&terminal));
+    assert_eq!(page.project_id, Some(project.clone()));
+    assert_eq!(page.chat_id, None);
+    assert!(page.only_local && page.open);
+
+    // The terminal stays open when its program is stopped.
+    view.write(&mut client, "\u{3}").await;
+    client.until(|app| app.web_pages.is_empty()).await;
+
+    view.write(&mut client, start).await;
+    client.until(|app| !app.web_pages.is_empty()).await;
+    let command = Command::CloseTerminal(CloseTerminal {
+        terminal_id: terminal,
+    });
+    assert_eq!(client.command(command).await, CommandOutcome::Done);
+    client.until(|app| app.web_pages.is_empty()).await;
+}

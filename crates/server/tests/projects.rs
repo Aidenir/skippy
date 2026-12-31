@@ -1236,3 +1236,73 @@ async fn waiting_tasks_start_when_the_limit_resets() {
     let question = only(&set.client.app.decisions);
     assert_eq!(question.state, DecisionState::Withdrawn);
 }
+
+#[tokio::test]
+async fn going_past_the_limit_counts_only_where_it_is_allowed() {
+    let mut set = begin(&[]).await;
+    let (project, chat) = (set.project.clone(), set.chat.clone());
+    let (_, other_chat) = set.client.create_project("fake", Vec::new()).await;
+    for chat in [&chat, &other_chat] {
+        set.client.say(chat, "count 1").await;
+        set.client.until_idle(chat).await;
+    }
+    use_up_the_plan(&set, skipper_server::store::now() + 3_600_000);
+    let (key, other_key) = (set.key(&chat), set.key(&other_chat));
+    let new = |title: &str| json!({ "title": title, "description": "count 1" });
+    let allow = |place: AnswerPlace, allowed: bool| {
+        Command::SetStandingAnswer(SetStandingAnswer {
+            action: AskedFirst::PaidUsage,
+            place,
+            allowed,
+        })
+    };
+    let waits = |told: ToolResult| told.text.contains("has to wait");
+    let started = |app: &App, title: &str| {
+        let mut tasks = app.tasks.values();
+        tasks.any(|task| task.title == title && task.status == TaskStatus::Paused)
+    };
+
+    // One that waits already starts too, and only in that project.
+    assert!(waits(set.tool(&key, "create_task", new("A")).await));
+    assert!(waits(set.tool(&other_key, "create_task", new("B")).await));
+    let here = allow(AnswerPlace::Project(project), true);
+    assert_eq!(set.client.command(here).await, CommandOutcome::Done);
+    set.client.until(|app| started(app, "A")).await;
+    assert!(!waits(set.tool(&key, "create_task", new("C")).await));
+    assert!(waits(set.tool(&other_key, "create_task", new("D")).await));
+    // The question is still about the other project.
+    assert_eq!(only(&set.client.app.decisions).state, DecisionState::Open);
+
+    // A no in the chat counts more than the yes for its project.
+    let not_here = allow(AnswerPlace::Chat(chat.clone()), false);
+    assert_eq!(
+        set.client.command(not_here.clone()).await,
+        CommandOutcome::Done
+    );
+    assert!(waits(set.tool(&key, "create_task", new("E")).await));
+
+    // Everywhere leaves nothing to ask, and a newer answer replaces the older ones inside it.
+    let everywhere = allow(AnswerPlace::Server, true);
+    assert_eq!(set.client.command(everywhere).await, CommandOutcome::Done);
+    set.client
+        .until(|app| {
+            let question = app.decisions.values().next().unwrap();
+            ["B", "D", "E"].iter().all(|title| started(app, title))
+                && question.state == DecisionState::Withdrawn
+        })
+        .await;
+    assert_eq!(set.client.command(not_here).await, CommandOutcome::Done);
+    assert!(waits(set.tool(&key, "create_task", new("F")).await));
+    assert!(!waits(set.tool(&other_key, "create_task", new("G")).await));
+
+    // Taken back, it pauses and asks again.
+    let no_longer = allow(AnswerPlace::Server, false);
+    assert_eq!(set.client.command(no_longer).await, CommandOutcome::Done);
+    set.client
+        .until(|app| {
+            let mut questions = app.decisions.values();
+            questions.any(|question| question.state == DecisionState::Open)
+        })
+        .await;
+    assert!(waits(set.tool(&other_key, "create_task", new("H")).await));
+}
