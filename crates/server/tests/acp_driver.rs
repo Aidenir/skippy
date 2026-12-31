@@ -349,3 +349,89 @@ fn what_there_is_of_a_plan_stays_after_an_interrupt() {
     assert_eq!(texts(&events), "First, I");
     assert_eq!(end(&events), Some(TurnEndReason::Interrupted));
 }
+
+fn models(names: &[&str], current: &str) -> Value {
+    let choice = |name: &&str| json!({ "value": name, "name": name });
+    let choices: Vec<Value> = names.iter().map(choice).collect();
+    json!([{ "id": "model", "category": "model", "currentValue": current, "options": choices }])
+}
+
+fn changed(names: &[&str], current: &str) -> Value {
+    update(&json!({
+        "sessionUpdate": "config_option_update",
+        "configOptions": models(names, current),
+    }))
+}
+
+#[test]
+fn models_that_come_late_are_offered_too() {
+    let mut heard = Value::Null;
+    let mut say = |line: Value| {
+        let options = DRIVER.read_options(&mut heard, &line.to_string());
+        let next = DRIVER.ask_more(&mut heard, "/work").unwrap_or_default();
+        let next: Value = serde_json::from_str(&next).unwrap_or_default();
+        (options, next["method"].as_str().map(str::to_owned))
+    };
+    let asks = |method: &str| (None, Some(method.to_owned()));
+    let opened = |names: &[&str], current: &str| {
+        let options = models(names, current);
+        json!({ "id": "open", "result": { "sessionId": "one", "configOptions": options } })
+    };
+    let answer = |id: &str| json!({ "id": id, "result": {} });
+    let abilities = json!({ "sessionCapabilities": { "delete": {} } });
+    let greeting = json!({ "id": "initialize", "result": { "agentCapabilities": abilities } });
+
+    assert_eq!(say(greeting), asks("session/new"));
+    assert_eq!(
+        say(opened(&["free", "other"], "free")),
+        asks("session/set_config_option")
+    );
+    assert_eq!(
+        say(changed(&["free", "other", "mine"], "free")),
+        (None, None)
+    );
+    assert_eq!(say(answer("model")), asks("session/delete"));
+    assert_eq!(say(answer("delete")), asks("session/new"));
+    let all = ["free", "other", "mine"];
+    assert_eq!(say(opened(&all, "mine")), asks("session/set_config_option"));
+    // The same ones are no news.
+    assert_eq!(say(changed(&all, "free")), (None, None));
+    for _ in 1..all.len() {
+        assert_eq!(say(answer("model")), asks("session/set_config_option"));
+    }
+    assert_eq!(say(answer("model")), asks("session/delete"));
+    let (options, _) = say(answer("delete"));
+    let offered = options.unwrap().models.into_iter();
+    let offered: Vec<(String, bool)> = offered.map(|it| (it.id, it.is_default)).collect();
+    assert_eq!(
+        offered,
+        [("free", false), ("other", false), ("mine", true)].map(|(id, it)| (id.to_owned(), it))
+    );
+}
+
+#[test]
+fn a_chat_goes_back_to_the_usual_model_that_came_late() {
+    let mut state = DRIVER.begin(&Start::default()).state;
+    let opened = json!({ "sessionId": "main", "configOptions": models(&["free"], "free") });
+    let opened = json!({ "id": "open", "result": opened });
+    read(&mut state, &[greeting("2.7.0", true), opened]);
+    read(&mut state, &[changed(&["free", "mine"], "mine")]);
+    let usual = ChatSettings::default();
+    let picked = ChatSettings {
+        model: Some("free".into()),
+        ..ChatSettings::default()
+    };
+    assert!(
+        DRIVER
+            .configure(&mut state, &usual, &picked)
+            .contains("free")
+    );
+    // What the agent uses now is what the user picked.
+    read(&mut state, &[json!({ "id": "model", "result": {} })]);
+    read(&mut state, &[changed(&["free", "mine", "more"], "free")]);
+    assert!(
+        DRIVER
+            .configure(&mut state, &picked, &usual)
+            .contains("mine")
+    );
+}
