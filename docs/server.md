@@ -151,9 +151,15 @@ An agent asks for a worktree, and the server makes it inside the task's folder, 
 
 When the task is done or closed and its agents are quiet, the server removes the worktree. If files are not committed or commits are not pushed, it is `kept` instead, with the reason, and checked again every five minutes. Only the user can have it removed anyway, from an app, and only while exactly what they saw would get lost. Files that git ignores do go, and the branch stays in the repository.
 
+### Start folders
+
+The user can keep several folders to start work in, such as one with all repositories of a company and one that is a single program. `start_folders.rs` puts a file `SKIPPER.md` in each, which says what the folder is about. The first version lists the repositories in it, with the first line of their readmes. Agents that start there get the file with their instructions, and correct it when they learn something lasting. Skipper never replaces it, and git is told to leave it out of commits, with a line in `.git/info/exclude`.
+
+A project that starts in a repository uses it. In any other start folder the project begins without repositories, and its agents hear which ones are there. They get those that the user trusts without a question, and the others after a yes. The real path counts, so a link does not lead to a repository elsewhere.
+
 ### More repositories
 
-A project can use every repository on the machine, but an agent has to ask for one that is not in its project yet. `wider_scope.rs` puts that to the user, unless they have allowed it for good. A yes also counts as trust in that repository. A no holds until the user adds it themselves or allows it.
+A project can use every repository on the machine, but an agent has to ask for one that is not in its project yet, unless it lies in the project's start folder. `wider_scope.rs` puts that to the user, unless they have allowed it for good. A yes also counts as trust in that repository. A no holds until the user adds it themselves or allows it.
 
 `cloning.rs` clones with the user's own git, and with the login of `gh` where git has none for GitHub. The new folder only gets its name once it is complete.
 

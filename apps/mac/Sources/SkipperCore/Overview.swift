@@ -21,7 +21,7 @@ public struct Overview: Sendable, Equatable {
     /// Subagents and shells, in every chat.
     public private(set) var runningWork: [ItemId: Item] = [:]
     public private(set) var settings = ServerSettings(
-        startFolder: nil, defaultAgentId: nil, agentDefaults: [])
+        startFolder: nil, startFolders: nil, defaultAgentId: nil, agentDefaults: [])
 
     public init() {}
 
