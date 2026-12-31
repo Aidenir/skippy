@@ -261,3 +261,39 @@ async fn claude_and_codex_take_turns() {
     assert!(!briefs[1].contains("apple"), "{}", briefs[1]);
     assert!(!briefs[2].contains("pear"), "{}", briefs[2]);
 }
+
+#[tokio::test]
+#[ignore = "needs Claude Code and Codex"]
+async fn a_command_can_be_the_first_message_after_a_switch() {
+    let model = Model::start(1).await;
+    let server = TestServer::start_with_both(&model.url);
+    let skill = "---\nname: greet\ndescription: Greets\n---\nSay GOOD MORNING to them.";
+    for folder in [
+        server.codex_home().join("skills/greet"),
+        std::path::Path::new(&server.folder()).join(".claude/skills/greet"),
+    ] {
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("SKILL.md"), skill).unwrap();
+    }
+    let device = server.pair().await;
+    let mut client = server.connect(&device, App::default()).await;
+    let chat = client.create_chat(&server, "claude").await;
+    client.say(&chat, "Plant an apple").await;
+    client.until_idle(&chat).await;
+
+    for (agent, start, missed) in [
+        ("codex", "Claude worked in this chat", "Plant an apple"),
+        ("claude", "you worked in this chat before", "/greet codex"),
+    ] {
+        switch(&mut client, &chat, agent, false).await;
+        let message = client.say(&chat, &format!("/greet {agent}")).await;
+        client
+            .until(|app| app.delivery(&message) == Some(Delivery::Delivered))
+            .await;
+        client.until_idle(&chat).await;
+        let seen = model.seen.lock().unwrap().clone();
+        assert!(seen.contains("GOOD MORNING"), "{agent}: {seen}");
+        let (_, brief) = seen.split_once(start).expect(agent);
+        assert!(brief.contains(missed), "{agent}: {brief}");
+    }
+}

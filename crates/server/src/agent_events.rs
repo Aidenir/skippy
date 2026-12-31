@@ -221,9 +221,9 @@ impl Tx<'_> {
                     attachment: attachment.clone(),
                     path: dir.attachment(attachment),
                 });
-                // A command only works when it comes first.
+                let is_command = message.text.starts_with('/');
                 let mut parts = Vec::new();
-                if !message.text.starts_with('/') {
+                if !is_command || driver.command_takes_notes(&message.text) {
                     parts.extend(self.brief_for(&session.id, &item)?);
                     parts.extend(self.news_about_allowed(
                         &session.id,
@@ -231,7 +231,9 @@ impl Tx<'_> {
                         &item.id,
                     )?);
                 }
-                parts.push(message.text.clone());
+                // A command only works when it comes first.
+                let place = if is_command { 0 } else { parts.len() };
+                parts.insert(place, message.text.clone());
                 let text = parts.join("\n\n");
                 let message = Message {
                     id: &self.given_as(&item.id)?,

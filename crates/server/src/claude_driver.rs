@@ -25,6 +25,12 @@ use crate::programs::{find_program, version_output};
 /// The version this driver was written for and is tested with.
 pub const TESTED_VERSION: &str = "2.1.358";
 
+/// Commands that Claude Code carries out itself. All others are texts for the model, which
+/// gets to see what follows them.
+const OWN_COMMANDS: &[&str] = &[
+    "/clear", "/compact", "/config", "/context", "/cost", "/effort", "/fast", "/model", "/usage",
+];
+
 pub(crate) const ALLOW: &str = "allow";
 pub(crate) const DENY: &str = "deny";
 /// How the ids of changes to the settings begin.
@@ -244,6 +250,11 @@ impl Driver for ClaudeDriver {
             launch,
             input: control(OPTIONS, &json!({ "subtype": "initialize" })),
         })
+    }
+
+    fn command_takes_notes(&self, text: &str) -> bool {
+        let name = text.split_whitespace().next().unwrap_or_default();
+        !OWN_COMMANDS.contains(&name)
     }
 
     fn judge(&self, instructions: &str, message: &str) -> Option<Judge> {

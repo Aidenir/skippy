@@ -57,6 +57,12 @@ pub trait Driver: Send + Sync {
         String::new()
     }
 
+    /// Whether the model also reads what follows a command like this one. Then it can be told
+    /// what happened in the chat before it.
+    fn command_takes_notes(&self, _text: &str) -> bool {
+        false
+    }
+
     /// The input that asks for a message that the agent has not read yet. It answers with
     /// `MessageReturned` or `MessageKept`.
     fn take_back(&self, _state: &Value, _id: &ItemId) -> Option<String> {

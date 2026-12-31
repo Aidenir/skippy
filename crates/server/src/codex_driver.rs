@@ -289,6 +289,11 @@ impl Driver for CodexDriver {
         parts.options()
     }
 
+    fn command_takes_notes(&self, _text: &str) -> bool {
+        // A skill comes with the whole message, and nothing else is a command here.
+        true
+    }
+
     fn judge(&self, instructions: &str, message: &str) -> Option<Judge> {
         let launch = self.launch(&Start::default());
         crate::codex_judge::judge(launch, instructions, message)
