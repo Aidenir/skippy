@@ -57,7 +57,7 @@ async fn a_new_connection_is_told_to_look_at_the_output() {
     let mut link = Link::connect(&files, None).await.unwrap().unwrap();
     let news = tokio::time::timeout(Duration::from_secs(5), link.next()).await;
     assert!(matches!(news, Ok(Some(FromHolder::OutputGrew))));
-    link.send(&ToHolder::Stop).await.unwrap();
+    link.send(&ToHolder::Stop { at_once: false }).await.unwrap();
     while link.next().await.is_some() {}
 }
 

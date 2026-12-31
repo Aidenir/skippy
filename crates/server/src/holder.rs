@@ -66,7 +66,12 @@ pub enum ToHolder {
     /// Ignored when input with this number or a higher one was already written.
     Input { seq: u64, data: String },
     /// Ends the agent.
-    Stop,
+    Stop {
+        /// Without asking first. A shell can ignore the question, while the step it waits
+        /// for ends, and then it would go on with the next one.
+        #[serde(default)]
+        at_once: bool,
+    },
 }
 
 /// From the holder to the server, one JSON object per line.
@@ -78,6 +83,12 @@ pub enum FromHolder {
     InputWritten {
         seq: u64,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Stop {
+    Politely,
+    AtOnce,
 }
 
 struct AgentInput {
@@ -129,7 +140,7 @@ async fn hold(files: &HolderFiles, launch: &Launch) -> Result<ExitStatus> {
 
     let grew = watch::Sender::new(0u64);
     let mut copying = tokio::spawn(copy_output(output, files.output(), grew.clone()));
-    let stop = watch::Sender::new(false);
+    let stop = watch::Sender::new(None);
     let serving = tokio::spawn(serve(listener, input, grew, stop.clone()));
 
     let status = wait(&mut child, group, stop.subscribe()).await;
@@ -167,16 +178,27 @@ async fn end_group(group: Pid) {
 async fn wait(
     child: &mut Child,
     group: Option<Pid>,
-    mut stop: watch::Receiver<bool>,
+    mut stop: watch::Receiver<Option<Stop>>,
 ) -> Result<ExitStatus> {
-    tokio::select! {
+    let asked = async {
+        stop.wait_for(Option::is_some)
+            .await
+            .ok()
+            .and_then(|stop| *stop)
+    };
+    let stop = tokio::select! {
         status = child.wait() => return Ok(status?),
-        _ = stop.wait_for(|stop| *stop) => {}
-    }
+        stop = asked => stop,
+    };
     let signal = |signal| group.map(|group| killpg(group, signal));
-    signal(Signal::SIGTERM);
-    if let Ok(status) = tokio::time::timeout(Duration::from_secs(5), child.wait()).await {
-        return Ok(status?);
+    if stop == Some(Stop::AtOnce) {
+        // They do not all get a signal at the same moment, and nothing may go on in between.
+        signal(Signal::SIGSTOP);
+    } else {
+        signal(Signal::SIGTERM);
+        if let Ok(status) = tokio::time::timeout(Duration::from_secs(5), child.wait()).await {
+            return Ok(status?);
+        }
     }
     signal(Signal::SIGKILL);
     Ok(child.wait().await?)
@@ -204,7 +226,7 @@ async fn serve(
     listener: UnixListener,
     input: Arc<Mutex<AgentInput>>,
     grew: watch::Sender<u64>,
-    stop: watch::Sender<bool>,
+    stop: watch::Sender<Option<Stop>>,
 ) {
     loop {
         if let Ok((stream, _)) = listener.accept().await {
@@ -232,7 +254,7 @@ async fn serve_one(
     stream: UnixStream,
     input: Arc<Mutex<AgentInput>>,
     mut grew: watch::Receiver<u64>,
-    stop: watch::Sender<bool>,
+    stop: watch::Sender<Option<Stop>>,
 ) -> Result<()> {
     // The server may have looked at the output before this connection was accepted.
     grew.mark_changed();
@@ -249,8 +271,13 @@ async fn serve_one(
                     tokio::spawn(write_input(input.clone(), seq, data)).await??;
                     written.send(seq)?;
                 }
-                ToHolder::Stop => {
-                    stop.send_replace(true);
+                ToHolder::Stop { at_once } => {
+                    let how = if at_once {
+                        Stop::AtOnce
+                    } else {
+                        Stop::Politely
+                    };
+                    stop.send_replace(Some(how));
                 }
             }
         }
@@ -272,5 +299,23 @@ async fn serve_one(
     tokio::select! {
         result = reading => result,
         result = writing => result,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn holders_and_servers_of_other_versions_can_stop() {
+        #[derive(Deserialize)]
+        #[serde(tag = "type", rename_all = "camelCase")]
+        enum Old {
+            Stop,
+        }
+        let new = serde_json::to_string(&ToHolder::Stop { at_once: true }).unwrap();
+        assert!(matches!(serde_json::from_str(&new), Ok(Old::Stop)));
+        let old = serde_json::from_str(r#"{"type":"stop"}"#);
+        assert!(matches!(old, Ok(ToHolder::Stop { at_once: false })));
     }
 }

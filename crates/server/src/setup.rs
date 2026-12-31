@@ -24,12 +24,7 @@ const KEPT_OUTPUT: usize = 4000;
 /// Many tools are only found with the settings that shells read for a person, so the
 /// user's own shell runs the command as if they had typed it. Nobody can answer
 /// questions, so there is no input.
-///
-/// Such a shell ignores the signal that stops it, and would go on with the next step. The
-/// one around it ends the whole group instead.
-const SCRIPT: &str = r#"trap 'kill -KILL 0' TERM
-"$0" -l -i -c "$1" < /dev/null 2>&1 &
-wait $!"#;
+const SCRIPT: &str = r#"exec "$0" -l -i -c "$1" < /dev/null 2>&1"#;
 
 /// What a repository can hold to suggest its command.
 const SUGGESTION: &str = ".skipper/setup";
@@ -80,7 +75,7 @@ pub async fn set_up(
             };
         }
         // An error means that it ended by itself in the meantime.
-        if stopped.is_some() && open.send(&ToHolder::Stop).await.is_ok() {
+        if stopped.is_some() && open.send(&ToHolder::Stop { at_once: true }).await.is_ok() {
             while open.next().await.is_some() {}
         }
         // The connection ends a moment before the result is written. This waits until the
