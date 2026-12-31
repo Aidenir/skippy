@@ -180,6 +180,31 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// For a conversation that began with this model.
+    pub fn resumed(usual_model: Option<String>) -> Self {
+        Self {
+            usual_model,
+            ..Self::default()
+        }
+    }
+
+    pub fn usual_model(&self) -> Option<&str> {
+        self.usual_model.as_deref()
+    }
+
+    /// What a continued conversation still uses, although the chat no longer wants it. The
+    /// user can change their mind while no agent runs.
+    pub fn left_over(&self, answer: &Value, wanted: &ChatSettings) -> ChatSettings {
+        let now = |category| current(answer, category).map(|(_, value)| value);
+        let model = now(MODEL_CATEGORY).filter(|model| Some(model) != self.usual_model.as_ref());
+        let effort = now(EFFORT_CATEGORY).filter(|effort| effort != USUAL_EFFORT);
+        ChatSettings {
+            model: model.filter(|_| wanted.model.is_none()),
+            effort: effort.filter(|_| wanted.effort.is_none()),
+            ..ChatSettings::default()
+        }
+    }
+
     pub fn hear(&mut self, answer: &Value, is_new: bool) {
         if let Some((id, current)) = current(answer, MODEL_CATEGORY) {
             self.model = Some(id);

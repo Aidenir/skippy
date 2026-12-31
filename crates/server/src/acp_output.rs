@@ -158,14 +158,34 @@ fn parent(subagent: &str) -> Option<String> {
     (!subagent.is_empty()).then(|| agent_key(subagent))
 }
 
+/// Parts the conversation from the model it began with, which the agent does not tell again.
+const MODEL_MARK: char = ' ';
+
+/// The conversation and its usual model, from what the chat remembers.
+pub fn remembered(resume: &str) -> (&str, Option<&str>) {
+    match resume.split_once(MODEL_MARK) {
+        Some((session, model)) => (session, Some(model)),
+        None => (resume, None),
+    }
+}
+
 impl State {
     pub fn new(start: &Start) -> Self {
+        let (session, model) = remembered(start.resume.as_deref().unwrap_or_default());
         Self {
             folder: start.folder.clone(),
-            session: start.resume.clone().unwrap_or_default(),
+            session: session.to_owned(),
+            settings: Settings::resumed(model.map(str::to_owned)),
             is_new: start.resume.is_none(),
             wanted: start.settings.clone(),
             ..Self::default()
+        }
+    }
+
+    fn resume_id(&self) -> String {
+        match self.settings.usual_model() {
+            Some(model) => format!("{}{MODEL_MARK}{model}", self.session),
+            None => self.session.clone(),
         }
     }
 
@@ -395,9 +415,11 @@ impl Reader<'_> {
             self.state.session = session.to_owned();
         }
         self.state.settings.hear(answer, self.state.is_new);
-        let input = self
-            .state
-            .configure(&ChatSettings::default(), &self.state.wanted);
+        let old = match self.state.is_new {
+            true => ChatSettings::default(),
+            false => self.state.settings.left_over(answer, &self.state.wanted),
+        };
+        let input = self.state.configure(&old, &self.state.wanted);
         for call in input.lines() {
             let call: Value = serde_json::from_str(call).unwrap_or_default();
             let id = text_of(&call["id"]).to_owned();
@@ -439,7 +461,7 @@ impl Reader<'_> {
         self.state
             .begin_turn(Some(prompt.to_owned()), by, self.events);
         self.events.push(AgentEvent::Conversation {
-            resume_id: self.state.session.clone(),
+            resume_id: self.state.resume_id(),
         });
         if let Some(id) = prompt.strip_prefix(PROMPT) {
             let id = ItemId(id.to_owned());

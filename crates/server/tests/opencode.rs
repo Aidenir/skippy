@@ -571,6 +571,20 @@ async fn a_chat_uses_the_chosen_model_and_effort() {
     server.restart();
     let mut client = server.connect(&device, client.leave()).await;
     assert_eq!(say(&mut client).await, chosen);
+
+    // Back to the usual ones, in a process that did not begin the conversation.
+    let usual = "claude-haiku-5-5";
+    client.command(change(&chat, None, None)).await;
+    assert_eq!(say(&mut client).await.0, usual);
+
+    // And while none runs.
+    client
+        .command(change(&chat, Some(other), Some("high")))
+        .await;
+    assert_eq!(say(&mut client).await, chosen);
+    server.kill_agent();
+    client.command(change(&chat, None, None)).await;
+    assert_eq!(say(&mut client).await.0, usual);
 }
 
 #[tokio::test]

@@ -12,7 +12,7 @@ use skipper_protocol::{
 };
 
 use crate::acp_options::Heard;
-use crate::acp_output::{State, read};
+use crate::acp_output::{State, read, remembered};
 use crate::driver::{AgentEvent, AskOptions, Beginning, Driver, Launch, Message, Phase, Start};
 
 // Agents repeat these in their responses, which is how they are recognised.
@@ -235,7 +235,7 @@ impl<A: AcpAgent> Driver for AcpDriver<A> {
         let mut open = json!({ "cwd": start.folder, "mcpServers": servers });
         let method = match &start.resume {
             Some(session) => {
-                open["sessionId"] = session.as_str().into();
+                open["sessionId"] = remembered(session).0.into();
                 "session/resume"
             }
             None => "session/new",
