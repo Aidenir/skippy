@@ -20,6 +20,7 @@ struct ChatSidebar: View {
     private var pullRequests: [PullRequest] {
         task.map { session.overview.pullRequests(of: $0.id) } ?? []
     }
+    private var webPages: [WebPage] { session.overview.webPages(beside: chat) }
     private var plan: [PlanEntry] { timeline?.plan?.entries ?? [] }
     /// The project's own chat shows what runs anywhere in the project.
     private var running: [Item] {
@@ -31,7 +32,7 @@ struct ChatSidebar: View {
 
     var hasContent: Bool {
         task != nil || !tasks.isEmpty || !plan.isEmpty || !running.isEmpty
-            || !terminals.isEmpty
+            || !terminals.isEmpty || !webPages.isEmpty
     }
 
     var body: some View {
@@ -44,6 +45,13 @@ struct ChatSidebar: View {
                 if !pullRequests.isEmpty {
                     section("Pull requests", "\(pullRequests.count)") {
                         ForEach(pullRequests, id: \.id) { PullRequestCard(pullRequest: $0) }
+                    }
+                }
+                if !webPages.isEmpty {
+                    section("Web pages", "\(webPages.count)") {
+                        ForEach(webPages, id: \.id) {
+                            WebPageRow(page: $0, chat: chat, session: session)
+                        }
                     }
                 }
                 if !tasks.isEmpty {

@@ -114,6 +114,8 @@ extension AppModel {
             {
                 NSWorkspace.shared.open(url)
             }
+        case .webPage(let id):
+            if let session, let page = overview.webPages[id] { open(page, on: session) }
         case .merge(let id):
             if let pullRequest = overview.pullRequests[id], pullRequest.isReady,
                 let details = pullRequest.details,
