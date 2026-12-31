@@ -66,7 +66,7 @@ impl Connection {
             subscribed: false,
             terminals: Attachments::new(),
             slow: JoinSet::new(),
-            linear_done: None,
+            slow_done: None,
         }
         .run()
         .await;
@@ -167,8 +167,8 @@ struct SignedIn {
     terminals: Attachments,
     /// Results that take a while.
     slow: JoinSet<ServerMessage>,
-    /// Closes when the last command about Linear is done. The next one waits for it.
-    linear_done: Option<oneshot::Receiver<()>>,
+    /// Closes when the last command that takes a while is done. The next one waits for it.
+    slow_done: Option<oneshot::Receiver<()>>,
 }
 
 impl SignedIn {
@@ -360,11 +360,11 @@ impl SignedIn {
         }
         if matches!(
             call.command,
-            Command::ConnectLinear(_) | Command::DisconnectLinear
+            Command::ConnectLinear(_) | Command::DisconnectLinear | Command::UpdateServer
         ) {
             let device = self.device.clone();
-            let (done, linear_done) = oneshot::channel::<()>();
-            let earlier = self.linear_done.replace(linear_done);
+            let (done, slow_done) = oneshot::channel::<()>();
+            let earlier = self.slow_done.replace(slow_done);
             let id = call.id.clone();
             // Like other commands, it is finished even if the app hangs up.
             let running = tokio::spawn(async move {
@@ -372,7 +372,10 @@ impl SignedIn {
                 if let Some(earlier) = earlier {
                     let _ = earlier.await;
                 }
-                server.linear.run_command(&device, &call).await
+                match call.command {
+                    Command::UpdateServer => server.updater.run_command(&device, &call.id).await,
+                    _ => server.linear.run_command(&device, &call).await,
+                }
             });
             self.slow.spawn(async move {
                 let outcome = running.await.map_err(Into::into).flatten();

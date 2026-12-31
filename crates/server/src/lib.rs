@@ -55,6 +55,7 @@ pub mod tasks;
 pub mod terminals;
 pub mod tickets;
 pub mod tools_program;
+pub mod updater;
 pub mod waiting_messages;
 pub mod web_pages;
 pub mod worktrees;
