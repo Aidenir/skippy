@@ -1,4 +1,8 @@
-import CryptoKit
+#if canImport(CryptoKit)
+    import CryptoKit
+#else
+    import Crypto
+#endif
 import Foundation
 import SkipperCore
 import SkipperProtocol
@@ -9,9 +13,12 @@ import SkipperProtocol
 public actor FakeServer {
     public typealias ConnectionId = Int
 
-    private struct Connection {
+    struct Connection {
         /// Nil ends the connection.
         let send: @Sendable (ServerMessage?) -> Void
+        let sendFrame: @Sendable (TerminalFrame) -> Void
+        /// The terminals it is attached to.
+        var channels: [UInt32: TerminalId] = [:]
         let challenge: String
         var deviceId: DeviceId?
         var isSubscribed = false
@@ -29,7 +36,7 @@ public actor FakeServer {
 
     private var codes: Set<String> = []
     private var devices: [DeviceId: PairedDevice] = [:]
-    private var connections: [ConnectionId: Connection] = [:]
+    var connections: [ConnectionId: Connection] = [:]
     private var nextConnection = 1
     private var results: [CommandId: CommandOutcome] = [:]
 
@@ -50,6 +57,8 @@ public actor FakeServer {
     var planLimits: [PlanLimits] = []
     var decisions: [DecisionId: Decision] = [:]
     var services: [ServiceId: Service] = [:]
+    var files = FakeFiles()
+    var terminals: [TerminalId: FakeTerminal] = [:]
     var settings = ServerSettings(startFolder: nil, defaultAgentId: nil, agentDefaults: [])
     var standingAnswers: [StandingAnswerId: StandingAnswer] = [:]
     var uploads: [AttachmentId: (attachment: Attachment, data: Data)] = [:]
@@ -85,11 +94,15 @@ public actor FakeServer {
         return code
     }
 
-    public func connect(_ send: @escaping @Sendable (ServerMessage?) -> Void) -> ConnectionId {
+    public func connect(
+        _ send: @escaping @Sendable (ServerMessage?) -> Void,
+        frames: @escaping @Sendable (TerminalFrame) -> Void
+    ) -> ConnectionId {
         let id = nextConnection
         nextConnection += 1
         let challenge = UUID().uuidString
-        connections[id] = Connection(send: send, challenge: challenge)
+        connections[id] = Connection(
+            send: send, sendFrame: frames, challenge: challenge)
         send(
             .hello(
                 Hello(
@@ -108,7 +121,21 @@ public actor FakeServer {
         connections = [:]
     }
 
-    public func receive(_ message: ClientMessage, from id: ConnectionId) {
+    /// Returns whether the message made sense.
+    public func receive(_ message: TransportMessage, from id: ConnectionId) -> Bool {
+        switch message {
+        case .text(let data):
+            guard let message = try? JSONDecoder().decode(ClientMessage.self, from: data)
+            else { return false }
+            receive(message, from: id)
+        case .binary(let data):
+            guard let frame = TerminalFrame(data) else { return false }
+            receive(frame, from: id)
+        }
+        return true
+    }
+
+    private func receive(_ message: ClientMessage, from id: ConnectionId) {
         guard let connection = connections[id] else { return }
         switch (message, connection.deviceId) {
         case (.pair(let pair), nil): register(pair, on: id)
@@ -122,6 +149,8 @@ public actor FakeServer {
         case (.query(let call), .some(let deviceId)):
             let outcome = answer(call.query, for: deviceId)
             connection.send(.queryResult(QueryResult(id: call.id, outcome: outcome)))
+        case (.attachTerminal(let attach), .some): self.attach(attach, on: id)
+        case (.detachTerminal(let detach), .some): self.detach(detach, on: id)
         default: refuse(id, .badMessage)
         }
     }
@@ -183,7 +212,8 @@ public actor FakeServer {
                         openDecisions: decisions.values.filter { $0.state == .open }, runningWork: [], projects: Array(projects.values),
                         repositories: Array(repositories.values), tasks: Array(tasks.values),
                         tickets: Array(tickets.values),
-                        pullRequests: Array(pullRequests.values), worktrees: [], terminals: [],
+                        pullRequests: Array(pullRequests.values), worktrees: [],
+                        terminals: terminals.values.map(\.terminal),
                         planLimits: planLimits, webPages: [], services: Array(services.values),
                         standingAnswers: Array(standingAnswers.values), settings: settings)))
         }
@@ -218,6 +248,8 @@ public actor FakeServer {
                     }))
         case .findTickets(let query): return findTickets(query.text)
         case .findFolders(let query): return findFolders(query)
+        case .listFolder(let query): return listFolder(query)
+        case .readFile(let query): return readFile(query)
         case .findFiles(let query): return .files(Self.findFiles(query))
         case .agentOptions(let query): return .agentOptions(Self.options(for: query.agentId))
         case .attachment(let query): return answer(query)
@@ -273,6 +305,10 @@ public actor FakeServer {
                     id: .linear, state: isConnected ? .connected : .signedOut,
                     account: isConnected ? "you@example.com" : nil))
             return .done
+        case .saveFile(let file): return saveFile(file)
+        case .openTerminal(let open): return openTerminal(open)
+        case .resizeTerminal(let resize): return resizeTerminal(resize)
+        case .closeTerminal(let close): return closeTerminal(close)
         case .renameChat(let rename):
             return change(rename.chatId) { $0.with(title: rename.title) }
         case .archiveChat(let archive):

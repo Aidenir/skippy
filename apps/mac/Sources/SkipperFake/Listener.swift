@@ -1,3 +1,5 @@
+#if canImport(Network)
+
 import Foundation
 import Network
 import Security
@@ -68,7 +70,7 @@ public final class Listener: Sendable {
 }
 
 private func serve(_ connection: NWConnection, with server: FakeServer, on queue: DispatchQueue) {
-    let (messages, received) = AsyncStream.makeStream(of: ClientMessage.self)
+    let (messages, received) = AsyncStream.makeStream(of: TransportMessage.self)
     connection.stateUpdateHandler = { state in
         switch state {
         case .failed, .cancelled: received.finish()
@@ -89,21 +91,36 @@ private func serve(_ connection: NWConnection, with server: FakeServer, on queue
                     // After a close, the other side leaves once it has read everything.
                     if error != nil { connection.cancel() }
                 })
+        } frames: { frame in
+            let context = NWConnection.ContentContext(
+                identifier: "frame", metadata: [NWProtocolWebSocket.Metadata(opcode: .binary)])
+            connection.send(
+                content: frame.encoded(), contentContext: context, isComplete: true,
+                completion: .contentProcessed { error in
+                    if error != nil { connection.cancel() }
+                })
         }
-        for await message in messages { await server.receive(message, from: id) }
+        for await message in messages {
+            guard await server.receive(message, from: id) else { break }
+        }
         await server.disconnect(id)
         connection.cancel()
     }
 }
 
 private func receive(
-    on connection: NWConnection, into received: AsyncStream<ClientMessage>.Continuation
+    on connection: NWConnection, into received: AsyncStream<TransportMessage>.Continuation
 ) {
-    connection.receiveMessage { data, _, _, error in
-        guard error == nil, let data,
-            let message = try? JSONDecoder().decode(ClientMessage.self, from: data)
-        else { return received.finish() }
-        received.yield(message)
+    connection.receiveMessage { data, context, _, error in
+        let metadata =
+            context?.protocolMetadata(definition: NWProtocolWebSocket.definition)
+            as? NWProtocolWebSocket.Metadata
+        guard error == nil, let data, let metadata else { return received.finish() }
+        switch metadata.opcode {
+        case .text: received.yield(.text(data))
+        case .binary: received.yield(.binary(data))
+        default: return received.finish()
+        }
         receive(on: connection, into: received)
     }
 }
@@ -155,3 +172,5 @@ private func makeIdentity() throws -> (SecIdentity, Data) {
     else { throw FakeServerError.identity }
     return (identity, SecCertificateCopyData(certificate) as Data)
 }
+
+#endif

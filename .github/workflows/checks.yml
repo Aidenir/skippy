@@ -71,3 +71,5 @@ jobs:
         with:
           persist-credentials: false
       - run: swift test --package-path swift/SkipperProtocol
+      # The logic of the Mac app. Its views only build on a Mac.
+      - run: swift test --package-path apps/mac -Xswiftc -warnings-as-errors
