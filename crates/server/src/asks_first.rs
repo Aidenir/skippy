@@ -92,6 +92,7 @@ pub fn check_command(command: &str, folder: &Path) -> Verdict {
         whole: command,
         depth: 0,
         given: None,
+        gives_too_much: false,
         is_carried: false,
     };
     let mut place = Place::new(folder);
@@ -435,6 +436,8 @@ struct Script<'a> {
     /// What the values of its variables could do, for a command that has an unknown one in
     /// place of what it does.
     given: Option<ActKind>,
+    /// Whether one of those values is a folder that must never be deleted.
+    gives_too_much: bool,
 }
 
 impl Script<'_> {
@@ -455,6 +458,11 @@ impl Script<'_> {
                 .iter()
                 .find_map(|simple| vague_act(&simple.given))
                 .or(self.given),
+            gives_too_much: self.gives_too_much
+                || found
+                    .iter()
+                    .flat_map(|simple| &simple.given)
+                    .any(is_too_much),
             ..*self
         };
         let id = place.known.borrow_mut().next_script();
@@ -549,6 +557,10 @@ impl Script<'_> {
                 Verdict::Go => ask_about(self.given.filter(|_| is_unknown).map(Act::unclear)),
                 verdict => verdict,
             }
+        };
+        let deletes_too_much = |arguments: &[Word]| {
+            let is_given = |name: &Word| self.gives_too_much && name.unsure && is_empty(name);
+            deletes(arguments, |name| is_too_much(name) || is_given(name))
         };
         match name {
             _ if first.unsure && deletes_too_much(arguments) => Verdict::Refuse(TOO_MUCH),
@@ -697,7 +709,8 @@ fn vague_act(words: &[Word]) -> Option<ActKind> {
     merge.or(push).or(names_act(words))
 }
 
-/// Whether a variable says what git or `gh` does. That is in the first `count` names.
+/// Whether a variable says what git or `gh` does, as in `gh pr $A 5`. That is in the first
+/// `count` names.
 fn has_unknown_action(arguments: &[Word], count: usize) -> bool {
     let with_value = ["-C", "-c", "-R", "--repo", "--hostname"];
     let mut is_value = false;
@@ -898,7 +911,8 @@ fn program(word: &Word) -> &str {
 }
 
 /// Everything on the machine, everything of the user's, or `$X/` where X may be empty.
-fn deletes_too_much(arguments: &[Word]) -> bool {
+/// Whether this deletes a folder like that, with all that is in it.
+fn deletes(arguments: &[Word], is_one: impl Fn(&Word) -> bool) -> bool {
     let (options, names): (Vec<&Word>, Vec<&Word>) = arguments
         .iter()
         .partition(|word| word.text.starts_with('-'));
@@ -906,18 +920,18 @@ fn deletes_too_much(arguments: &[Word]) -> bool {
         let text = option.text.as_str();
         text == "--recursive" || (!text.starts_with("--") && text.contains(['r', 'R']))
     });
+    recursive && names.into_iter().any(is_one)
+}
+
+fn is_too_much(name: &Word) -> bool {
     let home = std::env::home_dir().unwrap_or_default();
-    let home = home.to_string_lossy();
-    recursive
-        && names.iter().any(|name| {
-            let inside = name.text.trim_end_matches('*');
-            let folder = inside.trim_end_matches(['/', '.']);
-            let is_whole = matches!(folder, "" | "~" | "/home" | "/Users") || folder == home;
-            // `*` alone and `.` are the folder that the agent works in.
-            let is_absolute = inside.starts_with(['/', '~']);
-            (is_whole && is_absolute)
-                || (name.unsure && name.text.starts_with("*/") && is_empty(name))
-        })
+    let inside = name.text.trim_end_matches('*');
+    let folder = inside.trim_end_matches(['/', '.']);
+    let is_whole =
+        matches!(folder, "" | "~" | "/home" | "/Users") || folder == home.to_string_lossy();
+    // `*` alone and `.` are the folder that the agent works in.
+    let is_absolute = inside.starts_with(['/', '~']);
+    (is_whole && is_absolute) || (name.unsure && name.text.starts_with("*/") && is_empty(name))
 }
 
 fn is_empty(name: &Word) -> bool {
@@ -2091,6 +2105,46 @@ mod tests {
     }
 
     #[test]
+    fn short_forms_and_variables_are_looked_into() {
+        let folder = clone_of("main");
+        check(
+            folder.path(),
+            true,
+            &[
+                "for x (5 6) gh pr merge $x",
+                "if [[ -n a ]] git push origin main",
+                "{ true } always { gh pr merge 5 }",
+                "case a in (a) gh pr merge 5;; esac",
+                "repeat 1 gh pr merge 5",
+                "for a in merge; do gh pr $a 5; done",
+                "for a (merge) gh pr $a 5",
+                "for a in push; do git $a origin main; done",
+                "A=merge; [ x ] && A=view; gh pr $A 5",
+                "gh pr ${A:-merge} 5",
+                "for x in 'gh pr merge 5'; do $x; done",
+                "for x in 'gh pr merge 5'; do eval $x; done",
+                "for x in 'gh pr merge'; do sh -c \"$x 5\"; done",
+                "x='gh pr merge 5'; $=x",
+                "x='gh pr merge 5'; ${=x}",
+                "set -- gh pr merge 5; \"$@\"",
+            ],
+        );
+        check(
+            folder.path(),
+            false,
+            &[
+                "for r in a b; do gh pr view $r --json mergeable; done",
+                "for b in merge-fix other; do git -C repo checkout $b; done",
+                "M='fix: merge the push queue'; git commit -m \"$M\"",
+                "if [[ -n a ]]; then cargo test; fi",
+                "case $x in (a) echo gh merge;; esac",
+                "f() { echo merge; }; f",
+                "for i in {1..3}; do curl -s localhost:3000/merge; done",
+            ],
+        );
+    }
+
+    #[test]
     fn a_merge_is_found_in_other_forms() {
         let folder = clone_of("main");
         check(
@@ -2742,6 +2796,9 @@ mod tests {
             "r\\m -rf ~",
             "A=r; ${A}m -rf /",
             "${UNSET:-rm} -rf \"$HOME\"/*",
+            "for d in build ~; do rm -rf $d; done",
+            "for d (~ /) rm -rf $d",
+            "set -- ~; rm -rf \"$@\"",
         ] {
             assert!(refused(command), "{command}");
         }
@@ -2753,6 +2810,9 @@ mod tests {
             "rm -rf ~/.cache/a",
             "rm -rf $UNKNOWN",
             "rm -rf $UNKNOWN/build",
+            "for d in build dist; do rm -rf $d; done",
+            "for d in ~ /; do rm -rf $d/build; done",
+            "for d in ~ /; do ls $d; done; rm -rf build",
             "rm /a",
             "git commit -m 'rm -rf /'",
         ] {
