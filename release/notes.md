@@ -1,4 +1,5 @@
 - Use Pi as an agent beside Claude, Codex and OpenCode. It needs Pi 1.1.0 or later.
 - Plan first now also works with OpenCode and Pi.
+- The list of OpenCode models is complete, also when OpenCode starts slowly.
 - Skipper is more careful about what you have allowed for good. It asks when your message didn't clearly say so.
 - A quick second click on the terminal button no longer opens an extra terminal.
