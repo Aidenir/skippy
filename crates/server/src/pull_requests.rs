@@ -152,7 +152,7 @@ impl Tx<'_> {
 
     /// Saves that the user wants this merged. `github` does it.
     pub fn merge_pull_request(&self, command: &MergePullRequest) -> Result<CommandOutcome> {
-        let Some(mut pull) = self.pull_request(&command.pull_request_id)? else {
+        let Some(pull) = self.pull_request(&command.pull_request_id)? else {
             let message = "That pull request does not exist.";
             return Ok(failed(FailureReason::NotFound, message));
         };
@@ -172,14 +172,24 @@ impl Tx<'_> {
         if pull.merge == Some(MergeProgress::Requested) {
             return wrong("It is already being merged.");
         }
+        self.request_merge(pull, command, false)?;
+        Ok(CommandOutcome::Done)
+    }
+
+    /// `automatic` when Skipper does it without a command from the user.
+    pub(crate) fn request_merge(
+        &self,
+        mut pull: PullRequest,
+        merge: &MergePullRequest,
+        automatic: bool,
+    ) -> Result<()> {
         self.run(
-            "INSERT INTO merges (pull_request_id, at, command) VALUES (?1, ?2, ?3)",
-            params![pull.id.0, self.now as i64, to_json(command)?],
+            "INSERT INTO merges (pull_request_id, at, command, automatic) VALUES (?1, ?2, ?3, ?4)",
+            params![pull.id.0, self.now as i64, to_json(merge)?, automatic],
         )?;
         pull.merge = Some(MergeProgress::Requested);
         pull.updated_at = self.now;
-        self.put_pull_request(&pull)?;
-        Ok(CommandOutcome::Done)
+        self.put_pull_request(&pull)
     }
 }
 

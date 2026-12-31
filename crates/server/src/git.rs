@@ -213,6 +213,14 @@ pub async fn add_worktree(repository: &Path, folder: &Path, branch: &str) -> Res
         )
         .await
     };
+    // What is on origin belongs to someone, and a pull request from it would seem to be
+    // the task's own.
+    if commit(format!("refs/remotes/origin/{branch}"))
+        .await
+        .is_ok()
+    {
+        bail!("there already is a branch called {branch} on origin");
+    }
     let start = commit(start)
         .await
         .context("the repository has no commits yet")?;
@@ -350,6 +358,16 @@ mod tests {
         let tree = place.join("two");
         add_worktree(&here, &tree, "two").await.unwrap();
         assert_eq!(run(&tree, &["rev-parse", "HEAD"]).await, first);
+
+        // Someone else's branch is not taken over, also if it was only just pushed.
+        run(
+            &tree,
+            &["push", "-q", origin_text, "HEAD:refs/heads/theirs"],
+        )
+        .await;
+        let taken = add_worktree(&here, &place.join("theirs"), "theirs").await;
+        assert!(taken.unwrap_err().to_string().contains("on origin"));
+        assert!(!place.join("theirs").exists());
 
         // It cannot be found without origin, and a guess could be wrong.
         run(

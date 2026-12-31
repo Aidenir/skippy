@@ -354,11 +354,16 @@ impl Agent {
         if has("permission") {
             self.use_tool(None)?;
         }
-        if has("push") {
+        let act = match () {
+            () if has("push") => Some((ActKind::PushToDefaultBranch, None)),
+            () if has("land") => Some((ActKind::Merge, Some("12".to_owned()))),
+            () => None,
+        };
+        if let Some((kind, pull_request)) = act {
             self.acts = vec![Act {
-                kind: ActKind::PushToDefaultBranch,
+                kind,
                 repository: Some("example/website".into()),
-                pull_request: None,
+                pull_request,
                 always_asks: false,
             }];
             self.use_tool(None)?;
