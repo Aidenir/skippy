@@ -19,12 +19,13 @@ data class Palette(
     val line: Color, val strongLine: Color, val track: Color,
     val text: Color, val muted: Color,
     val green: Color, val blue: Color, val yellow: Color, val orange: Color, val purple: Color, val red: Color,
-    val claude: Color, val codex: Color, val otherAgent: Color,
+    val claude: Color, val codex: Color, val openCode: Color, val otherAgent: Color,
 ) {
     /** Each agent keeps one color everywhere. */
     fun agent(id: AgentId) = when (id) {
         "claude" -> claude
         "codex" -> codex
+        "opencode" -> openCode
         else -> otherAgent
     }
 }
@@ -38,7 +39,8 @@ private val dark = Palette(
     text = Color(0xfffafaf9), muted = Color(0xffb5afa9),
     green = Color(0xff34d399), blue = Color(0xff7db4fb), yellow = Color(0xfffbbf24),
     orange = Color(0xfffb923c), purple = Color(0xffb79bfa), red = Color(0xfff87171),
-    claude = Color(0xfff0885a), codex = Color(0xff6ea8fe), otherAgent = Color(0xffc4b5fd),
+    claude = Color(0xfff0885a), codex = Color(0xff6ea8fe), openCode = Color(0xfff0a3e0),
+    otherAgent = Color(0xffc4b5fd),
 )
 
 private val light = Palette(
@@ -50,7 +52,8 @@ private val light = Palette(
     text = Color(0xff1c1917), muted = Color(0xff655e58),
     green = Color(0xff047857), blue = Color(0xff1d5fd1), yellow = Color(0xff946200),
     orange = Color(0xffb9430b), purple = Color(0xff6d3fd6), red = Color(0xffc02222),
-    claude = Color(0xffb84f22), codex = Color(0xff1f62cc), otherAgent = Color(0xff6b46c1),
+    claude = Color(0xffb84f22), codex = Color(0xff1f62cc), openCode = Color(0xffa3218e),
+    otherAgent = Color(0xff6b46c1),
 )
 
 private val LocalPalette = staticCompositionLocalOf { dark }
