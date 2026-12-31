@@ -1,4 +1,4 @@
-//! A stand-in for the models behind Claude Code, Codex and OpenCode. What it does is in the user's message:
+//! A stand-in for the models behind Claude Code, Codex, OpenCode and Pi. What it does is in the user's message:
 //! a JSON list of tool calls to make one by one, `count <n>`, or anything else.
 
 use std::sync::{Arc, Mutex};

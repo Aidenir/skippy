@@ -152,6 +152,40 @@ impl TestServer {
         self.home().join(".local/share/opencode")
     }
 
+    /// With the Pi from `SKIPPER_TEST_PI` or `PATH`, in the same way. `extension` is one of the
+    /// user's own.
+    pub fn start_with_pi(model: &str, extension: &str) -> Self {
+        let variable = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        let path = std::env::var("PATH").unwrap();
+        let mut server = Self::prepare(
+            0,
+            Some(vec![
+                variable("PATH", &path),
+                variable("NO_PROXY", "127.0.0.1"),
+                variable("PI_OFFLINE", "1"),
+            ]),
+        );
+        let models = serde_json::json!({ "providers": { "anthropic": {
+            "baseUrl": model, "apiKey": "not-a-real-key",
+        }}});
+        let settings = serde_json::json!({
+            "defaultProvider": "anthropic", "defaultModel": "claude-haiku-5-5",
+        });
+        let folder = server.pi_data();
+        std::fs::create_dir_all(folder.join("extensions")).unwrap();
+        std::fs::write(folder.join("models.json"), models.to_string()).unwrap();
+        std::fs::write(folder.join("settings.json"), settings.to_string()).unwrap();
+        if !extension.is_empty() {
+            std::fs::write(folder.join("extensions/own.js"), extension).unwrap();
+        }
+        server.restart();
+        server
+    }
+
+    pub fn pi_data(&self) -> std::path::PathBuf {
+        self.home().join(".pi/agent")
+    }
+
     /// With Claude Code and Codex, and the same stand-in.
     pub fn start_with_both(model: &str) -> Self {
         let mut server = Self::start_with_codex(model, "");
@@ -324,7 +358,7 @@ impl TestServer {
             program.env("SHELL", "/bin/sh");
         }
         program.arg("run");
-        for agent in ["claude", "codex", "opencode"] {
+        for agent in ["claude", "codex", "opencode", "pi"] {
             let path = match &self.stand_ins {
                 Some(folder) => Some(folder.join(agent).into_os_string()),
                 None => std::env::var_os(format!("SKIPPER_TEST_{}", agent.to_uppercase())),

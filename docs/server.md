@@ -110,6 +110,22 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 
 `opencode` is looked for in the same places as `claude`, and in `~/.opencode/bin`. `run --opencode <path>` picks another one.
 
+### Pi
+
+`pi` runs the [Pi](https://pi.dev) that is installed on the machine, as `pi --mode rpc`. It has to be version 1.1 or later, and an older one is told how to update. Pi uses its own logins and settings. Skipper never sees the logins: run `pi` once in a terminal and type `/login`. As with OpenCode, the keys `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` in the server's environment are not passed on.
+
+- **Permissions.** Pi never asks before it does something. So Skipper loads an extension into it, `pi_extension.js`, which asks Skipper before every tool call. See "What waits for the user". If the extension does not start, Skipper gives Pi no message at all.
+- **A no** comes with its reason, and Pi goes on with the rest.
+- **Model and effort** go with the next message, and do not change what Pi uses elsewhere. There is no fast mode and no planning first.
+- **Files.** Pi sees pictures right away, and gets the path of every file.
+- **Projects.** Skipper's tools and the project's instructions are given to that one process, beside the user's own, so nothing in the user's Pi settings changes. Pi only loads extensions and settings from a repository if the user trusted that folder in Pi itself.
+- **Extensions.** The user's own extensions work. When one asks something, the chat shows the question.
+- **Being cut off.** Skipper sends Pi a short message that tells it to continue, as with Claude.
+- **Not supported yet.** Pi has no plan limits to show, and no second model that checks what the user said. The user gets the question instead.
+- **Versions.** The same as for Claude. The version is in `pi_driver.rs`.
+
+`pi` is looked for in the same places as `claude`. `run --pi <path>` picks another one.
+
 ### More agents
 
 OpenCode speaks the [Agent Client Protocol](https://agentclientprotocol.com), as many other agents do. `acp_driver.rs` has everything that comes from the protocol. To add another agent, implement `AcpAgent` as `opencode.rs` does, with how to start it, how to sign in and what its tools do, and add it to the list in `main.rs`.

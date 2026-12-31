@@ -87,6 +87,12 @@ public actor FakeServer {
                 interrupt: true, steer: true, resume: true, attachments: true,
                 editWaiting: false, planFirst: false),
             version: AgentVersion(installed: "2.7.0", tested: "2.7.0")),
+        Agent(
+            id: "pi", name: "Pi",
+            abilities: AgentAbilities(
+                interrupt: true, steer: true, resume: true, attachments: true,
+                editWaiting: false, planFirst: false),
+            version: AgentVersion(installed: "1.12.0", tested: "1.12.0")),
     ]
 
     public init(name: String, fingerprint: String, pace: Duration = .milliseconds(60)) {

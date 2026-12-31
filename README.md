@@ -37,12 +37,13 @@ scripts/generate-kotlin.sh
 UPDATE_FIXTURES=1 cargo test -p skipper-protocol
 ```
 
-Some tests run the real Claude Code, Codex and OpenCode against a stand-in for the model. They need those programs, but no account:
+Some tests run the real Claude Code, Codex, OpenCode and Pi against a stand-in for the model. They need those programs, but no account:
 
 ```sh
 cargo test -p skipper-server --test claude -- --ignored
 cargo test -p skipper-server --test codex -- --ignored
 cargo test -p skipper-server --test opencode -- --ignored
+cargo test -p skipper-server --test pi -- --ignored
 ```
 
 To try the server without a real agent:
@@ -55,7 +56,7 @@ target/debug/skipper-server --data-dir /tmp/skipper pair   # in another terminal
 
 The second command prints a link that pairs one device. What the fake agent does depends on the message, such as `count 20`, `permission`, `subagent`, `question`, `shell` or `crash`.
 
-If Claude Code, Codex or OpenCode is installed and signed in, the server offers it too. `docs/server.md` says what they may do.
+If Claude Code, Codex, OpenCode or Pi is installed and signed in, the server offers it too. `docs/server.md` says what they may do.
 
 ### Android app
 
