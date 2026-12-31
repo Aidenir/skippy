@@ -27,14 +27,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -169,18 +175,27 @@ fun ListRow(
 fun Field(
     text: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier, minLines: Int = 1,
     maxLines: Int = 1, boxed: Boolean = true, options: KeyboardOptions = KeyboardOptions.Default,
-    actions: KeyboardActions = KeyboardActions.Default,
 ) {
     val box = if (!boxed) Modifier else Modifier.border(1.dp, palette.strongLine, RoundedCornerShape(14.dp))
         .padding(PaddingValues(16.dp, 14.dp))
+    val state = remember { TextFieldState(text) }
+    val known by rememberUpdatedState(text)
+    val report by rememberUpdatedState(onChange)
+    LaunchedEffect(state) {
+        snapshotFlow { state.text.toString() }.collect { if (it != known) report(it) }
+    }
+    LaunchedEffect(text) {
+        // Emptied from outside, such as after sending. Any other text comes from the field itself.
+        if (text.isEmpty()) state.clearText()
+    }
     BasicTextField(
-        text, onChange, modifier.semantics { contentDescription = hint },
+        state, modifier.semantics { contentDescription = hint },
         textStyle = TextStyle(palette.text, 16.sp, lineHeight = 22.sp), cursorBrush = SolidColor(palette.text),
-        singleLine = maxLines == 1, minLines = minLines, maxLines = maxLines,
-        keyboardOptions = options, keyboardActions = actions,
-        decorationBox = { inner ->
+        lineLimits = if (maxLines == 1) TextFieldLineLimits.SingleLine else TextFieldLineLimits.MultiLine(minLines, maxLines),
+        keyboardOptions = options,
+        decorator = { inner ->
             Box(box.fillMaxWidth()) {
-                if (text.isEmpty()) Words(hint, color = palette.muted)
+                if (state.text.isEmpty()) Words(hint, color = palette.muted)
                 inner()
             }
         })

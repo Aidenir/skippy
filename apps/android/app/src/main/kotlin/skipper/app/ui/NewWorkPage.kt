@@ -172,7 +172,7 @@ private fun RepositoryPicker(folders: List<String>, change: (List<String>) -> Un
     for (path in folders) ChosenRow(path.substringAfterLast('/'), "Remove") { change(folders - path) }
     Field(
         search, { search = it }, "Search, or paste an address", Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-        options = KeyboardOptions(KeyboardCapitalization.None, false, KeyboardType.Uri))
+        options = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri))
     if (isCloning) {
         Small("Copying it to the server. This can take a few minutes.", Modifier.padding(horizontal = 20.dp))
     } else if (isRepositoryAddress(search)) {
@@ -221,7 +221,7 @@ private fun FolderPicker(startFolder: String?, folder: String?, choose: (String?
     }
     Field(
         search, { search = it }, "Search, or type a path", Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-        options = KeyboardOptions(KeyboardCapitalization.None, false, KeyboardType.Uri))
+        options = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri))
     FolderResults(search, repositoriesOnly = false, emptyList()) {
         choose(it)
         isChoosing = false

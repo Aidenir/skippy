@@ -64,7 +64,7 @@ fun PairScreen(model: AppModel, canGoBack: Boolean) = Column(Modifier.fillMaxSiz
         }
         Field(
             text, { text = it }, "Or paste the pairing link", Modifier.fillMaxWidth(),
-            options = KeyboardOptions(KeyboardCapitalization.None, false, KeyboardType.Uri))
+            options = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri))
         if (text.isNotBlank()) {
             OtherButton("Pair", Modifier.fillMaxWidth(), !model.isPairing) { pair(text) }
         }
