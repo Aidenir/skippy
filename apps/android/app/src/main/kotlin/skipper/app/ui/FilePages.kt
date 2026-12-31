@@ -68,7 +68,8 @@ fun FolderPage(chatId: ChatId, path: String) {
                 if (found.data.entries.isEmpty()) item { Note("Nothing in here") }
                 items(found.data.entries, { it.name }) { entry ->
                     val full = if (path.isEmpty()) entry.name else "$path/${entry.name}"
-                    val isEdited = here.model.files[here.model.fileKey(chatId, full)]?.state?.value?.isEdited == true
+                    val edited = here.model.files[here.model.fileKey(chatId, full)]?.state?.collectAsState()
+                    val isEdited = edited?.value?.isEdited == true
                     ListRow(
                         entry.name, if (isEdited) "Not saved yet" else null, hasMarkColumn = false,
                         end = { if (entry.isFolder) Icon(Icons.right, "Folder", Modifier.size(18.dp), palette.muted) },
