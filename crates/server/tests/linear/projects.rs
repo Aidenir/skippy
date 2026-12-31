@@ -789,3 +789,54 @@ fn details(state: PullRequestState) -> PullRequestDetails {
         outsider: None,
     }
 }
+
+#[tokio::test]
+async fn a_waiting_ticket_starts_with_the_permission_of_the_chat_that_wanted_it() {
+    let mut setting = Setting::connected().await;
+    let stand_in = setting.stand_in.clone();
+    stand_in.add("top", None);
+    stand_in.add("one", Some("top"));
+    setting.project_from("top").await;
+    let one = setting.task("one").await.id;
+    stand_in.add("later", Some("top"));
+    setting.restart().await;
+    let later = setting.task("later").await.id;
+
+    let chat = setting.work_on("one").await;
+    setting.client.until_idle(&chat).await;
+    let dir = DataDir::open(setting.server.data_dir()).unwrap();
+    let store = Store::open(&dir.database()).unwrap();
+    let key = store.write(|tx| {
+        let session = tx.live_session(&chat)?.unwrap();
+        tx.create_tools_key(&session.id)
+    });
+    // Only the task has it, and not the project's own chat.
+    let allow = Command::SetStandingAnswer(SetStandingAnswer {
+        action: AskedFirst::RelatedTickets,
+        place: AnswerPlace::Task(one),
+        allowed: true,
+    });
+    assert_eq!(setting.client.command(allow).await, CommandOutcome::Done);
+    let used_up = LimitsAnswer {
+        limits: vec![PlanLimit {
+            kind: PlanLimitKind::Session,
+            scope: None,
+            used_percent: 100.0,
+            resets_at: Some(now() + 2_000),
+            period_minutes: None,
+        }],
+        uses_paid_extra: false,
+    };
+    let agent = AgentId("fake".into());
+    let saved = store.write(|tx| tx.save_answer(&agent, "Fake", used_up));
+    saved.unwrap();
+
+    let arguments = serde_json::json!({ "task": later.0 });
+    let told = use_tool(&dir, &key.unwrap(), "start_task", arguments).await;
+    assert!(told.contains("has to wait"), "{told}");
+    let has_started = |app: &App| app.tasks[&later].status != TaskStatus::NotStarted;
+    setting.client.until(has_started).await;
+    let asked = setting.client.app.decisions.values();
+    let about_it = |decision: &&Decision| decision.task_id.as_ref() == Some(&later);
+    assert_eq!(asked.filter(about_it).count(), 0);
+}

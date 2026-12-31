@@ -454,6 +454,7 @@ fn project_changes() -> Vec<Change> {
         Change::Worktree(worktree(WorktreeState::Creating)),
         Change::Worktree(worktree(WorktreeState::Kept(KeptWorktree {
             message: "One commit is not pushed.".into(),
+            snapshot: Some("5e884898da28".into()),
         }))),
         Change::Worktree(worktree(WorktreeState::Failed(WorktreeFailure {
             message: "The branch exists already.".into(),

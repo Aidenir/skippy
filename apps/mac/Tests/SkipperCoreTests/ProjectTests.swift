@@ -187,7 +187,7 @@ private func pullRequest(
     var overview = Overview()
     overview.apply(.worktree(worktree(.ready)))
     #expect(overview.needsYou.isEmpty)
-    overview.apply(.worktree(worktree(.kept(KeptWorktree(message: "1 commit is not pushed.")))))
+    overview.apply(.worktree(worktree(.kept(KeptWorktree(message: "1 commit is not pushed.", snapshot: nil)))))
     #expect(overview.needsYou.map(\.id) == ["kept-worktree"])
     overview.apply(.worktree(worktree(.removed)))
     #expect(overview.needsYou.isEmpty)

@@ -102,7 +102,9 @@ private struct PanelTree: View {
                             chat: chat, drag: drag
                         )
                         .frame(
-                            width: isRow ? sizes[index] : nil, height: isRow ? nil : sizes[index])
+                            width: isRow ? sizes[index] : nil, height: isRow ? nil : sizes[index]
+                        )
+                        .clipped()
                         if index + 1 < children.count {
                             SplitLine(
                                 axis: axis, path: path, index: index, length: sizes.reduce(0, +),

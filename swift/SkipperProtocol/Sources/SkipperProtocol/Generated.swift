@@ -2734,9 +2734,13 @@ public struct ItemRemoved: Codable, Sendable, Equatable {
 public struct KeptWorktree: Codable, Sendable, Equatable {
 	/// What is not pushed, in words for the user.
 	public let message: String
+	/// Stands for exactly what would get lost, for `RemoveWorktree.discard`. Missing if the
+	/// worktree cannot be removed that way.
+	public let snapshot: String?
 
-	public init(message: String) {
+	public init(message: String, snapshot: String?) {
 		self.message = message
+		self.snapshot = snapshot
 	}
 }
 
@@ -4004,8 +4008,8 @@ public struct RemoveStandingAnswer: Codable, Sendable, Equatable {
 /// pushed is kept instead.
 public struct RemoveWorktree: Codable, Sendable, Equatable {
 	public let worktreeId: WorktreeId
-	/// Removes it although something would get lost: the message of the kept worktree, as the
-	/// user saw it. If more has changed since, the worktree is kept again. Commits stay in the
+	/// Removes it although something would get lost: the snapshot of the kept worktree that the
+	/// user saw. If anything has changed since, the worktree is kept again. Commits stay in the
 	/// repository, on the worktree's branch.
 	public let discard: String?
 

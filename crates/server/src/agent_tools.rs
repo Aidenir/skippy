@@ -457,8 +457,9 @@ impl Tx<'_> {
         }
         let agent = &caller.project.agent_id;
         let can_start = task.closed.is_none() && self.task_chats(&task.id)?.is_empty();
-        if can_start && !self.may_start_automatic_work(agent)? {
-            self.let_task_wait(&task.id)?;
+        let place = AnswerPlace::Chat(caller.chat.clone());
+        if can_start && !self.may_start_automatic_work(agent, &place)? {
+            self.let_task_wait(&task.id, &caller.chat)?;
             return Ok(Ok(
                 "The user's plan is used up, so it has to wait. Skipper starts it by itself \
                  when the limit resets or the user chooses to go on."

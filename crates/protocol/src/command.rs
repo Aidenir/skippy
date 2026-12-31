@@ -324,8 +324,8 @@ pub struct CloseTask {
 #[serde(rename_all = "camelCase")]
 pub struct RemoveWorktree {
     pub worktree_id: WorktreeId,
-    /// Removes it although something would get lost: the message of the kept worktree, as the
-    /// user saw it. If more has changed since, the worktree is kept again. Commits stay in the
+    /// Removes it although something would get lost: the snapshot of the kept worktree that the
+    /// user saw. If anything has changed since, the worktree is kept again. Commits stay in the
     /// repository, on the worktree's branch.
     pub discard: Option<String>,
 }

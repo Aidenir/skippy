@@ -1,18 +1,24 @@
 //! Runs git the way a careful user would: without questions, and never forcing anything.
 
+use std::ffi::OsStr;
+use std::io::ErrorKind;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use skipper_protocol::GitHubRepository;
+use sha2::{Digest, Sha256};
+use skipper_protocol::{GitHubRepository, KeptWorktree};
 
+use crate::identity::hex;
 use crate::programs::find_program;
 
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(120);
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
 const CLONE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// Git would look inside submodules with their own settings. It never removes a worktree
-/// that has any, so nothing in them gets lost.
+/// that has any, so nothing in them gets lost, as long as it is not forced to.
 const STATUS: [&str; 3] = ["status", "--porcelain", "--ignore-submodules=dirty"];
 
 /// What git says about a folder in a repository.
@@ -50,6 +56,15 @@ async fn output_of(
     name: &str,
     timeout: Duration,
 ) -> Result<String> {
+    let output = bytes_of(command, name, timeout).await?;
+    Ok(String::from_utf8_lossy(&output).trim().to_owned())
+}
+
+async fn bytes_of(
+    command: std::process::Command,
+    name: &str,
+    timeout: Duration,
+) -> Result<Vec<u8>> {
     let mut command = tokio::process::Command::from(command);
     let output = tokio::time::timeout(timeout, command.kill_on_drop(true).output())
         .await
@@ -58,7 +73,7 @@ async fn output_of(
         let error = String::from_utf8_lossy(&output.stderr);
         bail!("{}", error.trim());
     }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    Ok(output.stdout)
 }
 
 /// What git keeps about a worktree, from the repository that it was made from. An agent can
@@ -105,6 +120,10 @@ impl Place {
 
     async fn git(&self, arguments: &[&str]) -> Result<String> {
         output_of(self.command(arguments), arguments[0], LOCAL_TIMEOUT).await
+    }
+
+    async fn bytes(&self, arguments: &[&str]) -> Result<Vec<u8>> {
+        bytes_of(self.command(arguments), arguments[0], LOCAL_TIMEOUT).await
     }
 }
 
@@ -247,9 +266,11 @@ pub async fn add_worktree(repository: &Path, folder: &Path, branch: &str) -> Res
     Ok(())
 }
 
-/// What would be lost if the worktree was removed, in words for the user.
-pub async fn unpushed(repository: &Path, folder: &Path) -> Result<Option<String>> {
+/// What would be lost if the worktree was removed.
+pub async fn unpushed(repository: &Path, folder: &Path) -> Result<Option<KeptWorktree>> {
     let place = worktree_place(repository, folder).await?;
+    // Before the words, so that a change in between counts as a change.
+    let snapshot = snapshot(&place).await?;
     let changes = place.git(&STATUS).await?;
     let commits = ["rev-list", "--count", "HEAD", "--not", "--remotes"];
     let commits = place.git(&commits).await?;
@@ -265,7 +286,76 @@ pub async fn unpushed(repository: &Path, folder: &Path) -> Result<Option<String>
         1 => parts.push("1 commit that is not pushed".to_owned()),
         count => parts.push(format!("{count} commits that are not pushed")),
     }
-    Ok((!parts.is_empty()).then(|| format!("It has {}.", parts.join(" and "))))
+    Ok((!parts.is_empty()).then(|| KeptWorktree {
+        message: format!("It has {}.", parts.join(" and ")),
+        snapshot,
+    }))
+}
+
+/// Different after any change to what is not committed, and after new commits. Goes by when
+/// files changed instead of reading them all. Nothing if there are submodules: their changes
+/// are not looked at, and removing by force would lose them.
+async fn snapshot(place: &Place) -> Result<Option<String>> {
+    let index = place.bytes(&["ls-files", "--stage", "-z"]).await?;
+    let mut entries = index.split(|byte| *byte == 0);
+    let modules = std::fs::read_dir(place.git_dir.join("modules"));
+    if entries.any(|entry| entry.starts_with(b"160000 "))
+        || modules.is_ok_and(|mut modules| modules.next().is_some())
+    {
+        return Ok(None);
+    }
+    let head = place.bytes(&["rev-parse", "HEAD"]).await?;
+    let mut list = STATUS.to_vec();
+    list.extend(["-z", "--no-renames", "--untracked-files=all"]);
+    let status = place.bytes(&list).await?;
+    let folder = place.folder.clone();
+    let files = tokio::task::spawn_blocking(move || {
+        let mut hash = Sha256::new();
+        for part in [&index, &head, &status] {
+            hash.update((part.len() as u64).to_le_bytes());
+            hash.update(part);
+        }
+        // Two letters and a space, then the path.
+        for entry in status.split(|byte| *byte == 0).filter(|it| it.len() > 3) {
+            add_file(&mut hash, &folder.join(OsStr::from_bytes(&entry[3..])))?;
+        }
+        anyhow::Ok(hex(&hash.finalize()))
+    });
+    Ok(Some(files.await??))
+}
+
+/// Never follows links. A folder is listed as one entry if it is a repository of its own.
+fn add_file(hash: &mut Sha256, path: &Path) -> Result<()> {
+    let about = match path.symlink_metadata() {
+        Ok(about) => about,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    hash.update(path.as_os_str().as_bytes());
+    let numbers = [
+        about.ino() as i64,
+        about.len() as i64,
+        about.mode() as i64,
+        about.mtime(),
+        about.mtime_nsec(),
+        about.ctime(),
+        about.ctime_nsec(),
+    ];
+    hash.update([0]);
+    for number in numbers {
+        hash.update(number.to_le_bytes());
+    }
+    if about.is_dir() {
+        let entries = std::fs::read_dir(path)?;
+        let mut paths = entries
+            .map(|entry| Ok(entry?.path()))
+            .collect::<Result<Vec<_>>>()?;
+        paths.sort();
+        for path in paths {
+            add_file(hash, &path)?;
+        }
+    }
+    Ok(())
 }
 
 /// Without `force`, git itself refuses this when files changed. The branch stays.

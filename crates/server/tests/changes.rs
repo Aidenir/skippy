@@ -253,7 +253,7 @@ async fn nothing_in_the_worktree_decides_what_git_does() {
     assert_eq!(set.list().await, ["A new.txt +1 -0 *"]);
     let unpushed = skipper_server::git::unpushed(&set.repository, &set.folder).await;
     let unpushed = unpushed.unwrap().unwrap();
-    assert!(unpushed.contains("1 changed file"), "{unpushed}");
+    assert!(unpushed.message.contains("1 changed file"), "{unpushed:?}");
     assert!(!ran.exists());
 
     // Or a link to somewhere else.
@@ -273,4 +273,46 @@ async fn a_repository_that_was_never_pushed_works_too() {
     let found = changed_files(&set.repository, &set.folder).await.unwrap();
     assert_eq!((found.files.len(), found.has_more), (1000, true));
     assert_eq!(found.files[999].path, "files/0999");
+}
+
+#[tokio::test]
+async fn a_snapshot_stands_for_exactly_what_would_get_lost() {
+    let set = begin(&[]);
+    let look = async || {
+        let lost = skipper_server::git::unpushed(&set.repository, &set.folder).await;
+        lost.unwrap().unwrap()
+    };
+    write(&set.folder, "naïve name.txt", "one\n");
+    let mut before = look().await;
+    assert!(before.snapshot.is_some());
+    assert_eq!(look().await, before);
+
+    // Each of these leaves the number of changed files as it is.
+    let changes: [&dyn Fn(); 4] = [
+        &|| write(&set.folder, "naïve name.txt", "two\n"),
+        &|| git(&set.folder, &["add", "."]).clear(),
+        &|| {
+            git(&set.folder, &["rm", "-q", "--cached", "naïve name.txt"]);
+            std::fs::remove_file(set.folder.join("naïve name.txt")).unwrap();
+            write(&set.folder, "nested/inside.txt", "one\n");
+            git(&set.folder.join("nested"), &["init", "-q"]);
+        },
+        &|| write(&set.folder, "nested/inside.txt", "two\n"),
+    ];
+    for (number, change) in changes.iter().enumerate() {
+        change();
+        let after = look().await;
+        assert_eq!(after.message, before.message, "{number}");
+        assert_ne!(after.snapshot, before.snapshot, "{number}");
+        before = after;
+    }
+
+    // Changes inside a submodule are not looked at, so nothing can stand for them.
+    let commit = git(&set.folder, &["rev-parse", "HEAD"]);
+    let entry = format!("160000,{commit},module");
+    git(
+        &set.folder,
+        &["update-index", "--add", "--cacheinfo", &entry],
+    );
+    assert_eq!(look().await.snapshot, None);
 }

@@ -74,8 +74,12 @@ struct KeptWorkCard: View {
                         .removeWorktree(RemoveWorktree(worktreeId: worktree.id, discard: nil)))
                 }
                 .buttonStyle(SecondaryButton())
-                Button("Delete it anyway…") { model.confirmDiscard(worktree, kept) }
+                if let snapshot = kept.snapshot {
+                    Button("Delete it anyway…") {
+                        model.confirmDiscard(worktree, kept.message, snapshot: snapshot)
+                    }
                     .buttonStyle(SecondaryButton())
+                }
             }
             ShowChangesButton(source: .worktree(worktree.id), task: task)
         }
@@ -84,16 +88,16 @@ struct KeptWorkCard: View {
 
 extension AppModel {
     /// The server only deletes what the user saw here. If more has changed, it asks again.
-    func confirmDiscard(_ worktree: Worktree, _ kept: KeptWorktree) {
+    func confirmDiscard(_ worktree: Worktree, _ message: String, snapshot: String) {
         confirmation = Confirmation(
             title: "Delete this folder and what is only in it?",
             message:
-                "\(kept.message) Changes that are not committed are lost. Commits stay in the repository, on the branch \(worktree.branch).",
+                "\(message) Changes that are not committed are lost. Commits stay in the repository, on the branch \(worktree.branch).",
             button: "Delete"
         ) { [weak self] in
             self?.perform(
                 .removeWorktree(
-                    RemoveWorktree(worktreeId: worktree.id, discard: kept.message)))
+                    RemoveWorktree(worktreeId: worktree.id, discard: snapshot)))
         }
     }
 }

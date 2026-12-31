@@ -474,6 +474,7 @@ async fn prepare(
         dir,
         drivers,
         versions,
+        cloning: Default::default(),
         holders: Holders {
             program: std::env::current_exe()?,
         },

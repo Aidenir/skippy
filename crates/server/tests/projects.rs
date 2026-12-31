@@ -16,6 +16,7 @@ use tokio::net::UnixStream;
 
 struct Setting {
     server: TestServer,
+    device: common::TestDevice,
     client: Client,
     project: ProjectId,
     chat: ChatId,
@@ -34,6 +35,7 @@ async fn begin(repositories: &[&str]) -> Setting {
     let (project, chat) = client.create_project("fake", folders).await;
     Setting {
         server,
+        device,
         client,
         project,
         chat,
@@ -352,6 +354,20 @@ async fn files_are_read_only_from_the_folder_that_skipper_made() {
     assert!(matches!(found, QueryOutcome::File(FileContent::Text(_))));
 }
 
+/// Waits until the worktree is kept with something else to lose than before.
+async fn kept_after(
+    set: &mut Setting,
+    id: &WorktreeId,
+    before: Option<&KeptWorktree>,
+) -> KeptWorktree {
+    let find = |app: &App| match &app.worktrees[id].state {
+        WorktreeState::Kept(kept) if Some(kept) != before => Some(kept.clone()),
+        _ => None,
+    };
+    set.client.until(|app| find(app).is_some()).await;
+    find(&set.client.app).unwrap()
+}
+
 #[tokio::test]
 async fn an_unpushed_commit_keeps_its_worktree() {
     let mut set = begin(&["website"]).await;
@@ -368,31 +384,35 @@ async fn an_unpushed_commit_keeps_its_worktree() {
         discard: None,
     };
     set.client.command(Command::RemoveWorktree(remove)).await;
-    let expected = |message: &str| {
-        WorktreeState::Kept(KeptWorktree {
-            message: message.into(),
-        })
-    };
-    let first = "It has 1 commit that is not pushed.";
-    set.client.worktree_in(&task, expected(first)).await;
+    let first = kept_after(&mut set, &worktree.id, None).await;
+    assert_eq!(first.message, "It has 1 commit that is not pushed.");
 
     // The user agrees to lose that, but there is more by now.
-    let discard = |message: &str| {
+    let discard = |seen: &KeptWorktree| {
         Command::RemoveWorktree(RemoveWorktree {
             worktree_id: worktree.id.clone(),
-            discard: Some(message.into()),
+            discard: seen.snapshot.clone(),
         })
     };
     std::fs::write(folder.join("form.html"), "<form>").unwrap();
-    let outcome = set.client.command(discard(first)).await;
+    let outcome = set.client.command(discard(&first)).await;
     assert_eq!(outcome, CommandOutcome::Done);
-    let both = "It has 1 changed file that is not committed and 1 commit that is not pushed.";
-    set.client.worktree_in(&task, expected(both)).await;
+    let both = kept_after(&mut set, &worktree.id, Some(&first)).await;
+    let message = "It has 1 changed file that is not committed and 1 commit that is not pushed.";
+    assert_eq!(both.message, message);
     assert!(folder.join("form.html").exists());
-    let outdated = set.client.command(discard(first)).await;
+    let outdated = set.client.command(discard(&first)).await;
     assert!(matches!(outdated, CommandOutcome::Failed(_)));
 
-    let outcome = set.client.command(discard(both)).await;
+    // Other work in the same file counts too, although the message stays the same.
+    std::fs::write(folder.join("form.html"), "<form>!").unwrap();
+    let outcome = set.client.command(discard(&both)).await;
+    assert_eq!(outcome, CommandOutcome::Done);
+    let newest = kept_after(&mut set, &worktree.id, Some(&both)).await;
+    assert_eq!(newest.message, message);
+    assert!(folder.join("form.html").exists());
+
+    let outcome = set.client.command(discard(&newest)).await;
     assert_eq!(outcome, CommandOutcome::Done);
     set.client.worktree_in(&task, WorktreeState::Removed).await;
     assert!(!folder.exists());
@@ -1394,6 +1414,30 @@ async fn clones_a_repository_from_its_address() {
     );
     assert!(work.join("api/README.md").exists());
 
+    // Sent again after a lost connection, while the first one still runs.
+    let other = work.join("other");
+    std::fs::create_dir(&other).unwrap();
+    let call = ClientMessage::Command(CommandCall {
+        id: CommandId("clone".into()),
+        command: Command::CloneRepository(CloneRepository {
+            address: "example/api".into(),
+            parent: Some(other.display().to_string()),
+        }),
+    });
+    let mut second = set.server.connect(&set.device, App::default()).await;
+    set.client.wire.send(&call).await;
+    second.wire.send(&call).await;
+    for client in [&mut set.client, &mut second] {
+        let id = CommandId("clone".into());
+        client.until(|app| app.results.contains_key(&id)).await;
+        let outcome = &client.app.results[&id];
+        assert!(
+            matches!(outcome, CommandOutcome::RepositoryCloned(_)),
+            "{outcome:?}"
+        );
+    }
+    std::fs::remove_dir_all(&other).unwrap();
+
     std::fs::write(work.join("api/README.md"), "mine").unwrap();
     for address in ["example/api", "example/missing", "file:///etc"] {
         let outcome = set.client.command(clone(address)).await;
@@ -1403,4 +1447,74 @@ async fn clones_a_repository_from_its_address() {
     assert_eq!(text, "mine");
     // Nothing half done is left.
     assert_eq!(std::fs::read_dir(&work).unwrap().count(), 1);
+}
+
+#[tokio::test]
+async fn going_past_the_limit_counts_only_where_it_is_allowed() {
+    let mut set = begin(&[]).await;
+    let (project, chat) = (set.project.clone(), set.chat.clone());
+    let (_, other_chat) = set.client.create_project("fake", Vec::new()).await;
+    for chat in [&chat, &other_chat] {
+        set.client.say(chat, "count 1").await;
+        set.client.until_idle(chat).await;
+    }
+    use_up_the_plan(&set, skipper_server::store::now() + 3_600_000);
+    let (key, other_key) = (set.key(&chat), set.key(&other_chat));
+    let new = |title: &str| json!({ "title": title, "description": "count 1" });
+    let allow = |place: AnswerPlace, allowed: bool| {
+        Command::SetStandingAnswer(SetStandingAnswer {
+            action: AskedFirst::PaidUsage,
+            place,
+            allowed,
+        })
+    };
+    let waits = |told: ToolResult| told.text.contains("has to wait");
+    let started = |app: &App, title: &str| {
+        let mut tasks = app.tasks.values();
+        tasks.any(|task| task.title == title && task.status == TaskStatus::Paused)
+    };
+
+    // One that waits already starts too, and only in that project.
+    assert!(waits(set.tool(&key, "create_task", new("A")).await));
+    assert!(waits(set.tool(&other_key, "create_task", new("B")).await));
+    let here = allow(AnswerPlace::Project(project), true);
+    assert_eq!(set.client.command(here).await, CommandOutcome::Done);
+    set.client.until(|app| started(app, "A")).await;
+    assert!(!waits(set.tool(&key, "create_task", new("C")).await));
+    assert!(waits(set.tool(&other_key, "create_task", new("D")).await));
+    // The question is still about the other project.
+    assert_eq!(only(&set.client.app.decisions).state, DecisionState::Open);
+
+    // A no in the chat counts more than the yes for its project.
+    let not_here = allow(AnswerPlace::Chat(chat.clone()), false);
+    assert_eq!(
+        set.client.command(not_here.clone()).await,
+        CommandOutcome::Done
+    );
+    assert!(waits(set.tool(&key, "create_task", new("E")).await));
+
+    // Everywhere leaves nothing to ask, and a newer answer replaces the older ones inside it.
+    let everywhere = allow(AnswerPlace::Server, true);
+    assert_eq!(set.client.command(everywhere).await, CommandOutcome::Done);
+    set.client
+        .until(|app| {
+            let question = app.decisions.values().next().unwrap();
+            ["B", "D", "E"].iter().all(|title| started(app, title))
+                && question.state == DecisionState::Withdrawn
+        })
+        .await;
+    assert_eq!(set.client.command(not_here).await, CommandOutcome::Done);
+    assert!(waits(set.tool(&key, "create_task", new("F")).await));
+    assert!(!waits(set.tool(&other_key, "create_task", new("G")).await));
+
+    // Taken back, it pauses and asks again.
+    let no_longer = allow(AnswerPlace::Server, false);
+    assert_eq!(set.client.command(no_longer).await, CommandOutcome::Done);
+    set.client
+        .until(|app| {
+            let mut questions = app.decisions.values();
+            questions.any(|question| question.state == DecisionState::Open)
+        })
+        .await;
+    assert!(waits(set.tool(&other_key, "create_task", new("H")).await));
 }
