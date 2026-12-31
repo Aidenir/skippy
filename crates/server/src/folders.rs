@@ -1,10 +1,10 @@
 //! Finds folders on the server while the user types.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use skipper_protocol::{FindFoldersQuery, Folder};
+use skipper_protocol::{FindFoldersQuery, Folder, ServerSettings};
 
 const MAX_FOLDERS: u32 = 100;
 const MAX_DEPTH: u32 = 5;
@@ -40,24 +40,43 @@ fn expand_with(folder: &str, home: &Path) -> String {
 }
 
 /// Looks on the disk, so do not call it where waiting is a problem.
-pub fn find(query: &FindFoldersQuery, start: Option<&str>) -> Vec<Folder> {
-    let Some(home) = std::env::home_dir() else {
-        return Vec::new();
-    };
-    let finder = Finder {
-        start: start.map_or_else(|| home.clone(), PathBuf::from),
-        guarded: if cfg!(target_os = "macos") {
-            GUARDED.iter().map(|name| home.join(name)).collect()
-        } else {
-            Vec::new()
-        },
-        home,
-    };
-    finder.find(query)
+pub fn find(query: &FindFoldersQuery, settings: &ServerSettings) -> Vec<Folder> {
+    // The usual one goes first.
+    let mut starts: Vec<PathBuf> = settings.start_folder.iter().map(PathBuf::from).collect();
+    for folder in settings.start_folders.iter().map(PathBuf::from) {
+        if !starts.contains(&folder) {
+            starts.push(folder);
+        }
+    }
+    Finder::new(starts).map_or_else(Vec::new, |finder| finder.find(query))
+}
+
+/// The paths of the repositories in a folder, by name. Looks on the disk, as `find` does.
+pub(crate) fn repositories_in(folder: &Path) -> Vec<String> {
+    let finder = Finder::new(vec![folder.to_owned()]);
+    let found = finder.map_or_else(Vec::new, |finder| finder.search("", true));
+    let paths = found.into_iter().map(|found| found.path);
+    let mut paths: Vec<_> = paths
+        .map(|path| path.to_string_lossy().into_owned())
+        .collect();
+    paths.sort_by_cached_key(|path| path.to_lowercase());
+    paths
+}
+
+/// Whether a path is whole and leads to a folder.
+pub(crate) fn is_folder(path: &str) -> bool {
+    let path = Path::new(path);
+    path.is_absolute() && path.is_dir()
+}
+
+/// Whether a folder is the top of a repository.
+pub(crate) fn is_repository(folder: &Path) -> bool {
+    folder.join(".git").exists()
 }
 
 struct Finder {
-    start: PathBuf,
+    /// Never empty.
+    starts: Vec<PathBuf>,
     home: PathBuf,
     guarded: Vec<PathBuf>,
 }
@@ -70,14 +89,42 @@ struct Found {
 }
 
 impl Finder {
+    /// Without any folder to start in, it starts at home.
+    fn new(mut starts: Vec<PathBuf>) -> Option<Self> {
+        let home = std::env::home_dir()?;
+        if starts.is_empty() {
+            starts.push(home.clone());
+        }
+        let guarded = if cfg!(target_os = "macos") {
+            GUARDED.iter().map(|name| home.join(name)).collect()
+        } else {
+            Vec::new()
+        };
+        Some(Self {
+            starts,
+            home,
+            guarded,
+        })
+    }
+
     fn find(&self, query: &FindFoldersQuery) -> Vec<Folder> {
         let text = query.text.trim_start();
         let mut found = if text.starts_with(['/', '~']) {
             self.complete(text, query.repositories_only)
         } else if text.is_empty() && !query.repositories_only {
-            self.inside(&self.start, false)
+            self.inside(&self.starts[0], false)
         } else {
-            self.search(text.trim_end(), query.repositories_only)
+            let found = self.search(text.trim_end(), query.repositories_only);
+            if found.is_empty() && !text.is_empty() {
+                // Perhaps it is beside the start folders, where the user wants to add it.
+                self.search_in(
+                    std::slice::from_ref(&self.home),
+                    text.trim_end(),
+                    query.repositories_only,
+                )
+            } else {
+                found
+            }
         };
         found.truncate(query.limit.clamp(1, MAX_FOLDERS) as usize);
         found
@@ -107,18 +154,26 @@ impl Finder {
         found
     }
 
-    /// Searches by name below the start folder, a level at a time.
+    /// Searches by name below the start folders.
     fn search(&self, text: &str, repositories_only: bool) -> Vec<Found> {
+        self.search_in(&self.starts, text, repositories_only)
+    }
+
+    /// Goes a level at a time.
+    fn search_in(&self, starts: &[PathBuf], text: &str, repositories_only: bool) -> Vec<Found> {
         let began = Instant::now();
         let text = text.to_lowercase();
         let mut found = Vec::new();
-        let mut waiting = VecDeque::from([(self.start.clone(), 1)]);
+        let mut waiting: VecDeque<_> = starts.iter().map(|start| (start.clone(), 1)).collect();
+        // One start folder can be inside another.
+        let mut seen = HashSet::new();
         while let Some((folder, depth)) = waiting.pop_front() {
             if began.elapsed() > MAX_TIME {
                 break;
             }
             for inside in self.inside(&folder, false) {
-                if SKIPPED.contains(&inside.name.as_str()) {
+                let is_skipped = SKIPPED.contains(&inside.name.as_str());
+                if is_skipped || !seen.insert(inside.path.clone()) {
                     continue;
                 }
                 let goes_on = !inside.is_repository
@@ -131,7 +186,8 @@ impl Finder {
                 if repositories_only && !inside.is_repository {
                     continue;
                 }
-                let below = inside.path.strip_prefix(&self.start).ok();
+                let start = starts.iter().find(|start| inside.path.starts_with(start));
+                let below = start.and_then(|start| inside.path.strip_prefix(start).ok());
                 let name = match below {
                     Some(below) if text.contains('/') => below.to_string_lossy().to_lowercase(),
                     _ => inside.name.to_lowercase(),
@@ -163,7 +219,7 @@ impl Finder {
                     return None;
                 }
                 Some(Found {
-                    is_repository: !self.guarded.contains(&path) && path.join(".git").exists(),
+                    is_repository: !self.guarded.contains(&path) && is_repository(&path),
                     path,
                     name,
                     is_link,
@@ -212,7 +268,7 @@ mod tests {
         std::fs::write(home.join("code/web.txt"), "").unwrap();
         std::os::unix::fs::symlink(home.join("code"), home.join("code/webloop")).unwrap();
         Finder {
-            start: home.to_owned(),
+            starts: vec![home.to_owned()],
             home: home.to_owned(),
             guarded: vec![home.join("Documents")],
         }
@@ -271,11 +327,20 @@ mod tests {
         let repositories = ["code/website", "code/old/website-2"];
         assert_eq!(names(&finder, "", true), repositories);
 
-        finder.start = home.path().join("code");
+        finder.starts = vec![home.path().join("code")];
         let all = ["code/node_modules", "code/old", "code/Web-tools"];
         assert_eq!(names(&finder, "", false)[..3], all);
-        finder.start = home.path().join("missing");
-        assert!(names(&finder, "web", false).is_empty());
+        finder.starts = vec![home.path().join("missing")];
+        assert!(names(&finder, "", false).is_empty());
+        // Then the rest of the home folder is searched.
+        assert_eq!(names(&finder, "website", true), repositories);
+        assert!(names(&finder, "nothing", false).is_empty());
+
+        // Each of several is searched, and what is in two of them comes once.
+        finder.starts = vec![home.path().join("code/old"), home.path().join("code")];
+        let mut found = names(&finder, "", true);
+        found.sort();
+        assert_eq!(found, ["code/old/website-2", "code/website"]);
     }
 
     #[test]

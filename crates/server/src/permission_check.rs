@@ -43,8 +43,10 @@ fn place_in_words(place: &AnswerPlace) -> &'static str {
     match place {
         AnswerPlace::Chat(_) => "in this chat",
         AnswerPlace::Task(_) => "for the task that this chat is about",
-        AnswerPlace::Project(_) => "in the whole project that this chat belongs to",
-        AnswerPlace::Server => "everywhere, in all projects",
+        AnswerPlace::Project(_) => {
+            "in the whole trip that this chat belongs to, which is also called a project"
+        }
+        AnswerPlace::Server => "everywhere, in all trips, which are also called projects",
     }
 }
 
@@ -274,8 +276,8 @@ impl Tx<'_> {
         let place = match &claim.choice.place {
             AnswerPlace::Chat(_) => "in this chat",
             AnswerPlace::Task(_) => "for this task",
-            AnswerPlace::Project(_) => "in this project",
-            AnswerPlace::Server => "in all projects",
+            AnswerPlace::Project(_) => "in this trip",
+            AnswerPlace::Server => "in all trips",
         };
         let option = |id: &str, label: &str, description: &str| QuestionOption {
             id: id.into(),

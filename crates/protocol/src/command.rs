@@ -192,8 +192,12 @@ pub struct RemoveDevice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditSettings {
-    /// A path on the server.
+    /// A path on the server. It becomes the one that new chats start in, and joins the list.
     pub start_folder: Option<String>,
+    /// A path on the server.
+    pub add_start_folder: Option<String>,
+    /// Only takes it off the list. If new chats started there, the first one left takes over.
+    pub remove_start_folder: Option<String>,
     pub default_agent_id: Option<AgentId>,
     /// Replaces the defaults of this one agent.
     pub agent_defaults: Option<AgentDefaults>,
@@ -211,6 +215,9 @@ pub struct CreateProject {
     pub ticket_id: Option<TicketId>,
     /// Folders on the server, each inside a git repository.
     pub repository_folders: Vec<String>,
+    /// A folder on the server that the work is about. If it is a repository, the project uses
+    /// it. Otherwise the project's agents get the repositories in it as they need them.
+    pub start_folder: Option<String>,
 }
 
 /// Changes only what is given.

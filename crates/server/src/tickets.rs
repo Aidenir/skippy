@@ -453,13 +453,18 @@ pub(crate) fn marked(text: &str) -> String {
 
 /// Changes everything in the text that could pass for the end of the marked part.
 pub(crate) fn without_end(text: &str) -> String {
+    without_end_of("ticket", text)
+}
+
+/// Breaks everything that could pass for the closing tag of this name.
+pub(crate) fn without_end_of(tag: &str, text: &str) -> String {
     let mut safe = String::with_capacity(text.len());
     for (index, letter) in text.char_indices() {
         safe.push(letter);
         let rest = &text[index + letter.len_utf8()..];
         let name = rest.trim_start().strip_prefix('/').map(str::trim_start);
-        let is_end = name.and_then(|name| name.get(..6));
-        if letter == '<' && is_end.is_some_and(|name| name.eq_ignore_ascii_case("ticket")) {
+        let is_end = name.and_then(|name| name.get(..tag.len()));
+        if letter == '<' && is_end.is_some_and(|name| name.eq_ignore_ascii_case(tag)) {
             safe.push('\u{200b}');
         }
     }

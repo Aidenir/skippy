@@ -1867,12 +1867,16 @@ public struct CreateProject: Codable, Sendable, Equatable {
 	public let ticketId: TicketId?
 	/// Folders on the server, each inside a git repository.
 	public let repositoryFolders: [String]
+	/// A folder on the server that the work is about. If it is a repository, the project uses
+	/// it. Otherwise the project's agents get the repositories in it as they need them.
+	public let startFolder: String?
 
-	public init(title: String?, agentId: AgentId, ticketId: TicketId?, repositoryFolders: [String]) {
+	public init(title: String?, agentId: AgentId, ticketId: TicketId?, repositoryFolders: [String], startFolder: String?) {
 		self.title = title
 		self.agentId = agentId
 		self.ticketId = ticketId
 		self.repositoryFolders = repositoryFolders
+		self.startFolder = startFolder
 	}
 }
 
@@ -2143,14 +2147,20 @@ public struct EditProject: Codable, Sendable, Equatable {
 
 /// Changes only what is given.
 public struct EditSettings: Codable, Sendable, Equatable {
-	/// A path on the server.
+	/// A path on the server. It becomes the one that new chats start in, and joins the list.
 	public let startFolder: String?
+	/// A path on the server.
+	public let addStartFolder: String?
+	/// Only takes it off the list. If new chats started there, the first one left takes over.
+	public let removeStartFolder: String?
 	public let defaultAgentId: AgentId?
 	/// Replaces the defaults of this one agent.
 	public let agentDefaults: AgentDefaults?
 
-	public init(startFolder: String?, defaultAgentId: AgentId?, agentDefaults: AgentDefaults?) {
+	public init(startFolder: String?, addStartFolder: String?, removeStartFolder: String?, defaultAgentId: AgentId?, agentDefaults: AgentDefaults?) {
 		self.startFolder = startFolder
+		self.addStartFolder = addStartFolder
+		self.removeStartFolder = removeStartFolder
 		self.defaultAgentId = defaultAgentId
 		self.agentDefaults = agentDefaults
 	}
@@ -3310,6 +3320,8 @@ public struct Project: Codable, Sendable, Equatable {
 	/// The agent that new tasks get.
 	public let agentId: AgentId
 	public let repositoryIds: [RepositoryId]
+	/// The folder on the server that the user started it in.
+	public let startFolder: String?
 	/// The ticket the project was started from.
 	public let ticketId: TicketId?
 	public let pinned: Bool
@@ -3320,12 +3332,13 @@ public struct Project: Codable, Sendable, Equatable {
 	/// When something last happened in the project.
 	public let updatedAt: Timestamp
 
-	public init(id: ProjectId, title: String, chatId: ChatId, agentId: AgentId, repositoryIds: [RepositoryId], ticketId: TicketId?, pinned: Bool, archived: Bool, automaticFixes: Bool, createdAt: Timestamp, updatedAt: Timestamp) {
+	public init(id: ProjectId, title: String, chatId: ChatId, agentId: AgentId, repositoryIds: [RepositoryId], startFolder: String?, ticketId: TicketId?, pinned: Bool, archived: Bool, automaticFixes: Bool, createdAt: Timestamp, updatedAt: Timestamp) {
 		self.id = id
 		self.title = title
 		self.chatId = chatId
 		self.agentId = agentId
 		self.repositoryIds = repositoryIds
+		self.startFolder = startFolder
 		self.ticketId = ticketId
 		self.pinned = pinned
 		self.archived = archived
@@ -4280,13 +4293,17 @@ public struct ServerSettings: Codable, Sendable, Equatable {
 	/// Where new chats start. Missing until the user picks one, because an agent changes
 	/// files in its chat's folder without asking.
 	public let startFolder: String?
+	/// All folders the user starts chats and projects in, with `start_folder` among them.
+	/// Each has a file `SKIPPER.md` that says what the folder is about.
+	public let startFolders: [String]?
 	/// The agent that a client suggests for new chats and projects.
 	public let defaultAgentId: AgentId?
 	/// How new chats begin, for the agents where the user chose that.
 	public let agentDefaults: [AgentDefaults]
 
-	public init(startFolder: String?, defaultAgentId: AgentId?, agentDefaults: [AgentDefaults]) {
+	public init(startFolder: String?, startFolders: [String]?, defaultAgentId: AgentId?, agentDefaults: [AgentDefaults]) {
 		self.startFolder = startFolder
+		self.startFolders = startFolders
 		self.defaultAgentId = defaultAgentId
 		self.agentDefaults = agentDefaults
 	}

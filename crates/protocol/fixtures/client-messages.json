@@ -91,6 +91,8 @@
         "type": "editSettings",
         "data": {
           "startFolder": "~/code",
+          "addStartFolder": "~/code/acme",
+          "removeStartFolder": "/work/old",
           "defaultAgentId": null,
           "agentDefaults": {
             "agentId": "fake",
@@ -421,7 +423,8 @@
           "ticketId": "ticket-1",
           "repositoryFolders": [
             "/work/website"
-          ]
+          ],
+          "startFolder": "~/code/acme"
         }
       }
     }

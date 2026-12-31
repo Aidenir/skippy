@@ -570,6 +570,44 @@ async fn a_project_splits_work_over_two_repositories() {
         // The user's own checkout is as it was.
         assert_eq!(git(&place.join(name), &["status", "--porcelain"]), "");
     }
+
+    // The project's chat passes more work on to one of them, and its agent goes on there.
+    let mut tasks = client.app.tasks.values();
+    let website = tasks.find(|task| task.title == "Change website").unwrap();
+    let website = website.id.clone();
+    let mut worktrees = client.app.worktrees.values();
+    let theirs = worktrees.find(|one| one.task_id.as_ref() == Some(&website));
+    let written = PathBuf::from(&theirs.unwrap().folder).join("more.txt");
+    let more = calls(&[
+        tool(
+            "Write",
+            json!({ "file_path": written, "content": "more\n" }),
+        ),
+        tool(
+            "mcp__skipper__report_progress",
+            json!({ "text": "Added more" }),
+        ),
+    ]);
+    let pass_on = [
+        tool("mcp__skipper__list_tasks", json!({})),
+        tool("mcp__skipper__read_task", json!({ "task": website.0 })),
+        tool(
+            "mcp__skipper__message_task",
+            json!({ "task": website.0, "text": more }),
+        ),
+    ];
+    client.say(&chat, &calls(&pass_on)).await;
+    client
+        .until(|app| {
+            app.open_request().is_some()
+                || (app.tasks[&website].progress.as_deref() == Some("Added more")
+                    && app.tasks[&website].status == TaskStatus::Paused)
+        })
+        .await;
+    assert_eq!(client.app.open_request(), None);
+    assert_eq!(client.app.tasks.len(), 2);
+    assert_eq!(client.app.worktrees.len(), 2);
+    assert_eq!(std::fs::read_to_string(written).unwrap(), "more\n");
 }
 
 /// Nobody is signed in here, so there are no limits. But it understands the question.

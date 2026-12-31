@@ -41,7 +41,7 @@ struct TasksView: View {
                 }
             }
             Spacer()
-            Button("Project chat") { model.destination = .chat(project.chatId) }
+            Button("\(ProjectWord.capitalOne) chat") { model.destination = .chat(project.chatId) }
                 .buttonStyle(SecondaryButton())
             Button("New task") { AppAction.newTask.run(in: model) }
                 .buttonStyle(PrimaryButton())
@@ -52,7 +52,7 @@ struct TasksView: View {
     @ViewBuilder private var tasks: some View {
         let rows = overview.taskRows(in: project.id)
         if rows.isEmpty {
-            Text("No tasks yet. Ask for them in the project chat, or add one here.")
+            Text("No tasks yet. Ask for them in the \(ProjectWord.one) chat, or add one here.")
                 .foregroundStyle(Theme.muted)
                 .padding(.vertical, 20)
         } else {
@@ -160,7 +160,7 @@ struct TasksView: View {
                         RemoveRepository(projectId: project.id, repositoryId: repository.id)))
             }
             .buttonStyle(.link)
-            .help("Takes it out of the project. Nothing is deleted.")
+            .help("Takes it out of the \(ProjectWord.one). Nothing is deleted.")
         }
     }
 

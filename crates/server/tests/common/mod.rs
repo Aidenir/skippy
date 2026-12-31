@@ -971,6 +971,7 @@ impl Client {
             agent_id: AgentId(agent.into()),
             ticket_id: None,
             repository_folders,
+            start_folder: None,
         });
         match self.command(create).await {
             CommandOutcome::ProjectCreated(created) => (created.project_id, created.chat_id),

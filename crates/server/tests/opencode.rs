@@ -338,13 +338,7 @@ async fn a_task_in_a_project_uses_skippers_tools() {
     let origin = place.join("website-origin.git");
     let pushed = git(&origin, &["show", &format!("{}:new.txt", worktree.branch)]);
     assert_eq!(pushed, "new");
-    assert!(
-        model
-            .system
-            .lock()
-            .unwrap()
-            .contains("The project is called")
-    );
+    assert!(model.system.lock().unwrap().contains("The trip is called"));
 }
 
 #[tokio::test]

@@ -36,10 +36,10 @@ struct AllProjectsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SearchField(prompt: "Search projects", text: $search)
+            SearchField(prompt: "Search \(ProjectWord.many)", text: $search)
             ListPage(
                 isEmpty: projects.isEmpty,
-                emptyText: search.isEmpty ? "No projects yet." : "No project has that name."
+                emptyText: search.isEmpty ? "No \(ProjectWord.many) yet." : "No \(ProjectWord.one) has that name."
             ) {
                 VStack(spacing: 2) {
                     ForEach(projects, id: \.id) { row($0) }

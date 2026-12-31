@@ -33,6 +33,7 @@ fn project() -> Project {
         chat_id: ChatId("main".into()),
         agent_id: AgentId("fake".into()),
         repository_ids: vec![],
+        start_folder: None,
         ticket_id: None,
         pinned: false,
         archived: false,
@@ -214,7 +215,7 @@ impl World {
             let program = std::path::Path::new("/");
             let session = match tx.live_session(&chat_id())? {
                 Some(session) => session,
-                None => tx.create_session(&chat, &driver, program, &self.dir)?.0,
+                None => tx.create_session(&chat, &driver, program, &self.dir, "")?.0,
             };
             assert_eq!(driver.agent().id, chat.agent_id);
             let (items, _) = tx.items(&chat_id(), None, 100)?;
