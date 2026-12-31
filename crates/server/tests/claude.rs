@@ -2,6 +2,8 @@
 //! and no account: `cargo test -p skipper-server --test claude -- --ignored`.
 
 mod common;
+#[path = "claude/whole_path.rs"]
+mod whole_path;
 
 use std::path::PathBuf;
 
