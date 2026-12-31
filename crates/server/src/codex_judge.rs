@@ -6,8 +6,8 @@ use serde_json::json;
 
 use crate::driver::{Judge, Launch};
 
-/// Fast and cheap, which is enough for a yes or no.
-const MODEL: &str = "gpt-6-luna";
+/// Not the smallest one. The smallest one of Claude is too quick to see a permission.
+const MODEL: &str = "gpt-6-sol";
 
 /// If a new version of Codex no longer knows one of these, it stops with an error, and
 /// Skipper asks the user.
