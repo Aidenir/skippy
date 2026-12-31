@@ -91,6 +91,7 @@ pub fn check_command(command: &str, folder: &Path) -> Verdict {
         text: command,
         whole: command,
         depth: 0,
+        given: None,
         is_carried: false,
     };
     let mut place = Place::new(folder);
@@ -431,6 +432,9 @@ struct Script<'a> {
     depth: u32,
     /// Whether something around this holds a merge or a push as text, which this could run.
     is_carried: bool,
+    /// What the values of its variables could do, for a command that has an unknown one in
+    /// place of what it does.
+    given: Option<ActKind>,
 }
 
 impl Script<'_> {
@@ -447,6 +451,10 @@ impl Script<'_> {
             .collect();
         let script = Script {
             is_carried: self.is_carried || carried,
+            given: found
+                .iter()
+                .find_map(|simple| vague_act(&simple.given))
+                .or(self.given),
             ..*self
         };
         let id = place.known.borrow_mut().next_script();
@@ -534,9 +542,17 @@ impl Script<'_> {
             let act = self.is_carried.then(|| mentioned(self.whole)).flatten();
             ask_about(act.map(Act::unclear))
         };
+        // The same for one that runs its arguments.
+        let could_run_arguments = || {
+            let is_unknown = arguments.iter().any(|word| word.unsure);
+            match could_run_text() {
+                Verdict::Go => ask_about(self.given.filter(|_| is_unknown).map(Act::unclear)),
+                verdict => verdict,
+            }
+        };
         match name {
             _ if first.unsure && deletes_too_much(arguments) => Verdict::Refuse(TOO_MUCH),
-            _ if first.unsure => ask_about(vague_act(words).map(Act::unclear)),
+            _ if first.unsure => ask_about(vague_act(words).or(self.given).map(Act::unclear)),
             name if SHELLS.contains(&name) || matches!(name, "." | "source") => {
                 let script = script_of(arguments).filter(|_| SHELLS.contains(&name));
                 if script.is_some_and(|script| script.unsure) || script.is_none() {
@@ -544,7 +560,7 @@ impl Script<'_> {
                         || simple.is_fed && simple.input.is_none()
                         || arguments.iter().any(|word| word.unsure || is_written(word));
                     let verdict = if is_open {
-                        could_run_text()
+                        could_run_arguments()
                     } else {
                         Verdict::Go
                     };
@@ -557,8 +573,8 @@ impl Script<'_> {
             }
             "eval" => {
                 let is_open = arguments.iter().any(|word| word.unsure);
-                if is_open && could_run_text() != Verdict::Go {
-                    return could_run_text();
+                if is_open && could_run_arguments() != Verdict::Go {
+                    return could_run_arguments();
                 }
                 let words: Vec<&str> = arguments.iter().map(|word| word.text.as_str()).collect();
                 self.inner(&words.join(" "), place)
@@ -568,8 +584,15 @@ impl Script<'_> {
                 Verdict::Go
             }
             "rm" if deletes_too_much(arguments) => Verdict::Refuse(TOO_MUCH),
-            "git" => ask_about(git_act(arguments, place)),
-            "gh" => ask_about(self.gh_act(arguments, simple, place)),
+            "git" | "gh" => {
+                let (act, count) = if name == "git" {
+                    (git_act(arguments, place), 1)
+                } else {
+                    (self.gh_act(arguments, simple, place), 2)
+                };
+                let given = self.given.filter(|_| has_unknown_action(arguments, count));
+                ask_about(act.or(given.map(Act::unclear)))
+            }
             "curl" | "wget" | "http" | "https" | "xh" | "xhs" => {
                 ask_about(self.web_act(arguments, simple, place))
             }
@@ -672,6 +695,19 @@ fn vague_act(words: &[Word]) -> Option<ActKind> {
     let push = has("push").then_some(ActKind::PushToDefaultBranch);
     let merge = has("merge").then_some(ActKind::Merge);
     merge.or(push).or(names_act(words))
+}
+
+/// Whether a variable says what git or `gh` does. That is in the first `count` names.
+fn has_unknown_action(arguments: &[Word], count: usize) -> bool {
+    let with_value = ["-C", "-c", "-R", "--repo", "--hostname"];
+    let mut is_value = false;
+    let mut names = arguments.iter().filter(|word| {
+        let text = word.text.as_str();
+        let is_name = !is_value && !text.starts_with('-');
+        is_value = with_value.contains(&text);
+        is_name
+    });
+    names.by_ref().take(count).any(|word| word.unsure)
 }
 
 /// Whether this pairs a device with Skipper, or changes the server.
