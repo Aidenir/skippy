@@ -20,6 +20,7 @@ struct TerminalPanel: View {
             ) { model.newTerminal = nil }
             .padding(.leading, 10)
             .padding(.vertical, 6)
+            .background(SwiftUI.Color(nsColor: ServerTerminalView.background))
             .accessibilityLabel("Terminal in \(terminal.folder)")
             if let ending { note(ending) }
         }
@@ -117,9 +118,11 @@ final class ServerTerminalView: TerminalView {
         super.init(
             frame: .zero, font: .monospacedSystemFont(ofSize: 12.5, weight: .regular),
             options: TerminalOptions(scrollback: Self.scrollback))
-        nativeBackgroundColor = NSColor(Theme.panel)
-        nativeForegroundColor = NSColor(Theme.text)
-        caretColor = NSColor(Theme.text)
+        // Many programs choose colors for a dark terminal, so it is dark in both looks.
+        appearance = NSAppearance(named: .darkAqua)
+        nativeBackgroundColor = Self.background
+        nativeForegroundColor = Self.foreground
+        caretColor = Self.foreground
         selectedTextBackgroundColor = NSColor.white.withAlphaComponent(0.2)
         installColors(Self.palette)
         // Many keyboards need Option to type characters such as | and {.
@@ -154,6 +157,11 @@ final class ServerTerminalView: TerminalView {
         let terminal = getTerminal()
         attachment?.resize(to: TerminalSize(columns: terminal.cols, rows: terminal.rows))
     }
+
+    static let background = NSColor(
+        srgbRed: 0x1c / 255, green: 0x19 / 255, blue: 0x17 / 255, alpha: 1)
+    private static let foreground = NSColor(
+        srgbRed: 0xfa / 255, green: 0xfa / 255, blue: 0xf9 / 255, alpha: 1)
 
     private static let palette: [SwiftTerm.Color] = [
         0x44403c, 0xf87171, 0x34d399, 0xfbbf24, 0x7db4fb, 0xb79bfa, 0x5eead4, 0xd6d3d1,

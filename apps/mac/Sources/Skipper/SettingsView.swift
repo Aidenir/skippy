@@ -4,13 +4,14 @@ import SwiftUI
 
 /// The pages of the settings window. A new page needs a case here and a view of its own.
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, connections, server
+    case general, shortcuts, connections, server
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .general: "General"
+        case .shortcuts: "Shortcuts"
         case .connections: "Linear and GitHub"
         case .server: "Server"
         }
@@ -19,6 +20,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .general: "gearshape"
+        case .shortcuts: "keyboard"
         case .connections: "link"
         case .server: "server.rack"
         }
@@ -27,6 +29,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     @MainActor @ViewBuilder func content(for session: ServerSession) -> some View {
         switch self {
         case .general: GeneralSettings(session: session)
+        case .shortcuts: ShortcutsView()
         case .connections: ConnectionsView(session: session)
         case .server: ServerSettingsView(session: session)
         }
@@ -96,6 +99,7 @@ private struct GeneralSettings: View {
     var body: some View {
         ListPage(isEmpty: false, emptyText: "") {
             Group { onServer }.disabled(session.status != .online)
+            CardBox { LookSettings(preferences: model.preferences) }
             CardBox { NotificationSettings(model: model, preferences: model.preferences) }
         }
         .onAppear { folder = settings.startFolder ?? "" }
@@ -156,6 +160,24 @@ private struct GeneralSettings: View {
                 failure = problem.message
             }
         }
+    }
+}
+
+/// How the app looks and what Return does, on this Mac only.
+private struct LookSettings: View {
+    @Bindable var preferences: Preferences
+
+    var body: some View {
+        Text("On this Mac").font(.system(size: 14, weight: .semibold))
+        Picker("Appearance", selection: $preferences.look) {
+            ForEach(Look.allCases) { Text($0.title).tag($0) }
+        }
+        .fixedSize()
+        Picker("In the message box, Return", selection: $preferences.returnStartsLine) {
+            Text("Sends the message").tag(false)
+            Text("Starts a new line, and ⌘Return sends").tag(true)
+        }
+        .fixedSize()
     }
 }
 
@@ -243,6 +265,8 @@ private struct ServerSettingsView: View {
                     .onChange(of: session.server.name) { name = session.server.name }
                 line("Address", session.server.address)
                 if let version = session.serverVersion { line("Version", version) }
+                // On a Mac the server comes with the app and is updated with it.
+                if !session.server.isLocal { ServerUpdate(session: session) }
                 HStack(spacing: 8) {
                     Button("Add another server…") {
                         AppAction.addServer.run(in: model)
@@ -321,6 +345,50 @@ private struct ServerSettingsView: View {
             devices = found.sorted { ($0.pairedAt, $0.id) < ($1.pairedAt, $1.id) }
             failure = nil
         case .failure(let problem): failure = problem.message
+        }
+    }
+}
+
+/// Updates a server that runs on another computer.
+private struct ServerUpdate: View {
+    let session: ServerSession
+    @State private var isAsking = false
+    /// The version that ran when the update began. It is over once another one answers.
+    @State private var updating: String?
+    @State private var failure: String?
+
+    private var isUpdating: Bool {
+        updating != nil && (updating == session.serverVersion || session.status != .online)
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Button(isAsking ? "Looking for an update…" : "Update the server") { update() }
+                .buttonStyle(SecondaryButton())
+                .disabled(isAsking || session.status != .online)
+            if isUpdating {
+                Text("Restarting with the new version. Agents work on during that.")
+                    .foregroundStyle(Theme.muted)
+            } else if updating != nil {
+                Text("Updated.").foregroundStyle(Theme.muted)
+            } else if let failure {
+                Text(failure).foregroundStyle(Theme.muted)
+            }
+        }
+        .font(.system(size: 13))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func update() {
+        let version = session.serverVersion
+        (isAsking, updating, failure) = (true, nil, nil)
+        Task {
+            // Such as that there is nothing newer.
+            switch await session.perform(.updateServer) {
+            case .failed(let problem): failure = problem.message
+            default: updating = version
+            }
+            isAsking = false
         }
     }
 }

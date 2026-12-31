@@ -140,12 +140,11 @@ final class AppModel {
     func start(arguments: [String]) async {
         guard !started else { return }
         started = true
-        // The settings window does not take this from its view.
-        NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
         reconnectOnWake()
         notifications.start(in: self)
         if arguments.contains("--example") {
             await openExample()
+            if arguments.contains("--light") { Look.light.apply() }
             if arguments.contains("--pairing") { pairing = PairingDraft() }
             await runActions(in: arguments)
             return
@@ -440,6 +439,16 @@ final class Preferences {
     var playsSound: Bool {
         didSet { UserDefaults.standard.set(playsSound, forKey: "playsSound") }
     }
+    var look: Look {
+        didSet {
+            UserDefaults.standard.set(look.rawValue, forKey: "look")
+            look.apply()
+        }
+    }
+    /// Return starts a new line in the message box, and only ⌘Return sends.
+    var returnStartsLine: Bool {
+        didSet { UserDefaults.standard.set(returnStartsLine, forKey: "returnStartsLine") }
+    }
     private var layouts: [ChatId: PanelNode] = [:]
     /// The path of the app that also opens files.
     var editor: String? {
@@ -451,6 +460,8 @@ final class Preferences {
         playsSound = UserDefaults.standard.object(forKey: "playsSound") as? Bool ?? true
         pinned = Set(UserDefaults.standard.stringArray(forKey: "pinnedChats") ?? [])
         editor = UserDefaults.standard.string(forKey: "editor")
+        look = UserDefaults.standard.string(forKey: "look").flatMap { Look(rawValue: $0) } ?? .dark
+        returnStartsLine = UserDefaults.standard.bool(forKey: "returnStartsLine")
     }
 
     func togglePin(_ id: ChatId) {

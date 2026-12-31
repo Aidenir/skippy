@@ -16,6 +16,14 @@ struct FileListPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             PanelBar(title: owner?.name ?? files.folder, help: files.folder) {
+                if model.session?.server.isLocal == true {
+                    Button("Show in Finder") {
+                        model.showInFinder(URL(filePath: files.folder))
+                    }
+                    .buttonStyle(.plain)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.muted)
+                }
                 Button("Read the folder again", systemImage: "arrow.clockwise") {
                     Task { await files.reload() }
                 }
@@ -267,6 +275,8 @@ private struct OpenElsewhere: View {
                         open(with: app)
                     }
                 }
+                Divider()
+                Button("Show in Finder") { model.showInFinder(file) }
             } primaryAction: {
                 open(with: editor)
             }
@@ -277,10 +287,7 @@ private struct OpenElsewhere: View {
     private func name(_ app: URL) -> String { app.deletingPathExtension().lastPathComponent }
 
     private func open(with app: URL) {
-        guard FileManager.default.fileExists(atPath: file.path) else {
-            model.alert = "\(file.path) is not on this Mac."
-            return
-        }
+        guard model.isHere(file) else { return }
         Task {
             do {
                 _ = try await NSWorkspace.shared.open(
@@ -293,6 +300,18 @@ private struct OpenElsewhere: View {
 }
 
 extension AppModel {
+    /// Selects it in its folder. That never opens or runs it.
+    func showInFinder(_ url: URL) {
+        if isHere(url) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+    }
+
+    /// Tells the user if it is not.
+    fileprivate func isHere(_ url: URL) -> Bool {
+        if FileManager.default.fileExists(atPath: url.path) { return true }
+        alert = "\(url.path) is not on this Mac."
+        return false
+    }
+
     func files(of chat: Chat) -> ChatFiles? {
         guard let session else { return nil }
         if let files = files[chat.id], files.session === session { return files }
@@ -357,6 +376,11 @@ extension AppModel {
 /// Asks before the app quits with files that are not saved.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var model: AppModel?
+
+    /// Before the first window shows, so that it does not change color in front of the user.
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        Preferences().look.apply()
+    }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         let unsaved = model?.files.values.flatMap(\.unsaved) ?? []

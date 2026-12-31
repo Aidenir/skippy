@@ -35,6 +35,12 @@ shoot needs-you --example --run=showNeedsYou
 shoot new-project --example --run=newProject
 shoot new-chat --example --run=newChat
 shoot settings --example --run=general
+shoot shortcuts --example --run=shortcuts
+shoot light --example --light
+shoot light-changes --example --light --changes
+shoot light-file --example --light --run=newTerminal --run=showFiles --file=src/gift-cards/balance.ts:9
+shoot light-tasks --example --light --run=toggleTasks
+shoot light-settings --example --light --run=general
 shoot connections --example --run=connections
 shoot server-settings --example --run=server
 shoot pairing --example --pairing

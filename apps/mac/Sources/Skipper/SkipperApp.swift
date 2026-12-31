@@ -10,7 +10,6 @@ struct SkipperApp: App {
             MainView()
                 .environment(model)
                 .frame(minWidth: 760, minHeight: 480)
-                .preferredColorScheme(.dark)
                 .task {
                     delegate.model = model
                     Updates.shared.start(arguments: CommandLine.arguments)
@@ -26,7 +25,6 @@ struct SkipperApp: App {
         Settings {
             SettingsView()
                 .environment(model)
-                .preferredColorScheme(.dark)
         }
     }
 }
