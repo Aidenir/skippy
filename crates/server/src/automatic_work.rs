@@ -235,6 +235,11 @@ impl Tx<'_> {
             {
                 continue;
             }
+            // The user may have changed their mind while the task waited.
+            if self.must_wait_for_yes(&task, &project.chat_id)?.is_some() {
+                self.stop_waiting(&task.id)?;
+                continue;
+            }
             let command = StartTask {
                 task_id: task.id.clone(),
                 agent_id: None,

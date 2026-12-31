@@ -10,6 +10,7 @@ use skipper_server::driver::ProjectStart;
 use skipper_server::linear::Keys;
 use skipper_server::linear_service::LinearService;
 use skipper_server::paths::DataDir;
+use skipper_server::plan_limits::LimitsAnswer;
 use skipper_server::store::{Store, now};
 use skipper_server::tasks::NewTask;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -376,15 +377,15 @@ async fn agents_start_what_was_added_later_only_with_a_yes() {
     stand_in.add("one", Some("top"));
     let project = setting.project_from("top").await;
     setting.task("one").await;
-    for ticket in ["yes", "no", "mine", "allowed"] {
+    for ticket in ["yes", "no", "mine", "allowed", "queued"] {
         stand_in.add(ticket, Some("top"));
     }
     setting.restart().await;
     let mut tasks = Vec::new();
-    for ticket in ["one", "yes", "no", "mine", "allowed"] {
+    for ticket in ["one", "yes", "no", "mine", "allowed", "queued"] {
         tasks.push(setting.task(ticket).await.id);
     }
-    let [one, yes, no, mine, allowed] = &tasks[..] else {
+    let [one, yes, no, mine, allowed, queued] = &tasks[..] else {
         unreachable!()
     };
 
@@ -448,16 +449,38 @@ async fn agents_start_what_was_added_later_only_with_a_yes() {
     setting.client.until(is_gone).await;
     setting.work_on("no").await;
 
-    let allow = Command::SetStandingAnswer(SetStandingAnswer {
-        action: AskedFirst::RelatedTickets,
-        place: AnswerPlace::Project(project),
-        allowed: true,
-    });
-    setting.client.command(allow).await;
+    let allow = |allowed| {
+        Command::SetStandingAnswer(SetStandingAnswer {
+            action: AskedFirst::RelatedTickets,
+            place: AnswerPlace::Project(project.clone()),
+            allowed,
+        })
+    };
+    setting.client.command(allow(true)).await;
     for ticket in ["one", "yes", "no", "mine"] {
         setting.finish(ticket).await;
     }
     assert!(start(allowed).await.contains("has started"));
+
+    // It waits for the plan, and the user changes their mind meanwhile.
+    let used_up = LimitsAnswer {
+        limits: vec![PlanLimit {
+            kind: PlanLimitKind::Session,
+            scope: None,
+            used_percent: 100.0,
+            resets_at: Some(now() + 2_000),
+            period_minutes: None,
+        }],
+        uses_paid_extra: false,
+    };
+    let agent = AgentId("fake".into());
+    let saved = store.write(|tx| tx.save_answer(&agent, "Fake", used_up));
+    saved.unwrap();
+    assert!(start(queued).await.contains("has to wait"));
+    setting.client.command(allow(false)).await;
+    let is_asked = |app: &App| decision(app, queued).is_some();
+    setting.client.until(is_asked).await;
+    assert_eq!(chats(queued), 0);
 }
 
 #[tokio::test]
