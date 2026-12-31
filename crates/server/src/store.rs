@@ -33,6 +33,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema/016_paid_usage.sql"),
     include_str!("schema/017_search.sql"),
     include_str!("schema/018_missing_parts.sql"),
+    include_str!("schema/019_task_files.sql"),
 ];
 
 const LOCK_TIMEOUT: Duration = Duration::from_secs(10);
