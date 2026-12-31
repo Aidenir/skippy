@@ -162,7 +162,7 @@ fn a_recovery_that_never_starts_is_not_forgotten() {
             .write(|tx| {
                 let chat = chat(tx);
                 tx.put_chat(&chat)?;
-                let (first, _) = tx.create_session(&chat, &driver, Path::new("/"), &dir)?;
+                let (first, _) = tx.create_session(&chat, &driver, Path::new("/"), &dir, "")?;
                 let working = vec![
                     AgentEvent::Conversation {
                         resume_id: "conversation".into(),
@@ -176,7 +176,8 @@ fn a_recovery_that_never_starts_is_not_forgotten() {
                 assert!(tx.needs_agent(&chat.id)?);
 
                 // The server is killed before the new agent is up.
-                let (second, start) = tx.create_session(&chat, &driver, Path::new("/"), &dir)?;
+                let (second, start) =
+                    tx.create_session(&chat, &driver, Path::new("/"), &dir, "")?;
                 assert_eq!(start.resume.as_deref(), Some("conversation"));
                 assert_eq!(tx.chat_status(&chat.id)?, ChatStatus::Working);
                 tx.session_ended(&second, "", &Drivers::default(), &dir)?;
@@ -355,6 +356,7 @@ fn a_project_and_all_that_belongs_to_it_is_saved_and_announced() {
         chat_id: ChatId("chat".into()),
         agent_id: AgentId("fake".into()),
         repository_ids: vec![RepositoryId("repository".into())],
+        start_folder: None,
         ticket_id: None,
         pinned: false,
         archived: false,

@@ -12,10 +12,12 @@ use skipper_protocol::{
 
 use crate::chats::{Affected, failed, short_title};
 use crate::driver::Drivers;
-use crate::folders::expand;
+use crate::folders::{expand, is_folder, is_repository};
 use crate::git::find_checkout;
 use crate::paths::{DataDir, create_private_dir};
+use crate::settings::no_folder;
 use crate::setup::{MAX_COMMAND, suggestion};
+use crate::start_folders::clean;
 use crate::store::{Tx, new_id, to_json};
 
 pub(crate) fn no_project() -> CommandOutcome {
@@ -109,6 +111,17 @@ impl Tx<'_> {
             };
             folders.push(checkout);
         }
+        let start_folder = command.start_folder.as_deref().map(clean);
+        if let Some(folder) = &start_folder {
+            if !is_folder(folder) {
+                return Ok(no_folder());
+            }
+            if is_repository(Path::new(folder))
+                && let Some(checkout) = checkout(folder)
+            {
+                folders.insert(0, checkout);
+            }
+        }
         let title = command.title.as_deref().map(short_title);
         let title = title.unwrap_or_default();
         let id = ProjectId(new_id());
@@ -119,6 +132,7 @@ impl Tx<'_> {
             chat_id: chat_id.clone(),
             agent_id: command.agent_id.clone(),
             repository_ids: Vec::new(),
+            start_folder,
             ticket_id: command.ticket_id.clone(),
             pinned: false,
             archived: false,

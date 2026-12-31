@@ -225,6 +225,7 @@
           "repositoryIds": [
             "repository-1"
           ],
+          "startFolder": "/work",
           "ticketId": "ticket-1",
           "pinned": true,
           "archived": false,
@@ -395,6 +396,7 @@
       ],
       "settings": {
         "startFolder": null,
+        "startFolders": [],
         "defaultAgentId": null,
         "agentDefaults": []
       }
@@ -1133,6 +1135,7 @@
           "repositoryIds": [
             "repository-1"
           ],
+          "startFolder": "/work",
           "ticketId": "ticket-1",
           "pinned": true,
           "archived": false,
@@ -1871,6 +1874,10 @@
         "type": "settings",
         "data": {
           "startFolder": "/work",
+          "startFolders": [
+            "/work",
+            "/home/me/tool"
+          ],
           "defaultAgentId": "fake",
           "agentDefaults": [
             {

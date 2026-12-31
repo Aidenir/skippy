@@ -1,7 +1,6 @@
 //! What clients can ask for.
 
 use std::collections::HashSet;
-use std::path::Path;
 
 use anyhow::{Result, bail};
 use rusqlite::params;
@@ -15,10 +14,11 @@ use skipper_protocol::{
 
 use crate::attachments::MAX_PER_MESSAGE;
 use crate::driver::Drivers;
-use crate::folders::expand;
+use crate::folders::is_folder;
 use crate::paths::{DataDir, create_private_dir};
 use crate::projects::no_agent;
-use crate::settings::check;
+use crate::settings::{check, no_folder};
+use crate::start_folders::clean;
 use crate::store::{Tx, new_id, to_json};
 
 const MAX_ITEMS: u32 = 200;
@@ -256,7 +256,7 @@ impl Tx<'_> {
                 "A project has one chat of its own. Other chats belong to a task.",
             ));
         } else if let Some(given) = &create.folder {
-            folder = expand(given);
+            folder = clean(given);
         } else if let Some(start) = self.settings()?.start_folder {
             folder = start;
         } else {
@@ -265,12 +265,8 @@ impl Tx<'_> {
                 "Choose the folder that new chats start in first.",
             ));
         }
-        let path = Path::new(&folder);
-        if !path.is_absolute() || !path.is_dir() {
-            return Ok(failed(
-                FailureReason::Invalid,
-                "That folder does not exist on the server.",
-            ));
+        if !is_folder(&folder) {
+            return Ok(no_folder());
         }
         let title = create.title.as_deref().map(short_title).unwrap_or_default();
         let mut chat = self.new_chat(&title, &create.agent_id, &folder)?;

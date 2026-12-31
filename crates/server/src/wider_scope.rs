@@ -6,7 +6,8 @@ use anyhow::Result;
 use rusqlite::params;
 use skipper_protocol::{
     AddRepository, AskedFirst, ChatId, CommandOutcome, Decision, DecisionId, DecisionKind,
-    DecisionState, Project, ProjectId, QuestionOption, Quote, Sender, TaskId, TrustRepository,
+    DecisionState, Project, ProjectId, QuestionOption, Quote, RepositoryTrust, Sender, TaskId,
+    TrustRepository,
 };
 
 use crate::chats::Affected;
@@ -66,6 +67,17 @@ impl Tx<'_> {
                 let problem = "The user does not want that repository in this project.";
                 return Ok(Err(problem.into()));
             }
+            // The user started the project among these repositories, and trusts this one.
+            None if self.is_in_start_folder(project, &folder)? => {
+                let add = AddRepository {
+                    project_id: project.id.clone(),
+                    folder,
+                };
+                return Ok(match self.add_repository(&add)? {
+                    CommandOutcome::Failed(failure) => Err(failure.message),
+                    _ => Ok("Added. You can ask for a worktree in it.".into()),
+                });
+            }
             // Added before and taken out again, or withdrawn.
             _ => {}
         }
@@ -81,6 +93,19 @@ impl Tx<'_> {
                with the rest until then."
                 .into(),
         ))
+    }
+
+    /// Whether a repository lies in the folder the project was started in, and is trusted.
+    fn is_in_start_folder(&self, project: &Project, folder: &str) -> Result<bool> {
+        let start = project.start_folder.as_ref();
+        // Repositories are saved without links in their path.
+        let start = start.and_then(|start| Path::new(start).canonicalize().ok());
+        if !start.is_some_and(|start| Path::new(folder).starts_with(start)) {
+            return Ok(false);
+        }
+        let all = self.repositories()?;
+        let known = all.iter().find(|known| known.folder == folder);
+        Ok(known.is_some_and(|known| known.trust == RepositoryTrust::Trusted))
     }
 
     fn asked_about(&self, project: &ProjectId, folder: &str) -> Result<Option<Decision>> {

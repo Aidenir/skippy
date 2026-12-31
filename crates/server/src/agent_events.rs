@@ -118,6 +118,7 @@ impl Tx<'_> {
         driver: &dyn Driver,
         program: &Path,
         dir: &DataDir,
+        about_folder: &str,
     ) -> Result<(Session, Start)> {
         let (resume_id, recover): (Option<String>, bool) = self.sql.query_row(
             "SELECT resume_id, recover FROM chats WHERE id = ?1",
@@ -146,7 +147,7 @@ impl Tx<'_> {
         let start = Start {
             folder: chat.folder.clone(),
             resume: resume_id,
-            project: Some(self.project_start(chat, &session.id, program, dir)?),
+            project: Some(self.project_start(chat, &session.id, program, dir, about_folder)?),
             settings: chat.settings.clone(),
             attachments: dir.attachments().to_string_lossy().into_owned(),
         };
