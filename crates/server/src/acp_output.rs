@@ -181,7 +181,11 @@ pub fn remembered(resume: &str) -> (&str, Option<Option<&str>>) {
 
 impl State {
     pub fn new(start: &Start) -> Self {
-        let (session, usual) = remembered(start.resume.as_deref().unwrap_or_default());
+        let resume = start.resume.as_deref().unwrap_or_default();
+        let (session, usual) = remembered(resume);
+        // What Skipper 0.1.3 remembered does not tell whether the model was picked before.
+        let is_unclear = resume != session && start.settings.model.is_some();
+        let usual = usual.or(is_unclear.then_some(None));
         Self {
             folder: start.folder.clone(),
             session: session.to_owned(),
@@ -498,8 +502,7 @@ impl Reader<'_> {
             self.state.session = session.to_owned();
         }
         // One that was picked earlier says nothing about the usual one.
-        let is_untouched = !self.state.settings.is_picked() && self.state.wanted.model.is_none();
-        let is_usual = self.state.is_new || is_untouched;
+        let is_usual = !self.state.settings.is_picked();
         self.state.settings.hear(answer, is_usual);
         let old = match self.state.is_new {
             true => ChatSettings::default(),

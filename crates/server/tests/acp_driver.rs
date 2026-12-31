@@ -496,3 +496,24 @@ fn a_restart_goes_back_from_a_model_the_user_picked() {
     assert_eq!(DRIVER.phase(&state), Phase::Starting);
     assert!(state["changes"][0].as_str().unwrap().contains("mine"));
 }
+
+#[test]
+fn a_model_picked_while_no_agent_ran_can_be_undone() {
+    let mut state = opened(None, None, &["other", "mine"], "mine");
+    let resume = resume_id(&mut state);
+    let mut state = opened(Some(&resume), Some("other"), &["other", "mine"], "mine");
+    read(&mut state, &[json!({ "id": "model", "result": {} })]);
+    let input = DRIVER.configure(&mut state, &choice(Some("other")), &choice(None));
+    assert!(input.contains("mine"), "{input}");
+
+    // With what Skipper 0.1.3 remembered, the current model can be one that was picked.
+    let mut state = opened(
+        Some("main free"),
+        Some("other"),
+        &["other", "mine"],
+        "other",
+    );
+    read(&mut state, &[json!({ "id": "model", "result": {} })]);
+    let input = DRIVER.configure(&mut state, &choice(Some("other")), &choice(None));
+    assert!(input.contains("no-usual-model"), "{input}");
+}
