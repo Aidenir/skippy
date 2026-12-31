@@ -350,6 +350,10 @@ impl Watch {
                         .can_push(gh, repository, &comment.author, now)
                         .await?;
             }
+            if reading.details.commit != self.commit {
+                // Pushed since the request above. The next look notes it in full.
+                self.commit_since = now;
+            }
             self.details = Some(reading.details);
             self.merged = reading.merged;
             self.opened_by_user = reading.opened_by_user;

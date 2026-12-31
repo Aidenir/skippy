@@ -379,8 +379,13 @@ async fn notices_a_push_while_it_reads() {
     github.change(1, |_| {});
     github.state().late_push = Some("commit-2");
     let mut follower = Follower::new(github.gh.clone());
+    let followed = [Followed::PullRequest(address(1))];
     for minute in 0..2 {
-        let pushed = look(&mut follower, LATER + minute * MINUTE).await;
+        let now = LATER + minute * MINUTE;
+        let round = follower.round(&followed, now).await;
+        let seen = &round.pull_requests[0];
+        assert_eq!(seen.commit_since, now);
+        let pushed = seen.details.as_ref().unwrap();
         assert_eq!(pushed.commit, "commit-2");
         assert_eq!(pushed.blockers, [MergeBlocker::ChecksNotStarted]);
     }
