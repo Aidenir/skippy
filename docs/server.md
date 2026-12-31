@@ -35,7 +35,7 @@ skipper-server update        # download the newest version and install that
 skipper-server uninstall     # stop for good, and keep the data
 ```
 
-On a Mac the app does this. The server gets the `PATH` of the user's own shell, so that agents find the same tools. Options for `run` go after `--`, and stay until they are given again.
+On a Mac the app does this. On Linux an app can ask for the update too, and then the server runs the same steps itself. The server gets the `PATH` of the user's own shell, so that agents find the same tools. Options for `run` go after `--`, and stay until they are given again.
 
 ## What waits for the user
 
@@ -62,7 +62,10 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 - **Hooks.** Claude Code runs the hooks of the repository it works in without asking, so only start chats in folders you trust. In projects, Skipper asks about each repository first.
 - **Messages during a turn** join it when Claude next uses a tool. Otherwise they wait for the next turn.
 - **Being cut off.** Skipper sends Claude a short message that tells it to continue. Claude Code saves a new conversation a moment after it begins. If it is killed before that, the chat stops as `failed` and the message has to be sent again.
-- **Paid extra usage.** A notice appears in the chat when Claude goes past the plan's limit and starts to use it. Nothing is stopped yet.
+- **Model, effort and planning.** Claude is told about them just before the next message, while it keeps running. Fast mode works the same way, and Claude only uses it when the chat's settings say so. What it offers comes from Claude Code itself, asked without a message to the model. A plan is a request that the user approves or sends back.
+- **Files.** Claude sees pictures right away, and gets the path of every file. It may read the folder of sent files without asking.
+- **Waiting messages.** Claude Code holds messages that arrive during a turn. To change or remove one, the server asks for it back first, and the user hears if Claude was faster.
+- **Paid extra usage.** A notice appears in the chat when Claude goes past the plan's limit and starts to use it. The chat goes on, but automatic work pauses. See "Plan limits".
 - **Versions.** The server warns in its log when Claude Code is not the version Skipper was tested with. That version is in `claude_driver.rs` and in the checks on GitHub, which run it against a stand-in for the model.
 
 `claude` is looked for in `PATH`, `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. `run --claude <path>` picks another one.
@@ -77,7 +80,7 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 - **Messages during a turn** join it right away. Codex drops a message that it has not taken in when the turn is interrupted, so Skipper gives it again.
 - **Commands and subagents** can go on after their turn. A command then becomes a background shell. An interrupt stops the subagents that are working, but Codex lets running commands finish.
 - **Being cut off.** Skipper sends Codex a short message that tells it to continue, as with Claude.
-- **Paid credits.** A notice appears in the chat when the plan's limit is reached and the account has credits, because Codex may then use them. Nothing is stopped yet.
+- **Paid credits.** A notice appears in the chat when the plan's limit is reached and the account has credits, because Codex may then use them. The chat goes on, but automatic work pauses. See "Plan limits".
 - **Not supported yet.** Skipper refuses questions that ask for a secret, and forms and links from tool servers. A notice in the chat says so.
 - **Versions.** The same as for Claude. The version is in `codex_driver.rs`.
 
@@ -86,6 +89,8 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 ### Plan limits
 
 The server asks Claude and Codex how much of the user's plan is used up, and shows every limit they report. For that it starts each of them for a moment, outside any chat and without a turn, so asking uses none of the plan. It asks every two minutes while agents work, and otherwise every ten. An agent that is not installed, not signed in or not on a plan has no limits to show.
+
+When a limit that covers everything is reached, Skipper starts nothing with that agent that the user did not just ask for, and asks whether to wait or to go on. Tasks that agents want to start meanwhile wait, and start by themselves when the limit resets or the user goes on. Work that is already running goes on, and so do the user's own messages and the tasks they start. Going on counts until the limit resets, so the next limit pauses again.
 
 Claude Code marks this question as experimental. If it stops working after an update, the last known limits stay, with the time they were read.
 
@@ -107,6 +112,14 @@ An agent asks for a worktree, and the server makes it inside the task's folder, 
 
 When the task is done or closed and its agents are quiet, the server removes the worktree. If files are not committed or commits are not pushed, it is `kept` instead, with the reason, and checked again every five minutes. Nothing is ever forced. Files that git ignores do go, and the branch stays in the repository.
 
+### Changes
+
+An app can ask for the files that changed and then for one file at a time. `changes.rs` answers without touching the worktree.
+
+- **In a worktree** it is everything since the branch left the main branch: commits, whether pushed or not, and what is not committed, also new files. `git diff` does the work, with a copy of git's index in which new files are noted.
+- **In a pull request** it is what GitHub shows, read with the server's account. The list is read again each time it is asked for, and the contents of its files come from that same answer.
+- A change of more than 512 KB, or in a file of more than 8 MB, is listed but not sent. The same goes for files that are not text. At most 1000 files are listed.
+
 ### Setup commands
 
 A repository can have a command that prepares each new worktree, such as `pnpm install`. Only the user sets it, in the app. It is in `setup.rs`.
@@ -124,13 +137,25 @@ A repository can suggest a command in the file `.skipper/setup`. Anyone who can 
 
 ### Tools for agents
 
-Agents in a project get a few tools from Skipper, in `agent_tools.rs`: create, start and list tasks, get a worktree, report progress and register a pull request. The agent starts `skipper-server tools` for them, which speaks the Model Context Protocol and passes each call to the server through `tools.sock`.
+Agents in a project get a few tools from Skipper, in `agent_tools.rs`: create, start and list tasks, get a worktree, report progress and register a pull request. Agents in every chat can also pass on a lasting answer of the user. The agent starts `skipper-server tools` for them, which speaks the Model Context Protocol and passes each call to the server through `tools.sock`.
 
 - Every agent process gets a new key. It opens only that agent's own project, and nothing once the agent has ended. The database only has its hash.
 - A call that the server did not answer is made again with the same id, so that restarting the server neither loses it nor does it twice.
 - Agents can start at most eight tasks at a time.
 
 Agents may use git and open pull requests without asking, and "What waits for the user" counts here too. These rules stop an agent that forgets, not one that tries, because it has the user's own access. Protecting the branch on GitHub is the stronger guard.
+
+### What Skipper asks first
+
+Merging, starting related tickets and a few other things wait for the user, until the user says that they no longer have to. `standing_answers.rs` keeps those lasting answers, each for a chat, a task, a project or the whole server. The narrowest one counts, and without any, Skipper asks.
+
+- **Said in a chat.** The agent passes on what the user wrote, in whole sentences from their latest message in that same chat. Text from a ticket, a comment, a file or another agent never counts.
+- **Checked by a second model.** `permission_check.rs` starts the chat's agent once more, with a small model, without tools, and without anything to see except that message. Only its plain yes counts, and it gets one try for each message. If it says no, cannot run, or the agent has no such check, the user gets a question that shows their message. A message that could hold pasted text, because it is long, has several lines or quotes something, always leads to a question. The user's no to it is final. Nothing counts while a newer message of the user waits for the agent. Every answer that counts appears in the chat with the user's message, and can be undone there.
+- **Used by the server.** Agents ask Skipper before they push to the main branch or change a branch's rules. `let_through.rs` answers for the user if they have allowed it, and only for the project's own repositories on github.com. A push that could throw commits away or delete a branch always asks. So does anything that goes to GitHub through a program such as `curl`, or through a tool of a connected server. When it is not clear what a command would do, the user still has to look. An agent's own merge always asks.
+- **Taken back.** Once the user has undone an answer, older messages can no longer bring it back.
+- **Agents hear about changes** with the next message they get.
+
+The second model can be wrong too, for example about text that the user pasted into their message. That is why every answer is shown.
 
 ## Terminals
 
@@ -147,7 +172,7 @@ A terminal has a holder of its own too, started as `skipper-server hold-terminal
 
 A worktree is not removed while a terminal is open in it.
 
-Tickets, plan limits, automatic fixes, switching agents, reading changes and search are still being built. Their commands fail with `unsupported`.
+Tickets, switching agents and search are still being built. Their commands fail with `unsupported`.
 
 ## Files
 
@@ -187,6 +212,17 @@ To see what Skipper makes of a real one:
 ```sh
 cargo run -p skipper-server --example follow-pull-request -- OWNER/NAME NUMBER
 ```
+
+### Automatic fixes
+
+`fixes.rs` looks at each open pull request of a task, and gives its problems to the task's agent. It works out what to do from the database alone, and saves a message together with the note that it was sent. So a killed server neither forgets an attempt nor makes it twice.
+
+- **Failing checks** go to the agent once no check is running any more, and only while its chat is quiet. After three attempts, or one that pushed nothing, Skipper asks. The count starts again when every check that had failed has passed.
+- **Review comments** go to the agent once, if their author can push to the repository. About all others, bots included, Skipper asks first. The agent does not answer reviewers unless the user has allowed it.
+- **Conflicts** are only solved when the user says so.
+- **When the plan is used up,** nothing new starts.
+
+A project can switch this off with `automaticFixes`.
 
 ## Data
 

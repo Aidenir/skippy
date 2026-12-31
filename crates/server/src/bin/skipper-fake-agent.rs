@@ -4,6 +4,7 @@
 //!
 //! - `count N` counts to N, one number at a time.
 //! - `permission` asks before it runs a tool. `subagent` does so from a subagent.
+//! - `push` asks before it pushes to the main branch of `example/website`.
 //! - `question` asks a question.
 //! - `shell` leaves a shell running, and starts a turn by itself when that ends.
 //! - `website` starts a small web page, and keeps it until the agent ends.
@@ -22,10 +23,11 @@ use std::time::Duration;
 use clap::Parser;
 use serde::{Deserialize, Serialize};
 use skipper_protocol::{
-    Answer, BackgroundShell, ContextUsage, ItemContent, ItemId, Permission, PermissionKind,
-    PermissionOption, Question, QuestionOption, Questions, RequestContent, Subagent, ToolCall,
-    ToolKind, ToolStatus, TurnEndReason, TurnStart, WorkStatus,
+    AgentCommand, AgentOptions, Answer, BackgroundShell, ContextUsage, ItemContent, ItemId, Model,
+    Permission, PermissionKind, PermissionOption, Question, QuestionOption, Questions,
+    RequestContent, Subagent, ToolCall, ToolKind, ToolStatus, TurnEndReason, TurnStart, WorkStatus,
 };
+use skipper_server::asks_first::{Act, ActKind};
 use skipper_server::driver::AgentEvent;
 use skipper_server::fake_driver::FakeInput;
 
@@ -36,6 +38,9 @@ struct Arguments {
     steers: bool,
     #[arg(long)]
     resume: Option<String>,
+    /// Say whether the message on the input allows something: only with "from now on".
+    #[arg(long)]
+    judge: Option<String>,
 }
 
 /// What survives the process, like a real agent's saved conversation.
@@ -53,6 +58,30 @@ enum Stop {
     Closed,
 }
 
+fn offer() {
+    let model = |id: &str, name: &str, levels: &[&str]| Model {
+        id: id.into(),
+        name: name.into(),
+        description: None,
+        effort_levels: levels.iter().map(|level| (*level).to_owned()).collect(),
+        default_effort: None,
+        is_default: id == "small",
+        supports_fast: id == "large",
+    };
+    let options = AgentOptions {
+        models: vec![
+            model("small", "Small", &[]),
+            model("large", "Large", &["low", "high"]),
+        ],
+        commands: vec![AgentCommand {
+            name: "count".into(),
+            description: "Counts up to a number".into(),
+            argument_hint: Some("<number>".into()),
+        }],
+    };
+    println!("{}", serde_json::to_string(&options).unwrap_or_default());
+}
+
 struct Agent {
     steers: bool,
     input: Receiver<FakeInput>,
@@ -62,10 +91,18 @@ struct Agent {
     queue: VecDeque<(ItemId, String)>,
     shell: Option<String>,
     keys: u32,
+    /// What the next question is about, if the user can allow that for good.
+    acts: Vec<Act>,
 }
 
 fn main() {
     let arguments = Arguments::parse();
+    if arguments.judge.is_some() {
+        let message = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
+        let is_clear = message.to_lowercase().contains("from now on");
+        println!("{}", if is_clear { "YES" } else { "NO" });
+        return;
+    }
     let delay = std::env::var("SKIPPER_FAKE_DELAY_MS")
         .ok()
         .and_then(|delay| delay.parse().ok())
@@ -99,6 +136,7 @@ fn main() {
         queue: VecDeque::new(),
         shell: None,
         keys: 0,
+        acts: Vec::new(),
     };
     say(&AgentEvent::Conversation { resume_id: id });
     if resumed && !agent.steers {
@@ -161,6 +199,8 @@ impl Agent {
         match self.input.recv().map_err(|_| Stop::Closed)? {
             FakeInput::Message { id, text } => self.queue.push_back((id, text)),
             FakeInput::Continue => return self.recover(),
+            FakeInput::Options => offer(),
+            FakeInput::TakeBack { id } => self.give_back(id),
             FakeInput::Answer { .. } | FakeInput::Interrupt => {}
         }
         Ok(())
@@ -205,11 +245,24 @@ impl Agent {
         self.save();
     }
 
+    fn give_back(&mut self, id: ItemId) {
+        let place = self.queue.iter().position(|(queued, _)| *queued == id);
+        say(&match place {
+            Some(place) => {
+                self.queue.remove(place);
+                AgentEvent::MessageReturned { id }
+            }
+            None => AgentEvent::MessageKept { id },
+        });
+    }
+
     /// Handles input during a turn. Returns an answer if one came.
     fn during_turn(&mut self, input: FakeInput) -> Result<Option<(String, Answer)>, Stop> {
         match input {
             FakeInput::Message { id, text } if self.steers => self.take(id, text),
             FakeInput::Message { id, text } => self.queue.push_back((id, text)),
+            FakeInput::Options => offer(),
+            FakeInput::TakeBack { id } => self.give_back(id),
             FakeInput::Interrupt => return Err(Stop::Interrupted),
             FakeInput::Answer { key, answer } => return Ok(Some((key, answer))),
             FakeInput::Continue => {}
@@ -257,7 +310,7 @@ impl Agent {
             parent,
             tool_call,
             content,
-            acts: Vec::new(),
+            acts: std::mem::take(&mut self.acts),
         });
         loop {
             let input = self.input.recv().map_err(|_| Stop::Closed)?;
@@ -269,6 +322,11 @@ impl Agent {
     }
 
     fn work(&mut self, text: &str) -> Result<(), Stop> {
+        if let Some((news, _)) = text.split_once("\n\n")
+            && news.starts_with("(From Skipper:")
+        {
+            self.speak(&[news])?;
+        }
         let has = |word: &str| text.split_whitespace().any(|part| part == word);
         if has("crash") && self.memory.crashes < if has("twice") { 2 } else { 1 } {
             self.memory.crashes += 1;
@@ -294,6 +352,15 @@ impl Agent {
             self.speak(&numbers)?;
         }
         if has("permission") {
+            self.use_tool(None)?;
+        }
+        if has("push") {
+            self.acts = vec![Act {
+                kind: ActKind::PushToDefaultBranch,
+                repository: Some("example/website".into()),
+                pull_request: None,
+                always_asks: false,
+            }];
             self.use_tool(None)?;
         }
         if has("subagent") {
@@ -350,7 +417,7 @@ impl Agent {
         });
         let answer = self.ask(parent.clone(), Some(key.clone()), permission)?;
         let allowed =
-            matches!(answer, Answer::Permission(permission) if permission.option_id == "yes");
+            matches!(answer, Answer::Permission(permission) if permission.option_id != "no");
         if allowed {
             say(&tool(ToolStatus::Running));
             self.pause(2)?;

@@ -1,4 +1,5 @@
 import SkipperCore
+import SkipperProtocol
 import SwiftUI
 
 /// Both limits of each subscription: the ring is the week and the bar is the session.
@@ -22,6 +23,16 @@ private struct UsageMeter: View {
     private var color: Color { Theme.agent(usage.agentId) }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            meter
+            if let pause = usage.pause { PauseRow(usage: usage, pause: pause) }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(color.opacity(0.38)))
+    }
+
+    private var meter: some View {
         HStack(spacing: 10) {
             ring
             VStack(alignment: .leading, spacing: 2) {
@@ -45,9 +56,6 @@ private struct UsageMeter: View {
             }
             .font(.system(size: 10))
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 6)
-        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(color.opacity(0.38)))
         .accessibilityElement(children: .combine)
     }
 
@@ -108,6 +116,43 @@ private struct UsageMeter: View {
         limit.map { limit in
             guard let resetsAt = limit.resetsAt else { return "" }
             return "\(words) in \(shortDuration(resetsAt.timeIntervalSince(now)))"
+        }
+    }
+}
+
+/// Says that nothing starts by itself while the plan is used up, and lets the user go on.
+private struct PauseRow: View {
+    let usage: AgentUsage
+    let pause: PausedWork
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(text).foregroundStyle(Theme.orange)
+                .help("Your own messages still go through")
+            Spacer(minLength: 0)
+            Button("Go on…", action: confirm).buttonStyle(.link)
+        }
+        .font(.system(size: 10))
+        .lineLimit(1)
+    }
+
+    private var text: String {
+        guard let until = pause.until?.date else { return "Automatic work is paused" }
+        let time =
+            Calendar.current.isDateInToday(until)
+            ? until.formatted(date: .omitted, time: .shortened)
+            : until.formatted(.dateTime.weekday().hour().minute())
+        return "Paused until \(time)"
+    }
+
+    private func confirm() {
+        model.confirmation = Confirmation(
+            title: "Go on although the plan with \(usage.name) is used up?",
+            message: "Agents go on by themselves until the limit resets. That can cost extra.",
+            button: "Go On", isDestructive: false
+        ) { [weak model] in
+            model?.perform(.continueAutomaticWork(ContinueAutomaticWork(agentId: usage.agentId)))
         }
     }
 }

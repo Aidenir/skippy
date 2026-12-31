@@ -6,14 +6,14 @@ use anyhow::{Context, Result};
 use rusqlite::{OptionalExtension, params};
 use serde_json::Value;
 use skipper_protocol::{
-    AgentId, AgentText, Chat, ChatId, ChatStatus, Delivery, Item, ItemContent, ItemId, Notice,
-    NoticeLevel, Request, RequestId, RequestState, ToolStatus, Turn, TurnEnd, TurnEndReason,
-    TurnId, TurnStart, WorkStatus,
+    AgentId, AgentText, Chat, ChatId, ChatSettings, ChatStatus, Delivery, Item, ItemContent,
+    ItemId, Notice, NoticeLevel, Request, RequestId, RequestState, ToolStatus, Turn, TurnEnd,
+    TurnEndReason, TurnId, TurnStart, WorkStatus,
 };
 
-use crate::driver::{AgentEvent, Beginning, Driver, Phase, Start};
+use crate::driver::{AgentEvent, Beginning, Driver, Message, Phase, SentFile, Start};
 use crate::paths::DataDir;
-use crate::store::{Tx, new_id};
+use crate::store::{Tx, new_id, to_json};
 
 /// One run of an agent process.
 #[derive(Debug, Clone)]
@@ -121,6 +121,13 @@ impl Tx<'_> {
             [&chat.id.0],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )?;
+        if resume_id.is_none() {
+            // A new conversation knows nothing of what was said before.
+            self.run(
+                "UPDATE chats SET told_allowed = '' WHERE id = ?1",
+                [&chat.id.0],
+            )?;
+        }
         let mut session = Session {
             // Short, because it is part of a socket's path.
             id: new_id().split_off(20),
@@ -136,13 +143,19 @@ impl Tx<'_> {
         let start = Start {
             folder: chat.folder.clone(),
             resume: resume_id,
-            project: self.project_start(chat, &session.id, program, dir)?,
+            project: Some(self.project_start(chat, &session.id, program, dir)?),
+            settings: chat.settings.clone(),
+            attachments: dir.attachments().to_string_lossy().into_owned(),
         };
         let Beginning { state, input } = driver.begin(&start);
         session.driver_state = state;
         self.run(
-            "UPDATE sessions SET driver_state = ?2 WHERE id = ?1",
-            [&session.id, &session.driver_state.to_string()],
+            "UPDATE sessions SET driver_state = ?2, settings = ?3 WHERE id = ?1",
+            [
+                &session.id,
+                &session.driver_state.to_string(),
+                &to_json(&chat.settings)?,
+            ],
         )?;
         if let Some(input) = input {
             self.add_input(&session.id, &input)?;
@@ -165,7 +178,12 @@ impl Tx<'_> {
     }
 
     /// Queues the messages that this process has not been given yet.
-    pub fn hand_over_messages(&self, session: &Session, driver: &dyn Driver) -> Result<()> {
+    pub fn hand_over_messages(
+        &self,
+        session: &Session,
+        driver: &dyn Driver,
+        dir: &DataDir,
+    ) -> Result<()> {
         if driver.phase(&session.driver_state) != Phase::Ready {
             return Ok(());
         }
@@ -174,9 +192,36 @@ impl Tx<'_> {
              WHERE chat_id = ?1 AND waiting AND session_id IS NOT ?2 ORDER BY position",
             [&session.chat_id.0, &session.id],
         )?;
+        if waiting.is_empty() {
+            return Ok(());
+        }
+        let chat = self
+            .chat(&session.chat_id)?
+            .context("the chat is missing")?;
+        self.configure(session, driver, &chat.settings)?;
         for item in waiting {
             if let ItemContent::UserMessage(message) = &item.content {
-                let input = driver.message(&session.driver_state, &item.id, &message.text);
+                let files = message.attachments.iter().map(|attachment| SentFile {
+                    attachment: attachment.clone(),
+                    path: dir.attachment(attachment),
+                });
+                // A command only works when it comes first.
+                let news = if message.text.starts_with('/') {
+                    None
+                } else {
+                    self.news_about_allowed(&session.id, &session.chat_id, &item.id)?
+                };
+                let text = match news {
+                    Some(news) => format!("{news}\n\n{}", message.text),
+                    None => message.text.clone(),
+                };
+                let message = Message {
+                    id: &self.given_as(&item.id)?,
+                    text: &text,
+                    files: files.collect(),
+                    settings: &chat.settings,
+                };
+                let input = driver.message(&session.driver_state, &message);
                 self.add_input(&session.id, &input)?;
             }
             self.run(
@@ -184,6 +229,44 @@ impl Tx<'_> {
                 [&item.id.0, &session.id],
             )?;
         }
+        Ok(())
+    }
+
+    /// Tells the running agent about settings that changed since it was last told.
+    fn configure(
+        &self,
+        session: &Session,
+        driver: &dyn Driver,
+        settings: &ChatSettings,
+    ) -> Result<()> {
+        let told: ChatSettings = self
+            .one("SELECT settings FROM sessions WHERE id = ?1", [&session.id])?
+            .context("the session is missing")?;
+        if told == *settings {
+            return Ok(());
+        }
+        let input = driver.configure(&session.driver_state, &told, settings);
+        if !input.is_empty() {
+            self.add_input(&session.id, &input)?;
+        }
+        self.told(session, settings)
+    }
+
+    pub(crate) fn told_plan_approved(&self, session: &Session) -> Result<()> {
+        self.run(
+            "UPDATE sessions SET settings = json_set(settings, '$.planFirst', json('false'))
+             WHERE id = ?1",
+            [&session.id],
+        )?;
+        Ok(())
+    }
+
+    /// Remembers which settings the agent works with now.
+    fn told(&self, session: &Session, settings: &ChatSettings) -> Result<()> {
+        self.run(
+            "UPDATE sessions SET settings = ?2 WHERE id = ?1",
+            [&session.id, &to_json(settings)?],
+        )?;
         Ok(())
     }
 
@@ -227,7 +310,17 @@ impl Tx<'_> {
         self.refresh_status(&session.chat_id)
     }
 
-    fn apply_one(&self, session: &Session, event: AgentEvent) -> Result<()> {
+    fn apply_one(&self, session: &Session, mut event: AgentEvent) -> Result<()> {
+        if let AgentEvent::MessageTaken { id }
+        | AgentEvent::MessageReturned { id }
+        | AgentEvent::MessageKept { id }
+        | AgentEvent::MessageLost { id } = &mut event
+        {
+            match self.message_given_as(id)? {
+                Some(known) => *id = known,
+                None => return Ok(()),
+            }
+        }
         match event {
             AgentEvent::Conversation { resume_id } => {
                 self.run(
@@ -255,7 +348,18 @@ impl Tx<'_> {
                 self.end_turn(&session.chat_id, reason, message)
             }
             AgentEvent::MessageTaken { id } => self.take_message(session, &id),
+            AgentEvent::MessageReturned { id } => {
+                if !self.message_returned(&id)? {
+                    self.take_message(session, &id)?;
+                }
+                Ok(())
+            }
+            AgentEvent::MessageKept { id } => self.message_kept(&id),
             AgentEvent::MessageLost { id } => {
+                // Given again it would be read, although the user no longer wants that.
+                if self.message_returned(&id)? {
+                    return Ok(());
+                }
                 self.run(
                     "UPDATE items SET session_id = NULL WHERE id = ?1 AND session_id = ?2 AND waiting",
                     [&id.0, &session.id],
@@ -294,7 +398,7 @@ impl Tx<'_> {
                 parent,
                 tool_call,
                 content,
-                // The user cannot allow these for good yet, so all of them wait.
+                // `let_through` has looked at these.
                 acts: _,
             } => {
                 let turn = self.running_turn(&session.chat_id)?;
@@ -411,7 +515,8 @@ impl Tx<'_> {
         item.turn_id = self.running_turn(&item.chat_id)?.map(|turn| turn.id);
         self.put_item(&item)?;
         self.run("UPDATE items SET waiting = 0 WHERE id = ?1", [&id.0])?;
-        Ok(())
+        self.message_kept(id)?;
+        self.news_arrived(&item.chat_id, id)
     }
 
     fn id_by_key(&self, session: &Session, key: Option<&str>) -> Result<Option<ItemId>> {
@@ -581,6 +686,7 @@ impl Tx<'_> {
             "SELECT 1 FROM chats WHERE id = ?1 AND recover",
             [&session.chat_id.0],
         )?;
+        self.all_returned(session)?;
         let was_running = was_recovering || self.running_turn(&session.chat_id)?.is_some();
         let was_cut_off = was_running || self.needs_agent(&session.chat_id)?;
 

@@ -20,8 +20,10 @@ impl DataDir {
         // Holders run with other working directories.
         let path = path.canonicalize()?;
         create_private_dir(&path.join("agents"))?;
+        create_private_dir(&path.join("attachments"))?;
         create_private_dir(&path.join("backups"))?;
         create_private_dir(&path.join("terminals"))?;
+        create_private_dir(&path.join("empty"))?;
         create_private_dir(&path.join("work"))?;
         Ok(Self(path))
     }
@@ -47,6 +49,16 @@ impl DataDir {
 
     pub fn backups(&self) -> PathBuf {
         self.0.join("backups")
+    }
+
+    /// Where an agent starts when it is only asked something.
+    pub fn empty(&self) -> PathBuf {
+        self.0.join("empty")
+    }
+
+    /// Files that were sent with messages.
+    pub fn attachments(&self) -> PathBuf {
+        self.0.join("attachments")
     }
 
     /// The programs of this version and the one before it.

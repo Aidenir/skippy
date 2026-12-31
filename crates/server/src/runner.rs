@@ -12,13 +12,17 @@ use tokio::sync::Notify;
 use tracing::{error, info};
 
 use crate::agent_events::Session;
+use crate::changes::ReadChanges;
 use crate::driver::{Driver, Drivers, Phase};
+use crate::github;
 use crate::holder::{FromHolder, HolderFiles, ToHolder};
 use crate::identity::write_private;
 use crate::linear_service::LinearService;
 use crate::link::{Holders, Link, ending, read_lines};
+use crate::options::KnownOptions;
 use crate::paths::{DataDir, create_private_dir};
 use crate::store::Store;
+use crate::updater::Updater;
 
 /// Output that arrives within this time becomes one event per text.
 const GATHER: Duration = Duration::from_millis(30);
@@ -31,7 +35,11 @@ pub struct Server {
     pub drivers: Drivers,
     pub holders: Holders,
     pub runners: Runners,
+    pub options: KnownOptions,
     pub linear: LinearService,
+    pub updater: Updater,
+    pub github: github::Settings,
+    pub read_changes: ReadChanges,
 }
 
 #[derive(Default)]
@@ -153,7 +161,7 @@ impl Server {
             while self.read_output(session, driver, files, false).await? {}
 
             let (inputs, done) = self.store.write(|tx| {
-                tx.hand_over_messages(session, driver)?;
+                tx.hand_over_messages(session, driver, &self.dir)?;
                 Ok((
                     tx.inputs_after(&session.id, sent)?,
                     driver.phase(&session.driver_state) == Phase::Broken
@@ -207,8 +215,11 @@ impl Server {
         let events = lines
             .iter()
             .flat_map(|line| driver.read(&mut next.driver_state, line))
-            .collect();
-        self.store.write(|tx| tx.apply(&next, events))?;
+            .collect::<Vec<_>>();
+        self.store.write(|tx| {
+            let events = tx.let_through(&next, driver, events)?;
+            tx.apply(&next, events)
+        })?;
         *session = next;
         Ok(true)
     }

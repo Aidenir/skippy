@@ -165,11 +165,17 @@ impl Tx<'_> {
         }
         let folder = dir.task(&project.id, &task.id);
         create_private_dir(&folder)?;
-        let mut chat = self.new_chat(&task.title, agent_id, &folder.to_string_lossy());
+        let mut chat = self.new_chat(&task.title, agent_id, &folder.to_string_lossy())?;
         chat.project_id = Some(project.id.clone());
         chat.task_id = Some(task.id.clone());
         self.put_chat(&chat)?;
-        self.add_user_message(chat.clone(), &self.assignment(&task)?, Sender::Skipper)?;
+        self.add_user_message(
+            chat.clone(),
+            &self.assignment(&task)?,
+            Vec::new(),
+            Sender::Skipper,
+        )?;
+        self.stop_waiting(&task.id)?;
         Ok((
             CommandOutcome::ChatCreated(skipper_protocol::ChatCreated {
                 chat_id: chat.id.clone(),
@@ -257,7 +263,11 @@ impl Tx<'_> {
         }
         let chats = self.task_chats(&task.id)?;
         let is = |status| chats.iter().any(|chat| chat.status == status);
-        if is(ChatStatus::NeedsYou) || is(ChatStatus::Failed) {
+        let is_asked = self.exists(
+            "SELECT 1 FROM decisions WHERE task_id = ?1 AND open",
+            [&task.id.0],
+        )?;
+        if is_asked || is(ChatStatus::NeedsYou) || is(ChatStatus::Failed) {
             return Ok(TaskStatus::NeedsYou);
         }
         if is(ChatStatus::Working) {

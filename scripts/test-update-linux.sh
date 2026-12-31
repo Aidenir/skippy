@@ -35,15 +35,15 @@ python3 -m http.server 8123 --bind 127.0.0.1 --directory "$release" >/dev/null 2
 trap 'kill $!' EXIT
 
 "$work/0.9.1/skipper-server-$target" install -- \
-    --name "Test server" --fake-agent "$fake_agent"
+    --name "Test server" --fake-agent "$fake_agent" --releases http://127.0.0.1:8123
 # Options that do not work are refused, and the update below still uses the good ones.
 if ~/.skipper/current/skipper-server install -- --listen 0.0.0.0:7420; then
     echo "The server took an address on every network" >&2
     exit 1
 fi
 export SKIPPER_UPDATE_TO=0.9.2
-export SKIPPER_UPDATE_COMMAND='~/.skipper/current/skipper-server update --from http://127.0.0.1:8123'
 cargo test --test installed -- --ignored
+~/.skipper/current/skipper-server update --from http://127.0.0.1:8123 | grep "nothing newer than 0.9.2"
 systemctl --user --no-pager status skipper.service
 ~/.skipper/current/skipper-server uninstall
 if systemctl --user is-active skipper.service; then

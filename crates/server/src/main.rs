@@ -11,11 +11,13 @@ use skipper_protocol::{DeviceId, PairingLink};
 use skipper_server::agent_tools;
 use skipper_server::asks_first;
 use skipper_server::background::{self, Service};
+use skipper_server::changes::ReadChanges;
 use skipper_server::claude_driver::{self, ClaudeDriver};
 use skipper_server::codex_driver::{self, CodexDriver};
 use skipper_server::download::{self, RELEASES, Releases};
 use skipper_server::driver::Drivers;
 use skipper_server::fake_driver::FakeDriver;
+use skipper_server::fixes::look_after_fixes;
 use skipper_server::github::{self, Gh};
 use skipper_server::identity::Identity;
 use skipper_server::install::{
@@ -25,11 +27,13 @@ use skipper_server::linear::{ENDPOINT, Key, Keys, Linear};
 use skipper_server::linear_service::LinearService;
 use skipper_server::link::Holders;
 use skipper_server::listener::{check_address, listen};
+use skipper_server::options::KnownOptions;
 use skipper_server::paths::DataDir;
 use skipper_server::plan_limits;
 use skipper_server::runner::{Runners, Server};
 use skipper_server::setup::look_after_setups;
 use skipper_server::store::Store;
+use skipper_server::updater::Updater;
 use skipper_server::web_pages::look_after_web_pages;
 use skipper_server::worktrees::look_after_worktrees;
 use tokio::net::{TcpListener, UnixListener};
@@ -76,6 +80,9 @@ enum Action {
         /// Another address than Linear's, for development.
         #[arg(long, default_value = ENDPOINT, hide = true)]
         linear_url: String,
+        /// Where releases are, for tests.
+        #[arg(long, hide = true, default_value = RELEASES)]
+        releases: String,
         /// The GitHub whose login apps are shown.
         #[arg(long, hide = true, default_value = "github.com")]
         github_host: String,
@@ -135,7 +142,12 @@ enum Action {
     BecomeShell { shell: PathBuf },
     /// Give an agent Skipper's tools. The agent starts this by itself.
     #[command(hide = true)]
-    Tools { socket: PathBuf },
+    Tools {
+        socket: PathBuf,
+        /// For a chat outside a project.
+        #[arg(long)]
+        quick: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -169,8 +181,8 @@ fn main() -> Result<()> {
     if let Action::BecomeShell { shell } = &arguments.action {
         return skipper_server::terminals::shell::become_shell(shell);
     }
-    if let Action::Tools { socket } = &arguments.action {
-        return skipper_server::tools_program::run(socket);
+    if let Action::Tools { socket, quick } = &arguments.action {
+        return skipper_server::tools_program::run(socket, *quick);
     }
     let path = match arguments.data_dir {
         Some(path) => path,
@@ -186,6 +198,7 @@ fn main() -> Result<()> {
             codex,
             fake_agent,
             linear_url,
+            releases,
             github_host,
             github_seconds,
             without_plan_limits,
@@ -203,9 +216,10 @@ fn main() -> Result<()> {
                     claude: ClaudeDriver { program: claude },
                     codex: CodexDriver { program: codex },
                     fake: fake_agent,
+                    reads_plan_limits: !without_plan_limits,
                 },
                 linear_url,
-                !without_plan_limits,
+                releases,
                 github,
             ))
         }
@@ -317,6 +331,7 @@ struct Agents {
     claude: ClaudeDriver,
     codex: CodexDriver,
     fake: Option<PathBuf>,
+    reads_plan_limits: bool,
 }
 
 async fn run(
@@ -325,7 +340,7 @@ async fn run(
     name: Option<String>,
     agents: Agents,
     linear_url: String,
-    reads_plan_limits: bool,
+    releases: String,
     github: github::Settings,
 ) -> Result<()> {
     tracing_subscriber::fmt()
@@ -334,7 +349,8 @@ async fn run(
         .init();
     let _lock = dir.lock()?;
     let trial = Trial::begin(&dir)?;
-    let prepared = prepare(dir, addresses, name, agents, linear_url).await;
+    let reads_plan_limits = agents.reads_plan_limits;
+    let prepared = prepare(dir, addresses, name, agents, linear_url, releases, github).await;
     if let (Some(trial), Err(error)) = (&trial, &prepared) {
         trial.fail(error);
     }
@@ -352,16 +368,15 @@ async fn run(
     ));
     server.resume_all()?;
     server.resume_terminals()?;
-    tokio::spawn(back_up_daily(server.clone()));
-    if reads_plan_limits {
-        tokio::spawn(plan_limits::watch(server.clone()));
-    }
+    tokio::spawn(look_after_data(server.clone()));
+    tokio::spawn(plan_limits::watch(server.clone(), reads_plan_limits));
     tokio::spawn(look_after_worktrees(server.clone()));
     tokio::spawn(look_after_setups(server.clone()));
     tokio::spawn(look_after_web_pages(server.clone()));
+    tokio::spawn(look_after_fixes(server.clone()));
     let linear = server.clone();
     tokio::spawn(async move { linear.linear.run().await });
-    tokio::spawn(github::connect(server.clone(), github));
+    tokio::spawn(github::connect(server.clone()));
 
     let mut terminate = signal(SignalKind::terminate())?;
     tokio::select! {
@@ -378,7 +393,13 @@ async fn prepare(
     name: Option<String>,
     agents: Agents,
     linear_url: String,
+    releases: String,
+    github: github::Settings,
 ) -> Result<(Arc<Server>, Arc<Identity>, Vec<TcpListener>)> {
+    let releases = Releases {
+        address: releases,
+        public_key: download::public_key()?,
+    };
     let store = Arc::new(Store::open(&dir.database())?);
     let identity = Arc::new(Identity::load_or_create(&dir)?);
 
@@ -408,6 +429,7 @@ async fn prepare(
         claude,
         codex,
         fake,
+        ..
     } = agents;
     drivers.add(claude.clone());
     drivers.add(codex.clone());
@@ -431,6 +453,7 @@ async fn prepare(
     }
     let server = Arc::new(Server {
         linear: LinearService::new(store.clone(), Keys::new(&dir), linear_url),
+        updater: Updater::new(store.clone(), dir.clone(), releases),
         store,
         dir,
         drivers,
@@ -438,6 +461,9 @@ async fn prepare(
             program: std::env::current_exe()?,
         },
         runners: Runners::default(),
+        github,
+        read_changes: ReadChanges::default(),
+        options: KnownOptions::default(),
     });
     Ok((server, identity, listeners))
 }
@@ -472,12 +498,18 @@ async fn listen_until_failure(
     bail!("the server stopped listening")
 }
 
-async fn back_up_daily(server: Arc<Server>) {
+async fn look_after_data(server: Arc<Server>) {
     let mut hours = tokio::time::interval(Duration::from_secs(60 * 60));
     loop {
         hours.tick().await;
         if let Err(error) = server.store.back_up(&server.dir.backups()) {
             error!("the daily copy of the database failed: {error:#}");
+        }
+        match server.store.write(|tx| tx.forget_old_attachments()) {
+            Ok(old) => old.iter().for_each(|attachment| {
+                let _ = std::fs::remove_file(server.dir.attachment(attachment));
+            }),
+            Err(error) => error!("old files could not be removed: {error:#}"),
         }
     }
 }

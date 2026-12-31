@@ -1,5 +1,6 @@
 //! One client's connection.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -7,9 +8,9 @@ use anyhow::{Result, bail};
 use futures_util::{SinkExt, StreamExt};
 use skipper_protocol::{
     ClientMessage, Command, CommandCall, CommandOutcome, CommandResult, Cursor, DeviceId, Failure,
-    FailureReason, FilesPlace, Folders, Hello, ListFolderQuery, OLDEST_PROTOCOL_VERSION,
-    PROTOCOL_VERSION, Paired, Query, QueryCall, QueryOutcome, QueryResult, ReadFileQuery, Refused,
-    RefusedReason, ServerMessage, SignIn, TerminalFrame, Welcome,
+    FailureReason, FilesPlace, Folders, FoundFiles, Hello, ListFolderQuery,
+    OLDEST_PROTOCOL_VERSION, PROTOCOL_VERSION, Paired, Query, QueryCall, QueryOutcome, QueryResult,
+    ReadFileQuery, Refused, RefusedReason, ServerMessage, SignIn, TerminalFrame, Welcome,
 };
 use tokio::sync::{OwnedSemaphorePermit, oneshot};
 use tokio::task::JoinSet;
@@ -17,11 +18,13 @@ use tokio_tungstenite::tungstenite::{Bytes, Message};
 use tracing::{error, info};
 
 use crate::access::random_text;
+use crate::changes;
 use crate::listener::Socket;
 use crate::runner::Server;
 use crate::store::Tx;
 use crate::terminals::attachments::{Attachments, TerminalNews};
-use crate::{files, folders};
+use crate::waiting_messages::Step;
+use crate::{attachments, file_search, files, folders};
 
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(30);
 const SEND_TIMEOUT: Duration = Duration::from_secs(30);
@@ -63,7 +66,7 @@ impl Connection {
             subscribed: false,
             terminals: Attachments::new(),
             slow: JoinSet::new(),
-            linear_done: None,
+            slow_done: None,
         }
         .run()
         .await;
@@ -164,8 +167,8 @@ struct SignedIn {
     terminals: Attachments,
     /// Results that take a while.
     slow: JoinSet<ServerMessage>,
-    /// Closes when the last command about Linear is done. The next one waits for it.
-    linear_done: Option<oneshot::Receiver<()>>,
+    /// Closes when the last command that takes a while is done. The next one waits for it.
+    slow_done: Option<oneshot::Receiver<()>>,
 }
 
 impl SignedIn {
@@ -327,13 +330,41 @@ impl SignedIn {
 
     async fn command(&mut self, call: CommandCall) -> Result<Result<(), RefusedReason>> {
         let server = self.connection.server.clone();
+        if let Command::EditMessage(_) | Command::RemoveMessage(_) = call.command {
+            if !server.store.read(|tx| tx.is_paired(&self.device))? {
+                return Ok(Err(RefusedReason::DeviceRemoved));
+            }
+            let device = self.device.clone();
+            let id = call.id.clone();
+            // Saved right here, so that several changes count in the order in which they came.
+            let step = server.change_waiting(&device, &call);
+            self.slow.spawn(async move {
+                let outcome = match step {
+                    Ok(Some(Step::Answered(outcome))) => Ok(Some(outcome)),
+                    Ok(Some(Step::Asked(_))) => server.waiting_changed(&device, &id).await,
+                    Ok(None) => Ok(None),
+                    Err(error) => Err(error),
+                };
+                let outcome = match outcome {
+                    Ok(Some(outcome)) => outcome,
+                    // The connection notices by itself when its device was removed.
+                    Ok(None) => CommandOutcome::Failed(internal_failure()),
+                    Err(error) => {
+                        error!("a command failed: {error:#}");
+                        CommandOutcome::Failed(internal_failure())
+                    }
+                };
+                ServerMessage::CommandResult(CommandResult { id, outcome })
+            });
+            return Ok(Ok(()));
+        }
         if matches!(
             call.command,
-            Command::ConnectLinear(_) | Command::DisconnectLinear
+            Command::ConnectLinear(_) | Command::DisconnectLinear | Command::UpdateServer
         ) {
             let device = self.device.clone();
-            let (done, linear_done) = oneshot::channel::<()>();
-            let earlier = self.linear_done.replace(linear_done);
+            let (done, slow_done) = oneshot::channel::<()>();
+            let earlier = self.slow_done.replace(slow_done);
             let id = call.id.clone();
             // Like other commands, it is finished even if the app hangs up.
             let running = tokio::spawn(async move {
@@ -341,7 +372,10 @@ impl SignedIn {
                 if let Some(earlier) = earlier {
                     let _ = earlier.await;
                 }
-                server.linear.run_command(&device, &call).await
+                match call.command {
+                    Command::UpdateServer => server.updater.run_command(&device, &call.id).await,
+                    _ => server.linear.run_command(&device, &call).await,
+                }
             });
             self.slow.spawn(async move {
                 let outcome = running.await.map_err(Into::into).flatten();
@@ -392,19 +426,36 @@ impl SignedIn {
 
     /// Events sent before the result are in it, and events sent after it are not.
     async fn query(&mut self, call: QueryCall) -> Result<Result<(), RefusedReason>> {
-        if let Query::FindFolders(query) = call.query {
-            let settings = self.connection.server.store.read(|tx| {
-                let is_paired = tx.is_paired(&self.device)?;
-                is_paired.then(|| tx.settings()).transpose()
-            })?;
-            let Some(settings) = settings else {
+        if let Query::AgentOptions(query) = call.query {
+            let server = self.connection.server.clone();
+            if !server.store.read(|tx| tx.is_paired(&self.device))? {
                 return Ok(Err(RefusedReason::DeviceRemoved));
-            };
-            self.slow.spawn_blocking(move || {
-                let folders = folders::find(&query, settings.start_folder.as_deref());
+            }
+            self.slow.spawn(async move {
+                let outcome = server.agent_options(&query).await.unwrap_or_else(|error| {
+                    error!("a query failed: {error:#}");
+                    QueryOutcome::Failed(internal_failure())
+                });
                 ServerMessage::QueryResult(QueryResult {
                     id: call.id,
-                    outcome: QueryOutcome::Folders(Folders { folders }),
+                    outcome,
+                })
+            });
+            return Ok(Ok(()));
+        }
+        if let Query::FindFolders(_) | Query::FindFiles(_) | Query::Attachment(_) = call.query {
+            let server = self.connection.server.clone();
+            if !server.store.read(|tx| tx.is_paired(&self.device))? {
+                return Ok(Err(RefusedReason::DeviceRemoved));
+            }
+            self.slow.spawn_blocking(move || {
+                let outcome = look_on_disk(&server, &call.query).unwrap_or_else(|error| {
+                    error!("a query failed: {error:#}");
+                    QueryOutcome::Failed(internal_failure())
+                });
+                ServerMessage::QueryResult(QueryResult {
+                    id: call.id,
+                    outcome,
                 })
             });
             return Ok(Ok(()));
@@ -425,6 +476,24 @@ impl SignedIn {
                         error!("a query failed: {error:#}");
                         QueryOutcome::Failed(internal_failure())
                     }),
+                })
+            });
+            return Ok(Ok(()));
+        }
+        if matches!(call.query, Query::ChangedFiles(_) | Query::FileChange(_)) {
+            let server = self.connection.server.clone();
+            if !server.store.read(|tx| tx.is_paired(&self.device))? {
+                return Ok(Err(RefusedReason::DeviceRemoved));
+            }
+            self.slow.spawn(async move {
+                let outcome = changes::answer(&server, &call.query).await;
+                let outcome = outcome.unwrap_or_else(|error| {
+                    error!("the changes could not be read: {error:#}");
+                    QueryOutcome::Failed(internal_failure())
+                });
+                ServerMessage::QueryResult(QueryResult {
+                    id: call.id,
+                    outcome,
                 })
             });
             return Ok(Ok(()));
@@ -520,4 +589,31 @@ fn internal_failure() -> Failure {
         reason: FailureReason::Internal,
         message: "Something went wrong in the server.".into(),
     }
+}
+
+/// Answers a query for which the disk is read, without holding up the database.
+fn look_on_disk(server: &Server, query: &Query) -> Result<QueryOutcome> {
+    Ok(match query {
+        Query::FindFolders(query) => {
+            let settings = server.store.read(|tx| tx.settings())?;
+            let folders = folders::find(query, settings.start_folder.as_deref());
+            QueryOutcome::Folders(Folders { folders })
+        }
+        Query::FindFiles(query) => {
+            let Some(chat) = server.store.read(|tx| tx.chat(&query.chat_id))? else {
+                return Ok(QueryOutcome::Failed(Failure {
+                    reason: FailureReason::NotFound,
+                    message: "That chat does not exist.".into(),
+                }));
+            };
+            let files = file_search::find(query, Path::new(&chat.folder));
+            QueryOutcome::Files(FoundFiles { files })
+        }
+        Query::Attachment(query) => {
+            let id = &query.attachment_id;
+            let attachment = server.store.read(|tx| tx.whole_attachment(id))?;
+            attachments::read_part(query, attachment.as_ref(), &server.dir)?
+        }
+        _ => bail!("this query is answered from the database"),
+    })
 }

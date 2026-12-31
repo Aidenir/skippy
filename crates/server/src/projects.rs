@@ -135,7 +135,7 @@ impl Tx<'_> {
         self.put_project(&project)?;
         let folder = dir.project_chat(&id);
         create_private_dir(&folder)?;
-        let mut chat = self.new_chat(&title, &command.agent_id, &folder.to_string_lossy());
+        let mut chat = self.new_chat(&title, &command.agent_id, &folder.to_string_lossy())?;
         chat.id = chat_id.clone();
         chat.project_id = Some(id.clone());
         self.put_chat(&chat)?;

@@ -22,7 +22,12 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema/005_automatic_work.sql"),
     include_str!("schema/006_web_pages.sql"),
     include_str!("schema/007_outside_merges.sql"),
-    include_str!("schema/008_search.sql"),
+    include_str!("schema/008_waiting_tasks.sql"),
+    include_str!("schema/009_chat_choices.sql"),
+    include_str!("schema/010_standing_answers.sql"),
+    include_str!("schema/011_strict_answers.sql"),
+    include_str!("schema/012_fixes.sql"),
+    include_str!("schema/013_search.sql"),
 ];
 
 const LOCK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -337,7 +342,7 @@ impl Tx<'_> {
             terminals: self.terminals()?,
             plan_limits: self.plan_limits()?,
             web_pages: self.web_pages()?,
-            standing_answers: self.many("SELECT value FROM standing_answers ORDER BY id", [])?,
+            standing_answers: self.standing_answers()?,
             services: self.services()?,
             settings: self.settings()?,
         })

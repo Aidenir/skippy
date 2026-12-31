@@ -34,9 +34,11 @@ async fn the_app_gets_the_limits_of_both_agents() {
     let claude = &client.app.plan_limits[&AgentId("claude".into())];
     assert_eq!(claude.limits[0].used_percent, 100.0);
     assert!(claude.uses_paid_extra);
+    assert!(matches!(claude.automatic_work, AutomaticWork::Paused(_)));
     let codex = &client.app.plan_limits[&AgentId("codex".into())];
     assert_eq!(codex.limits[0].kind, PlanLimitKind::Weekly);
     assert!(!codex.uses_paid_extra);
+    assert_eq!(codex.automatic_work, AutomaticWork::Allowed);
 }
 
 #[tokio::test]

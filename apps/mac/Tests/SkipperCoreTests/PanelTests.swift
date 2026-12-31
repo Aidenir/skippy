@@ -68,7 +68,7 @@ import Testing
             Chat(
                 id: id, projectId: project, taskId: task, title: id, agentId: "claude",
                 nextAgentId: nil,
-                settings: ChatSettings(model: nil, effort: nil, planFirst: false),
+                settings: ChatSettings(model: nil, effort: nil, planFirst: false, fast: false),
                 folder: "/\(id)", status: .idle, archived: false, context: nil, createdAt: 0,
                 updatedAt: 0)
         }

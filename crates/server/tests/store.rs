@@ -324,6 +324,17 @@ fn a_database_from_before_automatic_work_keeps_its_content() {
     // What was said before is searched too.
     assert_eq!(search(&store, "hej").len(), 1);
     assert_eq!(snapshot.running_work, items[1..]);
+    // Old messages may hold text from a ticket, so none of them can allow anything.
+    let too_old: u32 = rusqlite::Connection::open(&path)
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM taken_back, items
+             WHERE at > value ->> 'createdAt' AND items.id = 'item-1' AND action IN ('\"merge\"', '\"paidUsage\"')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(too_old, 2);
     // Numbers go on from before, but apps start over.
     assert_eq!(snapshot.cursor.seq, 1);
     assert_ne!(snapshot.cursor.log_id, LogId("log-1".into()));
@@ -476,8 +487,8 @@ fn a_project_and_all_that_belongs_to_it_is_saved_and_announced() {
         })
         .unwrap();
     let snapshot = store.read(|tx| tx.snapshot()).unwrap();
-    // An open pull request changes the task, and that is news in the project.
-    assert_eq!(snapshot.tasks[0].status, TaskStatus::InReview);
+    // An open question changes the task, and that is news in the project.
+    assert_eq!(snapshot.tasks[0].status, TaskStatus::NeedsYou);
     assert_eq!(snapshot.projects.len(), 1);
     assert_eq!(snapshot.repositories, [repository]);
     assert_eq!(snapshot.tickets, [ticket]);

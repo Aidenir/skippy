@@ -5,11 +5,13 @@ mod common;
 
 use std::path::PathBuf;
 
+use common::agent_tools::{call_tool, tools_key};
 use common::model::Model;
 use common::repository::{git, is_pushed, repository, unpushed};
 use common::{App, Client, TestServer, tool_server};
 use serde_json::json;
 use skipper_protocol::*;
+use skipper_server::agent_tools;
 use skipper_server::claude_driver::ClaudeDriver;
 use skipper_server::driver::Driver;
 use skipper_server::plan_limits::ask;
@@ -550,4 +552,318 @@ async fn it_answers_the_question_about_limits() {
     let path = home.path().to_str().unwrap().to_owned();
     question.launch.environment.insert("HOME".into(), path);
     assert_eq!(ask(&driver, question).await.unwrap(), None);
+}
+
+fn change(chat: &ChatId, model: Option<&str>, effort: Option<&str>, plan_first: bool) -> Command {
+    Command::EditChatSettings(EditChatSettings {
+        chat_id: chat.clone(),
+        settings: ChatSettings {
+            model: model.map(str::to_owned),
+            effort: effort.map(str::to_owned),
+            plan_first,
+            fast: false,
+        },
+    })
+}
+
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn claude_says_what_it_offers() {
+    let (model, _server, mut client, chat) = begin(0).await;
+    let query = Query::AgentOptions(AgentOptionsQuery {
+        agent_id: AgentId("claude".into()),
+        chat_id: Some(chat),
+    });
+    let QueryOutcome::AgentOptions(options) = client.query(query).await else {
+        panic!("expected the options");
+    };
+    let defaults = options.models.iter().filter(|model| model.is_default);
+    assert_eq!(defaults.count(), 1);
+    assert!(options.models.iter().any(|m| !m.effort_levels.is_empty()));
+    let fast = |id: &str| options.models.iter().any(|m| m.id == id && m.supports_fast);
+    assert!(fast("fable") && !fast("haiku"));
+    assert!(options.commands.iter().any(|c| c.name == "compact"));
+    // Asking uses nothing of the plan.
+    assert_eq!(*model.seen.lock().unwrap(), "");
+}
+
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn a_chat_uses_the_chosen_model_and_effort() {
+    let (model, mut server, mut client, chat) = begin(0).await;
+    let device = server.pair().await;
+    let used = || {
+        let seen: serde_json::Value = serde_json::from_str(&model.seen.lock().unwrap()).unwrap();
+        let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_owned();
+        (text(&seen["model"]), text(&seen["output_config"]["effort"]))
+    };
+    client.say(&chat, "hello").await;
+    client.until(|app| app.said().len() == 1).await;
+    client.until_idle(&chat).await;
+    let usual = used();
+
+    // Claude is running already.
+    let sonnet = change(&chat, Some("sonnet"), Some("low"), false);
+    assert_eq!(client.command(sonnet).await, CommandOutcome::Done);
+    client.say(&chat, "again").await;
+    client.until(|app| app.said().len() == 2).await;
+    client.until_idle(&chat).await;
+    let chosen = used();
+    assert!(chosen.0.contains("sonnet"), "{chosen:?}");
+    assert_eq!(chosen.1, "low");
+
+    // And after a restart it has not forgotten.
+    server.kill();
+    let app = client.leave();
+    server.restart();
+    let mut client = server.connect(&device, app).await;
+    client.say(&chat, "more").await;
+    client.until(|app| app.said().len() == 3).await;
+    client.until_idle(&chat).await;
+    assert_eq!(used(), chosen);
+
+    let back = change(&chat, None, None, false);
+    assert_eq!(client.command(back).await, CommandOutcome::Done);
+    client.say(&chat, "last").await;
+    client.until(|app| app.said().len() == 4).await;
+    client.until_idle(&chat).await;
+    assert_eq!(used(), usual);
+    assert_eq!(client.app.notices(), 0);
+}
+
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn fast_mode_is_only_on_when_the_chat_says_so() {
+    let (model, mut server, mut client, chat) = begin(0).await;
+    let device = server.pair().await;
+    let choose = |model: &str, fast| {
+        Command::EditChatSettings(EditChatSettings {
+            chat_id: chat.clone(),
+            settings: ChatSettings {
+                model: Some(model.into()),
+                effort: Some("low".into()),
+                plan_first: false,
+                fast,
+            },
+        })
+    };
+    let used = || {
+        let seen: serde_json::Value = serde_json::from_str(&model.seen.lock().unwrap()).unwrap();
+        (
+            seen["speed"] == "fast",
+            seen["output_config"]["effort"] == "low",
+        )
+    };
+    // Not every model has it.
+    let steps = [
+        ("fable", false, false),
+        ("fable", true, true),
+        ("haiku", true, false),
+        ("fable", true, true),
+        ("fable", false, false),
+        ("fable", true, true),
+    ];
+    let mut answers = 0;
+    for (model, fast, expected) in steps {
+        assert_eq!(
+            client.command(choose(model, fast)).await,
+            CommandOutcome::Done
+        );
+        client.say(&chat, "hello").await;
+        answers += 1;
+        client.until(|app| app.said().len() == answers).await;
+        client.until_idle(&chat).await;
+        assert_eq!(used(), (expected, true), "{model} {fast}");
+    }
+    assert_eq!(client.app.notices(), 0);
+    // A new process gets it from the start.
+    server.kill_agent();
+    server.restart();
+    let app = client.leave();
+    let mut client = server.connect(&device, app).await;
+    client.say(&chat, "more").await;
+    client.until(|app| app.said().len() == answers + 1).await;
+    client.until_idle(&chat).await;
+    assert_eq!(used(), (true, true));
+}
+
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn claude_plans_first_and_waits_for_a_yes() {
+    let (_model, server, mut client, chat) = begin(0).await;
+    let plan_first = change(&chat, None, None, true);
+    assert_eq!(client.command(plan_first).await, CommandOutcome::Done);
+    let file = PathBuf::from(server.folder()).join("made.txt");
+    let work = calls(&[
+        tool(
+            "Write",
+            json!({ "file_path": "PLAN_FILE", "content": "1. Make a file" }),
+        ),
+        tool("ExitPlanMode", json!({ "plan": "1. Make a file" })),
+        tool("ExitPlanMode", json!({ "plan": "1. Make a file" })),
+        tool("Write", json!({ "file_path": file, "content": "made\n" })),
+    ]);
+    client.say(&chat, &work).await;
+    client.until(|app| app.open_request().is_some()).await;
+    let request = client.app.open_request().unwrap().clone();
+    let RequestContent::Plan(plan) = &request.content else {
+        panic!("expected a plan, got {request:?}");
+    };
+    assert_eq!(plan.text, "1. Make a file");
+    let answer = |approved, note: Option<&str>| {
+        Answer::Plan(PlanAnswer {
+            approved,
+            note: note.map(str::to_owned),
+        })
+    };
+    let no = answer(false, Some("Shorter, please"));
+    assert_eq!(client.answer(no).await, CommandOutcome::Done);
+    client
+        .until(|app| app.open_request().is_some_and(|open| open.id != request.id))
+        .await;
+    assert!(client.app.chats[&chat].settings.plan_first);
+    assert!(!file.exists());
+
+    assert_eq!(
+        client.answer(answer(true, None)).await,
+        CommandOutcome::Done
+    );
+    client.until_idle(&chat).await;
+    assert_eq!(client.app.open_request(), None);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "made\n");
+    assert!(!client.app.chats[&chat].settings.plan_first);
+}
+
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn claude_sees_attached_files() {
+    use base64::Engine;
+    let (model, _server, mut client, chat) = begin(0).await;
+    // The smallest picture there is.
+    let picture = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+    let bytes = base64::prelude::BASE64_STANDARD.decode(picture).unwrap();
+    let files = [
+        (
+            "0b9f2f0e-7f0e-4c7e-9a52-3f0f5a1c2d3e",
+            "Dot.png",
+            "image/png",
+            bytes,
+        ),
+        (
+            "1b9f2f0e-7f0e-4c7e-9a52-3f0f5a1c2d3e",
+            "notes.txt",
+            "text/plain",
+            b"remember".to_vec(),
+        ),
+    ];
+    let mut ids = Vec::new();
+    for (id, name, mime_type, bytes) in files {
+        let id = AttachmentId(id.into());
+        let upload = Command::UploadAttachment(UploadAttachment {
+            attachment: Attachment {
+                id: id.clone(),
+                name: name.into(),
+                mime_type: mime_type.into(),
+                size_bytes: bytes.len() as u64,
+            },
+            offset: 0,
+            data: base64::prelude::BASE64_STANDARD.encode(bytes),
+        });
+        assert_eq!(client.command(upload).await, CommandOutcome::Done);
+        ids.push(id);
+    }
+    let send = Command::SendMessage(SendMessage {
+        chat_id: chat.clone(),
+        text: "Look".into(),
+        attachments: ids,
+    });
+    assert!(matches!(
+        client.command(send).await,
+        CommandOutcome::MessageSaved(_)
+    ));
+    client.until(|app| app.said().len() == 1).await;
+    client.until_idle(&chat).await;
+    let seen = model.seen.lock().unwrap().clone();
+    assert!(seen.contains("\"type\":\"image\""));
+    let rest = seen
+        .split("notes.txt: ")
+        .nth(1)
+        .expect("the path of the file");
+    let path = rest.split(['"', '\\']).next().unwrap().to_owned();
+
+    // Claude can open it without a question.
+    let open = calls(&[tool("Read", json!({ "file_path": path }))]);
+    client.say(&chat, &open).await;
+    client
+        .until(|app| app.said().len() == 2 || app.open_request().is_some())
+        .await;
+    assert_eq!(client.app.open_request(), None);
+    assert!(model.seen.lock().unwrap().contains("remember"));
+}
+
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn a_message_can_be_taken_back_from_claude() {
+    let (model, _server, mut client, chat) = begin(20).await;
+    client.say(&chat, "count 150").await;
+    client.until(|app| words(app) > 5).await;
+    let removed = client.say(&chat, "zebra-removed").await;
+    let edited = client.say(&chat, "zebra-changed").await;
+    let remove = Command::RemoveMessage(RemoveMessage { item_id: removed });
+    assert_eq!(client.command(remove).await, CommandOutcome::Done);
+    let edit = Command::EditMessage(EditMessage {
+        item_id: edited.clone(),
+        text: "right".into(),
+        attachments: Vec::new(),
+    });
+    assert_eq!(client.command(edit).await, CommandOutcome::Done);
+    assert_eq!(client.app.delivery(&edited), Some(Delivery::Waiting));
+    client.until(|app| app.said().len() == 2).await;
+    client.until_idle(&chat).await;
+    assert_eq!(client.app.said()[1], "Done: right");
+    assert_eq!(client.app.delivery(&edited), Some(Delivery::Delivered));
+    let seen = model.seen.lock().unwrap().clone();
+    assert!(!seen.contains("zebra"));
+}
+
+#[tokio::test]
+#[ignore = "needs Claude Code"]
+async fn claude_remembers_what_the_user_allows() {
+    let (model, server, mut client, chat) = begin(0).await;
+    // This could be pasted, so the user gets a question.
+    let work = |words: &str| {
+        let answer = json!({ "action": "merge", "allowed": true, "words": words });
+        let work = calls(&[tool("mcp__skipper__set_standing_answer", answer)]);
+        format!("{words}\n\n{work}")
+    };
+    client.say(&chat, &work("Merge this one.")).await;
+    client.until(|app| app.said().len() == 1).await;
+    client.until_idle(&chat).await;
+    assert!(client.app.standing_answers.is_empty());
+    assert_eq!(client.app.decisions.len(), 1);
+
+    // Typed by hand, it gets a look from the second Claude. The call cannot be in the message
+    // then, so it comes from here.
+    let words = "From now on you may merge.";
+    client.say(&chat, words).await;
+    client.until(|app| app.said().len() == 2).await;
+    client.until_idle(&chat).await;
+    let call = agent_tools::ToolCall {
+        key: tools_key(&server, &chat),
+        id: "from-the-test".into(),
+        tool: "set_standing_answer".into(),
+        arguments: json!({ "action": "merge", "allowed": true, "words": words }),
+    };
+    let told = call_tool(&server, &call).await;
+    assert!(!told.is_error, "{}", told.text);
+    client.until(|app| !app.standing_answers.is_empty()).await;
+    let [answer] = client.app.standing_answers.as_slice() else {
+        panic!("{:?}", client.app.standing_answers);
+    };
+    assert_eq!(answer.place, AnswerPlace::Chat(chat.clone()));
+    client.say(&chat, "hello").await;
+    client.until(|app| app.said().len() == 3).await;
+    client.until_idle(&chat).await;
+    let seen = model.seen.lock().unwrap().clone();
+    assert!(seen.contains("without a question: merging pull requests"));
 }

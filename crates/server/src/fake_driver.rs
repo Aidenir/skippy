@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use skipper_protocol::{
-    Agent, AgentAbilities, AgentId, Answer, ItemId, Notice, NoticeLevel, RequestContent,
+    Agent, AgentAbilities, AgentId, AgentOptions, Answer, ItemId, Notice, NoticeLevel,
+    RequestContent,
 };
 
-use crate::driver::{AgentEvent, Driver, Launch, Start};
+use crate::driver::{AgentEvent, AskOptions, Driver, Judge, Launch, Message, Start};
 
 /// What the fake agent reads. It writes `AgentEvent`s.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -16,6 +17,8 @@ use crate::driver::{AgentEvent, Driver, Launch, Start};
 pub enum FakeInput {
     Message { id: ItemId, text: String },
     Answer { key: String, answer: Answer },
+    Options,
+    TakeBack { id: ItemId },
     Interrupt,
     Continue,
 }
@@ -45,8 +48,8 @@ impl Driver for FakeDriver {
                 interrupt: true,
                 steer: self.steers,
                 resume: true,
-                attachments: false,
-                edit_waiting: false,
+                attachments: true,
+                edit_waiting: true,
                 plan_first: false,
             },
         }
@@ -83,10 +86,14 @@ impl Driver for FakeDriver {
         }
     }
 
-    fn message(&self, _state: &Value, id: &ItemId, text: &str) -> String {
+    fn message(&self, _state: &Value, message: &Message) -> String {
+        let mut text = message.text.to_owned();
+        for file in &message.files {
+            text.push_str(&format!(" [{}]", file.attachment.name));
+        }
         line(&FakeInput::Message {
-            id: id.clone(),
-            text: text.to_owned(),
+            id: message.id.clone(),
+            text,
         })
     }
 
@@ -101,6 +108,30 @@ impl Driver for FakeDriver {
             key: key.to_owned(),
             answer: answer.clone(),
         })
+    }
+
+    fn ask_options(&self) -> Option<AskOptions> {
+        Some(AskOptions {
+            launch: self.launch(&Start::default()),
+            input: line(&FakeInput::Options),
+        })
+    }
+
+    fn judge(&self, instructions: &str, message: &str) -> Option<Judge> {
+        let mut launch = self.launch(&Start::default());
+        launch.arguments.push(format!("--judge={instructions}"));
+        Some(Judge {
+            launch,
+            input: message.to_owned(),
+        })
+    }
+
+    fn read_options(&self, line: &str) -> Option<AgentOptions> {
+        serde_json::from_str(line).ok()
+    }
+
+    fn take_back(&self, _state: &Value, id: &ItemId) -> Option<String> {
+        Some(line(&FakeInput::TakeBack { id: id.clone() }))
     }
 
     fn interrupt(&self, _state: &Value) -> String {

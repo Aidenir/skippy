@@ -42,7 +42,7 @@ struct ChatSidebar: View {
                     section(
                         chat.taskId == nil ? "Tasks" : "Subtasks", "\(done) of \(tasks.count) done"
                     ) {
-                        ForEach(tasks, id: \.id) { SidebarTask(task: $0, session: session) }
+                        TaskGroups(tasks: tasks, session: session)
                     }
                 }
                 if !plan.isEmpty {
@@ -93,7 +93,7 @@ struct ChatSidebar: View {
     }
 }
 
-private struct SideRow<Icon: View, Detail: View>: View {
+struct SideRow<Icon: View, Detail: View>: View {
     let title: String
     var isMuted = false
     @ViewBuilder let icon: Icon
@@ -108,33 +108,6 @@ private struct SideRow<Icon: View, Detail: View>: View {
             }
         }
         .accessibilityElement(children: .combine)
-    }
-}
-
-private struct SidebarTask: View {
-    let task: ProjectTask
-    let session: ServerSession
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        Button { model.open(task) } label: {
-            SideRow(title: task.title, isMuted: task.status == .done || task.status == .canceled) {
-                StatusIcon(mark: StatusMark(task.status))
-            } detail: {
-                HStack(spacing: 6) {
-                    if let agentId = session.overview.chats(of: task.id).first?.agentId {
-                        AgentName(id: agentId, session: session)
-                    }
-                    Text(session.overview.detail(of: task))
-                        .foregroundStyle(Theme.muted).lineLimit(1)
-                }
-                .font(.system(size: 12))
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .modifier(TaskMenu(task: task, session: session))
     }
 }
 
