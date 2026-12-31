@@ -112,22 +112,25 @@ struct MainView: View {
             ToolbarItem(placement: .navigation) {
                 actionButton(.toggleSidebar, "sidebar.leading")
             }
-            if model.project != nil {
-                ToolbarItem(placement: .primaryAction) {
-                    actionButton(.toggleTasks, "checklist")
-                }
-            }
-            if model.chat != nil {
-                ToolbarItem(placement: .primaryAction) { actionButton(.showFiles, "folder") }
-                ToolbarItem(placement: .primaryAction) {
-                    actionButton(.newTerminal, "terminal")
-                        .disabled(!AppAction.newTerminal.isEnabled(in: model))
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    actionButton(.toggleChatSidebar, "sidebar.trailing")
-                }
+            // Always the same four in the same places, so that none moves when another is used.
+            ToolbarItemGroup(placement: .primaryAction) {
+                viewToggle(.toggleTasks, "checklist", isOn: model.showsTasks)
+                viewToggle(.toggleFiles, "folder", isOn: model.showsFiles)
+                viewToggle(.toggleTerminals, "terminal", isOn: model.showsTerminals)
+                viewToggle(.toggleChatSidebar, "sidebar.trailing", isOn: model.showsDetails)
             }
         }
+    }
+
+    /// Looks pressed while its view is on screen.
+    private func viewToggle(_ action: AppAction, _ symbol: String, isOn: Bool) -> some View {
+        Toggle(
+            action.title(in: model), systemImage: symbol,
+            isOn: Binding { isOn } set: { _ in action.run(in: model) }
+        )
+        .toggleStyle(.button)
+        .help(action.title(in: model))
+        .disabled(!action.isEnabled(in: model))
     }
 
     private func actionButton(_ action: AppAction, _ symbol: String) -> some View {

@@ -14,7 +14,8 @@ extension AppAction {
         case .archive: ["Delete", "Remove", "Hide"]
         case .stopAgent: ["Interrupt", "Cancel", "Pause", "Kill"]
         case .newTerminal: ["Shell", "Console", "Command Line", "Open"]
-        case .showFiles: ["Folder", "Editor", "Code", "Open"]
+        case .toggleTerminals: ["Shell", "Console", "Command Line", "Toggle"]
+        case .toggleFiles: ["Toggle", "Folder", "Editor", "Code", "Open"]
         case .showChanges: ["Diff", "Review", "Comment", "Git"]
         case .saveFile: ["Write"]
         case .movePanelLeft, .movePanelRight, .movePanelUp, .movePanelDown: ["Split", "Panel"]
@@ -84,7 +85,7 @@ extension AppModel {
     }
 
     /// Also the project of a task's chat.
-    private var currentProject: Project? {
+    var currentProject: Project? {
         project ?? chat.flatMap { session?.overview.project(of: $0) }
     }
 
