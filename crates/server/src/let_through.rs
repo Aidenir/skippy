@@ -78,7 +78,7 @@ impl Tx<'_> {
                 }
                 ([action], Some(_), Some(project)) => permission.options.push(PermissionOption {
                     id: ALLOW_FROM_NOW_ON.into(),
-                    label: "Allow from now on in this project".into(),
+                    label: "Allow from now on in this trip".into(),
                     kind: PermissionKind::AllowAlways,
                     lasting: Some(LastingChoice {
                         action: *action,

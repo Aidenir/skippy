@@ -82,7 +82,7 @@ enum AppAction: String, CaseIterable, Identifiable {
 
     @MainActor func title(in model: AppModel) -> String {
         switch self {
-        case .newProject: "New Project…"
+        case .newProject: "New \(ProjectWord.capitalOne)…"
         case .newChat: "New Chat…"
         case .newTask: "New Task…"
         case .rename: "Rename \(kind(in: model))…"
@@ -110,7 +110,7 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .openPalette: "Search and Commands…"
         case .showNeedsYou: "Show Needs You"
         case .toggleTasks: model.showsTasks ? "Hide All Tasks" : "Show All Tasks"
-        case .showAllProjects: "Show All Projects"
+        case .showAllProjects: "Show All \(ProjectWord.capitalMany)"
         case .showAllChats: "Show All Chats"
         case .toggleSidebar: model.showsSidebar ? "Hide Sidebar" : "Show Sidebar"
         case .toggleChatSidebar:
@@ -131,7 +131,7 @@ enum AppAction: String, CaseIterable, Identifiable {
 
     /// A project's own chat and task list stand for the whole project.
     @MainActor private func kind(in model: AppModel) -> String {
-        model.project == nil ? "Chat" : "Project"
+        model.project == nil ? "Chat" : ProjectWord.capitalOne
     }
 
     @MainActor func isEnabled(in model: AppModel) -> Bool {
@@ -235,7 +235,7 @@ extension AppModel {
     func confirmArchive(_ project: Project) {
         confirmation = Confirmation(
             title: "Archive “\(project.name)”?",
-            message: "It leaves the sidebar with all its chats. You find it again under All projects.",
+            message: "It leaves the sidebar with all its chats. You find it again under All \(ProjectWord.many).",
             button: "Archive"
         ) { [weak self] in
             guard let self else { return }
@@ -279,7 +279,7 @@ extension AppModel {
     func removal(of session: ServerSession) -> Confirmation {
         Confirmation(
             title: "Remove “\(session.server.name)” from this Mac?",
-            message: "Its projects and chats stay on the server. To get back in, pair it again.",
+            message: "Its \(ProjectWord.many) and chats stay on the server. To get back in, pair it again.",
             button: "Remove"
         ) { [weak self] in self?.remove(session) }
     }

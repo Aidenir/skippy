@@ -107,7 +107,7 @@ impl Server {
         let live = self.store.read(|tx| tx.live_session(chat))?;
         let (mut session, started) = match live {
             Some(session) => (session, None),
-            None => self.start_agent(chat)?,
+            None => self.start_agent(chat).await?,
         };
         let driver = self.drivers.get(&session.agent_id)?;
         let files = self.files(&session);
@@ -131,16 +131,18 @@ impl Server {
         Ok(())
     }
 
-    fn start_agent(&self, chat: &ChatId) -> Result<(Session, Option<Child>)> {
+    async fn start_agent(&self, chat: &ChatId) -> Result<(Session, Option<Child>)> {
         let chat = self
             .store
             .read(|tx| tx.chat(chat))?
             .context("the chat is missing")?;
         let driver = self.drivers.get(&chat.agent_id)?;
+        let about_folder = self.about_start_folder(&chat).await?;
         // Saved first. If the server dies here, the next one sees that nothing started.
+        let program = &self.holders.program;
         let (session, start) = self
             .store
-            .write(|tx| tx.create_session(&chat, &*driver, &self.holders.program, &self.dir))?;
+            .write(|tx| tx.create_session(&chat, &*driver, program, &self.dir, &about_folder))?;
         let files = self.files(&session);
         if let Some(project) = &start.project {
             create_private_dir(&files.0)?;

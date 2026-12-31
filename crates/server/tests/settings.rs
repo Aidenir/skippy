@@ -24,6 +24,8 @@ async fn chat_in(client: &mut Client, folder: Option<&str>) -> CommandOutcome {
 async fn edit(client: &mut Client, folder: Option<&str>, agent: Option<&str>) -> CommandOutcome {
     let edit = Command::EditSettings(EditSettings {
         start_folder: folder.map(Into::into),
+        add_start_folder: None,
+        remove_start_folder: None,
         default_agent_id: agent.map(|agent| AgentId(agent.into())),
         agent_defaults: None,
     });
@@ -66,6 +68,7 @@ async fn new_chats_start_in_the_start_folder() {
     assert_eq!(edited, CommandOutcome::Done);
     let expected = ServerSettings {
         start_folder: Some(format!("{home}/code")),
+        start_folders: vec![format!("{home}/code")],
         default_agent_id: Some(AgentId("fake".into())),
         agent_defaults: vec![],
     };
@@ -128,6 +131,8 @@ async fn a_new_chat_begins_with_the_agents_defaults() {
     let defaults = |agent: &str, plan_first| {
         Command::EditSettings(EditSettings {
             start_folder: None,
+            add_start_folder: None,
+            remove_start_folder: None,
             default_agent_id: None,
             agent_defaults: Some(AgentDefaults {
                 agent_id: AgentId(agent.into()),
@@ -166,4 +171,78 @@ async fn an_agent_says_what_it_offers() {
     };
     assert_eq!(options.models.len(), 2);
     assert_eq!(options.commands[0].name, "count");
+}
+
+#[tokio::test]
+async fn there_can_be_several_start_folders() {
+    let server = TestServer::start(5);
+    let device = server.pair().await;
+    let mut client = server.connect(&device, App::default()).await;
+    let home = format!("{}/home", server.folder());
+    let place = |name: &str| format!("{home}/{name}");
+    for name in ["acme/api/.git", "tool", "other"] {
+        std::fs::create_dir_all(place(name)).unwrap();
+    }
+    let change = |add: Option<&str>, remove: Option<&str>| {
+        Command::EditSettings(EditSettings {
+            start_folder: None,
+            add_start_folder: add.map(Into::into),
+            remove_start_folder: remove.map(Into::into),
+            default_agent_id: None,
+            agent_defaults: None,
+        })
+    };
+    // The first one is where new chats start, until the user picks another.
+    for name in ["~/acme/", "~/tool", "~/acme"] {
+        let added = client.command(change(Some(name), None)).await;
+        assert_eq!(added, CommandOutcome::Done);
+    }
+    assert!(is_invalid(
+        &client.command(change(Some("~/missing"), None)).await
+    ));
+    let settings = &client.app.settings;
+    assert_eq!(settings.start_folders, [place("acme"), place("tool")]);
+    assert_eq!(settings.start_folder, Some(place("acme")));
+    edit(&mut client, Some("~/other"), None).await;
+    let settings = &client.app.settings;
+    assert_eq!(settings.start_folders.len(), 3);
+    assert_eq!(settings.start_folder, Some(place("other")));
+
+    // Each gets a file about it, and an agent that starts there reads that.
+    let notes = |name: &str| std::path::PathBuf::from(place(name)).join("SKIPPER.md");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while !["acme", "tool", "other"]
+        .iter()
+        .all(|name| notes(name).exists())
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the files are missing"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    std::fs::write(notes("tool"), "Counts the beans.").unwrap();
+    let created = chat_in(&mut client, Some("~/tool")).await;
+    let CommandOutcome::ChatCreated(created) = created else {
+        panic!("{created:?}");
+    };
+    client.say(&created.chat_id, "count 1").await;
+    client.until_idle(&created.chat_id).await;
+    let told = instructions(&server);
+    assert!(told.contains("Counts the beans."), "{told}");
+
+    let removed = client.command(change(None, Some(&place("other")))).await;
+    assert_eq!(removed, CommandOutcome::Done);
+    let settings = &client.app.settings;
+    assert_eq!(settings.start_folders, [place("acme"), place("tool")]);
+    assert_eq!(settings.start_folder, Some(place("acme")));
+    // Only the user deletes files.
+    assert!(notes("other").exists());
+}
+
+/// What the only agent was told beside its own instructions.
+fn instructions(server: &TestServer) -> String {
+    let agents = std::fs::read_dir(server.data_dir().join("agents")).unwrap();
+    let mut files = agents.map(|agent| agent.unwrap().path().join("instructions.md"));
+    std::fs::read_to_string(files.next().unwrap()).unwrap()
 }

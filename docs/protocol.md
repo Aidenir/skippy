@@ -117,7 +117,9 @@ The user gives one in three ways: with `setStandingAnswer`, by picking a permiss
 
 ## Settings and folders
 
-`ServerSettings` holds what the user chose for the server, and all devices share it. It is in the snapshot, and `editSettings` changes only what it is given. A chat that is created without a folder starts in the start folder. Until the user has picked one, that fails with `invalid`, because an agent changes files in its chat's folder without asking.
+`ServerSettings` holds what the user chose for the server, and all devices share it. It is in the snapshot, and `editSettings` changes only what it is given. `startFolders` lists the folders that the user starts work in, and `startFolder` is the usual one. A chat that is created without a folder starts there. Until the user has picked one, that fails with `invalid`, because an agent changes files in its chat's folder without asking. A project has no usual one: `createProject` says where it starts, or leaves it out.
+
+A client that offers a start folder for a project says there that its agents can use the repositories in it, because picking the folder counts as the user's yes to that.
 
 `findFolders` suggests folders while the user types. Its result can arrive after the results of later queries, so a client ignores a result it no longer needs. Commands that take a folder also accept a path that starts with `~`.
 

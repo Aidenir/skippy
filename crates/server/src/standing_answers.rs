@@ -50,6 +50,18 @@ impl Tx<'_> {
         self.is_allowed_at(action, &AnswerPlace::Chat(chat.clone()))
     }
 
+    /// Whether the user has said for this chat, or for anything around it, that they want to be
+    /// asked before this.
+    pub(crate) fn wants_to_be_asked(&self, action: AskedFirst, chat: &ChatId) -> Result<bool> {
+        for place in self.with_wider(&AnswerPlace::Chat(chat.clone()))? {
+            let answer = self.answer_at(action, &place)?;
+            if answer.is_some_and(|answer| !answer.allowed) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Whether the user has allowed merging this pull request without being asked. This does
     /// not say whether it is ready.
     pub fn may_merge(&self, pull: &PullRequest) -> Result<bool> {
@@ -146,8 +158,11 @@ impl Tx<'_> {
         };
         if !allowed {
             self.note_taken_back(choice.action)?;
-            // Asking is what happens anyway, unless a wider answer allows it.
-            if !self.is_allowed_at(choice.action, &choice.place)? {
+            // Asking is what happens anyway, unless a wider answer allows it. Only repositories
+            // in a project's start folder come without a question, so that no is kept.
+            if choice.action != AskedFirst::WiderScope
+                && !self.is_allowed_at(choice.action, &choice.place)?
+            {
                 return Ok(answer);
             }
         }

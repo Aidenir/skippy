@@ -11,6 +11,7 @@ use semver::Version;
 use skipper_protocol::{DeviceId, PairingLink};
 use skipper_server::acp_driver::AcpDriver;
 use skipper_server::agent_tools;
+use skipper_server::agent_tools::ToolsOf;
 use skipper_server::asks_first;
 use skipper_server::awake::{self, keep_awake};
 use skipper_server::background::{self, Service};
@@ -158,6 +159,9 @@ enum Action {
         /// For a chat outside a project.
         #[arg(long)]
         quick: bool,
+        /// For a project's own chat.
+        #[arg(long, conflicts_with = "quick")]
+        project: bool,
     },
 }
 
@@ -192,8 +196,18 @@ fn main() -> Result<()> {
     if let Action::BecomeShell { shell } = &arguments.action {
         return skipper_server::terminals::shell::become_shell(shell);
     }
-    if let Action::Tools { socket, quick } = &arguments.action {
-        return skipper_server::tools_program::run(socket, *quick);
+    if let Action::Tools {
+        socket,
+        quick,
+        project,
+    } = &arguments.action
+    {
+        let of = match (quick, project) {
+            (true, _) => ToolsOf::QuickChat,
+            (_, true) => ToolsOf::ProjectChat,
+            _ => ToolsOf::TaskChat,
+        };
+        return skipper_server::tools_program::run(socket, of);
     }
     let path = match arguments.data_dir {
         Some(path) => path,

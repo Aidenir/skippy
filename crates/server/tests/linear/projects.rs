@@ -94,6 +94,7 @@ impl Setting {
             agent_id: AgentId("fake".into()),
             ticket_id: Some(id(ticket)),
             repository_folders: vec![],
+            start_folder: None,
         });
         match self.client.command(create).await {
             CommandOutcome::ProjectCreated(created) => created.project_id,
@@ -325,7 +326,7 @@ fn start_of(dir: &DataDir, chat: &ChatId) -> ProjectStart {
     let start = store.write(|tx| {
         let session = tx.live_session(chat)?.unwrap();
         let chat = tx.chat(chat)?.unwrap();
-        tx.project_start(&chat, &session.id, Path::new("skipper"), dir)
+        tx.project_start(&chat, &session.id, Path::new("skipper"), dir, "")
     });
     start.unwrap()
 }
@@ -732,6 +733,7 @@ async fn pull_requests_show_up_on_the_ticket() {
         chat_id: ChatId("chat".into()),
         agent_id: AgentId("fake".into()),
         repository_ids: vec![],
+        start_folder: None,
         ticket_id: None,
         pinned: false,
         archived: false,

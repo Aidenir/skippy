@@ -15,10 +15,14 @@ extension FakeServer {
         if let folder = create.repositoryFolders.first(where: { !$0.hasPrefix("/") }) {
             return Self.failed(.invalid, "\(folder) is not in a git repository.")
         }
+        let start = create.startFolder
+        if let start, !start.hasPrefix("/") {
+            return Self.failed(.invalid, "\(start) is not a folder on the server.")
+        }
         let id = addProject(
             title: create.title ?? ticket?.title ?? "", agentId: create.agentId,
             repositoryIds: create.repositoryFolders.map { repository(at: $0) },
-            ticketId: ticket?.id)
+            startFolder: start, ticketId: ticket?.id)
         if let ticket {
             set(ticket)
             for child in linear where child.parentId == ticket.id {
@@ -211,7 +215,8 @@ extension FakeServer {
 
     @discardableResult
     func addProject(
-        title: String, agentId: AgentId, repositoryIds: [RepositoryId], ticketId: TicketId? = nil,
+        title: String, agentId: AgentId, repositoryIds: [RepositoryId],
+        startFolder: String? = nil, ticketId: TicketId? = nil,
         pinned: Bool = false, updatedAt: Timestamp? = nil, context: ContextUsage? = nil
     ) -> ProjectId {
         let id = UUID().uuidString
@@ -221,7 +226,8 @@ extension FakeServer {
         set(
             Project(
                 id: id, title: title, chatId: chatId, agentId: agentId,
-                repositoryIds: repositoryIds, ticketId: ticketId, pinned: pinned,
+                repositoryIds: repositoryIds, startFolder: startFolder, ticketId: ticketId,
+                pinned: pinned,
                 archived: false, automaticFixes: true, createdAt: updatedAt ?? now,
                 updatedAt: updatedAt ?? now))
         return id
@@ -318,7 +324,7 @@ extension Project {
         Project(
             id: id, title: title ?? self.title, chatId: chatId,
             agentId: agentId ?? self.agentId, repositoryIds: repositoryIds ?? self.repositoryIds,
-            ticketId: ticketId, pinned: pinned ?? self.pinned,
+            startFolder: startFolder, ticketId: ticketId, pinned: pinned ?? self.pinned,
             archived: archived ?? self.archived,
             automaticFixes: automaticFixes ?? self.automaticFixes,
             createdAt: createdAt, updatedAt: updatedAt)

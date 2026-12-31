@@ -14,7 +14,7 @@ extension AskedFirst {
         case .pushToMainBranch: "Push to the main branch"
         case .changeBranchRules: "Change the rules that protect a branch"
         case .relatedTickets: "Start related tickets"
-        case .widerScope: "Widen the project, such as with another repository"
+        case .widerScope: "Widen the \(ProjectWord.one), such as with another repository"
         case .moreFixAttempts: "Go on after the usual number of failed fixes"
         case .replyToReviewers: "Reply to reviewers"
         case .paidUsage: "Work past the plan’s limit, which can cost extra"

@@ -72,7 +72,7 @@ struct ComposerView: View {
     }
 
     private var prompt: String {
-        let start = chat.projectId == nil ? "Give it some work" : "Ask about the project, or give it new work"
+        let start = chat.projectId == nil ? "Give it some work" : "Ask about the \(ProjectWord.one), or give it new work"
         return options.commands.isEmpty ? start : "\(start). Type @ for files, / for commands"
     }
 

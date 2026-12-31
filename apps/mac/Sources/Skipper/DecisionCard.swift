@@ -12,11 +12,8 @@ struct DecisionCard: View {
         CardBox {
             place
             RequestTitle(text: decision.text)
-            if let quote = decision.quote { QuoteView(quote: quote) }
             let quotes = decision.quotes ?? []
-            ForEach(Array(quotes.enumerated()), id: \.offset) { _, quote in
-                QuoteView(quote: quote)
-            }
+            QuotesView(quotes: quotes.isEmpty ? [decision.quote].compactMap(\.self) : quotes)
             // Beside quotes, it only repeats their links for older apps.
             if quotes.isEmpty, let details = decision.details { MarkdownView(text: details) }
             ForEach(decision.options, id: \.id) { option in
@@ -71,6 +68,34 @@ struct DecisionCard: View {
                 isAnswering = false
             }
         }
+    }
+}
+
+/// Long ones scroll on their own, so that the buttons below them stay in reach.
+private struct QuotesView: View {
+    let quotes: [Quote]
+
+    /// About how many lines they take.
+    private var lines: Int {
+        quotes.reduce(0) { sum, quote in
+            quote.text.split(separator: "\n", omittingEmptySubsequences: false)
+                .reduce(sum + 2) { $0 + 1 + $1.count / 80 }
+        }
+    }
+
+    var body: some View {
+        if lines > 20 {
+            ScrollView { list.padding(.trailing, 12) }.frame(height: 300)
+        } else if !quotes.isEmpty {
+            list
+        }
+    }
+
+    private var list: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(quotes.indices, id: \.self) { QuoteView(quote: quotes[$0]) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

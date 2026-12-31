@@ -12,13 +12,13 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 
-use crate::agent_tools::{KEY_VARIABLE, ToolCall, ToolResult, definitions};
+use crate::agent_tools::{KEY_VARIABLE, ToolCall, ToolResult, ToolsOf, definitions};
 
 /// How long a server may be gone, for example while it is updated.
 const PATIENCE: Duration = Duration::from_secs(10 * 60);
 const PAUSE: Duration = Duration::from_millis(250);
 
-pub fn run(socket: &Path, is_quick: bool) -> Result<()> {
+pub fn run(socket: &Path, of: ToolsOf) -> Result<()> {
     let key = std::env::var(KEY_VARIABLE).context("the key is missing")?;
     for line in std::io::stdin().lock().lines() {
         let Ok(message) = serde_json::from_str::<Value>(&line?) else {
@@ -32,7 +32,7 @@ pub fn run(socket: &Path, is_quick: bool) -> Result<()> {
         match method {
             "initialize" => reply(&id, &welcome(parameters)),
             "ping" => reply(&id, &json!({})),
-            "tools/list" => reply(&id, &json!({ "tools": definitions(is_quick) })),
+            "tools/list" => reply(&id, &json!({ "tools": definitions(of) })),
             "tools/call" => {
                 let call = ToolCall {
                     key: key.clone(),
