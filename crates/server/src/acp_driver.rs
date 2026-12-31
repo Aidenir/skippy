@@ -38,6 +38,9 @@ pub(crate) const ANSWERED: &str = "answered:";
 pub(crate) const APPROVED: &str = "approved:";
 pub(crate) const INTERRUPTED: &str = "interrupted:";
 
+/// The chat should use the usual model again, but which one that is was not heard.
+pub(crate) const NO_USUAL_MODEL: &str = "no-usual-model";
+
 /// The effort that a model has if nobody picks one.
 pub(crate) const USUAL_EFFORT: &str = "default";
 
@@ -120,7 +123,7 @@ pub(crate) fn call(id: &str, method: &str, params: &Value) -> String {
     line(&json!({ "id": id, "method": method, "params": params }))
 }
 
-fn mark(id: &str) -> String {
+pub(crate) fn mark(id: &str) -> String {
     call(id, MARK, &json!({}))
 }
 

@@ -26,11 +26,13 @@ jobs:
           rounds() {
             while [ $SECONDS -lt 500 ]; do
               round=$((round + 1))
-              "$program" --ignored --nocapture it_continues > "/tmp/run-$1-$round.log" 2>&1 || echo "Failed: $1-$round"
+              perl -e "alarm 200; exec @ARGV" "$program" --ignored it_continues > "/tmp/run-$1-$round.log" 2>&1 || echo panicked >> "/tmp/run-$1-$round.log" || echo "Failed: $1-$round"
             done
           }
           for worker in a b c d e f; do rounds "$worker" & done
           wait
           cat /tmp/run-*.log | grep -c 'test result: ok' || true
-          for log in $(grep -l panicked /tmp/run-*.log); do echo "== $log"; grep -v WARN "$log"; done
+          for log in $(grep -l panicked /tmp/run-*.log); do echo "== $log"; grep -v WARN "$log" | cut -c1-6000; done
           ! grep -q panicked /tmp/run-*.log
+      - if: always()
+        run: cargo test -p skipper-server --test opencode --locked -- --ignored

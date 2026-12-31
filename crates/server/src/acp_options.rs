@@ -5,7 +5,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use skipper_protocol::{AgentCommand, AgentOptions, ChatSettings, Model, Timestamp};
 
-use crate::acp_driver::{EFFORT, INITIALIZE, MODEL, OPEN, USUAL_EFFORT, call, set_option};
+use crate::acp_driver::{
+    EFFORT, INITIALIZE, MODEL, NO_USUAL_MODEL, OPEN, USUAL_EFFORT, call, mark, set_option,
+};
 use crate::store::now;
 
 const DELETE: &str = "delete";
@@ -195,20 +197,28 @@ impl Heard {
 #[serde(default)]
 pub struct Settings {
     model: Option<String>,
-    /// What a new conversation begins with, to go back to.
+    /// What the conversation uses if nobody picks a model, to go back to.
     usual_model: Option<String>,
     effort: Option<String>,
-    /// Whether the chat has a model of its own.
+    /// Whether Skipper gave the conversation a model that the user picked. Only then is there
+    /// something to go back from.
     is_picked: bool,
+    /// How many models there were when the usual one was heard.
+    offered: usize,
 }
 
 impl Settings {
-    /// For a conversation that began with this model.
-    pub fn resumed(usual_model: Option<String>) -> Self {
+    /// For a conversation that has a model the user picked, and began with this one.
+    pub fn picked(usual_model: Option<String>) -> Self {
         Self {
             usual_model,
+            is_picked: true,
             ..Self::default()
         }
+    }
+
+    pub fn is_picked(&self) -> bool {
+        self.is_picked
     }
 
     pub fn usual_model(&self) -> Option<&str> {
@@ -219,7 +229,8 @@ impl Settings {
     /// user can change their mind while no agent runs.
     pub fn left_over(&self, answer: &Value, wanted: &ChatSettings) -> ChatSettings {
         let now = |category| current(answer, category).map(|(_, value)| value);
-        let model = now(MODEL_CATEGORY).filter(|model| Some(model) != self.usual_model.as_ref());
+        let is_other = |model: &String| Some(model) != self.usual_model.as_ref();
+        let model = now(MODEL_CATEGORY).filter(|model| self.is_picked && is_other(model));
         let effort = now(EFFORT_CATEGORY).filter(|effort| effort != USUAL_EFFORT);
         ChatSettings {
             model: model.filter(|_| wanted.model.is_none()),
@@ -228,11 +239,12 @@ impl Settings {
         }
     }
 
-    pub fn hear(&mut self, answer: &Value, is_new: bool) {
+    pub fn hear(&mut self, answer: &Value, is_usual: bool) {
         if let Some((id, current)) = current(answer, MODEL_CATEGORY) {
             self.model = Some(id);
-            if is_new {
+            if is_usual {
                 self.usual_model = Some(current);
+                self.offered = choices(option(answer, MODEL_CATEGORY)).len();
             }
         }
         // Missing while the model has none.
@@ -241,21 +253,32 @@ impl Settings {
         }
     }
 
-    /// A new conversation can begin before the agent knows the user's usual model.
+    /// A conversation can begin before the agent knows all models, and then it names another
+    /// one as the usual one. That can be a service the user never chose.
     pub fn hear_change(&mut self, update: &Value) {
-        if let (false, Some((_, model))) = (self.is_picked, current(update, MODEL_CATEGORY)) {
-            self.usual_model = Some(model);
+        let offered = choices(option(update, MODEL_CATEGORY)).len();
+        if !self.is_picked {
+            self.hear(update, true);
+        } else if self.offered != 0 && self.offered != offered {
+            self.usual_model = None;
         }
     }
 
     /// The input that changes from `old` to `new`.
     pub fn change(&mut self, session: &str, old: &ChatSettings, new: &ChatSettings) -> String {
         let mut input = String::new();
-        let changes_model = old.model != new.model;
         self.is_picked |= new.model.is_some();
         let model = new.model.as_ref().or(self.usual_model.as_ref());
-        if let (true, Some(option), Some(model)) = (changes_model, &self.model, model) {
-            input += &set_option(MODEL, session, option, model);
+        let mut changes_model = old.model != new.model;
+        match (&self.model, model) {
+            (Some(option), Some(model)) if changes_model => {
+                input += &set_option(MODEL, session, option, model);
+            }
+            (Some(_), None) if changes_model => {
+                changes_model = false;
+                input += &mark(NO_USUAL_MODEL);
+            }
+            _ => {}
         }
         // Another model begins with its own effort.
         if old.effort != new.effort || (changes_model && new.effort.is_some()) {

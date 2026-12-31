@@ -19,8 +19,8 @@ use skipper_protocol::{
 
 use crate::acp_driver::{
     ALLOWED, ANSWERED, APPROVED, AcpAgent, Action, BEGAN, DENIED, EFFORT, GO_ON, INITIALIZE,
-    INTERRUPTED, JOIN, MODEL, OPEN, OWN_WORDS, PROMPT, RECOVER, RECOVERY, SubagentChange, deny,
-    pick, refuse, say, words,
+    INTERRUPTED, JOIN, MODEL, NO_USUAL_MODEL, OPEN, OWN_WORDS, PROMPT, RECOVER, RECOVERY,
+    SubagentChange, deny, pick, refuse, say, words,
 };
 use crate::acp_options::{CHANGED, Settings};
 use crate::acp_tools::{self as tools, list, text_of};
@@ -166,24 +166,28 @@ fn parent(subagent: &str) -> Option<String> {
     (!subagent.is_empty()).then(|| agent_key(subagent))
 }
 
-/// Parts the conversation from the model it began with, which the agent does not tell again.
-const MODEL_MARK: char = ' ';
+/// Goes between the conversation and its usual model, in what a chat remembers. Only a chat
+/// with a model that the user picked has it.
+const USUAL_MARK: &str = " usual:";
 
-/// The conversation and its usual model, from what the chat remembers.
-pub fn remembered(resume: &str) -> (&str, Option<&str>) {
-    match resume.split_once(MODEL_MARK) {
-        Some((session, model)) => (session, Some(model)),
-        None => (resume, None),
+/// The conversation, and the model to go back to if the user picked another one.
+pub fn remembered(resume: &str) -> (&str, Option<Option<&str>>) {
+    match resume.split_once(USUAL_MARK) {
+        Some((session, model)) => (session, Some(Some(model).filter(|model| !model.is_empty()))),
+        // Skipper 0.1.3 added a model to each, which could be a wrong one.
+        None => (resume.split(' ').next().unwrap_or_default(), None),
     }
 }
 
 impl State {
     pub fn new(start: &Start) -> Self {
-        let (session, model) = remembered(start.resume.as_deref().unwrap_or_default());
+        let (session, usual) = remembered(start.resume.as_deref().unwrap_or_default());
         Self {
             folder: start.folder.clone(),
             session: session.to_owned(),
-            settings: Settings::resumed(model.map(str::to_owned)),
+            settings: usual.map_or_else(Settings::default, |model| {
+                Settings::picked(model.map(str::to_owned))
+            }),
             is_new: start.resume.is_none(),
             wanted: start.settings.clone(),
             is_planning: start.settings.plan_first,
@@ -192,10 +196,11 @@ impl State {
     }
 
     fn resume_id(&self) -> String {
-        match self.settings.usual_model() {
-            Some(model) => format!("{}{MODEL_MARK}{model}", self.session),
-            None => self.session.clone(),
+        if !self.settings.is_picked() {
+            return self.session.clone();
         }
+        let usual = self.settings.usual_model().unwrap_or_default();
+        format!("{}{USUAL_MARK}{usual}", self.session)
     }
 
     pub fn load(value: &Value) -> Self {
@@ -384,9 +389,16 @@ impl Reader<'_> {
             INITIALIZE => self.greeted(answer),
             OPEN if failed => self.not_opened(error),
             OPEN => self.opened(answer),
-            MODEL | EFFORT => {
+            MODEL | EFFORT | NO_USUAL_MODEL => {
                 self.state.changes.pop_front();
-                if failed {
+                if id == NO_USUAL_MODEL {
+                    let text = format!(
+                        "{} keeps the model it has here, because Skipper does not know which \
+                         one is the usual one. Pick a model to change that.",
+                        self.agent.name()
+                    );
+                    self.notice(NoticeLevel::Warning, text);
+                } else if failed {
                     let text = format!(
                         "{} could not change its {id}: {}",
                         self.agent.name(),
@@ -485,7 +497,10 @@ impl Reader<'_> {
         if let Some(session) = answer["sessionId"].as_str() {
             self.state.session = session.to_owned();
         }
-        self.state.settings.hear(answer, self.state.is_new);
+        // One that was picked earlier says nothing about the usual one.
+        let is_untouched = !self.state.settings.is_picked() && self.state.wanted.model.is_none();
+        let is_usual = self.state.is_new || is_untouched;
+        self.state.settings.hear(answer, is_usual);
         let old = match self.state.is_new {
             true => ChatSettings::default(),
             false => self.state.settings.left_over(answer, &self.state.wanted),
@@ -686,7 +701,7 @@ impl Reader<'_> {
                     content: ItemContent::Plan(Plan { entries }),
                 });
             }
-            CHANGED if is_own && self.state.is_new => self.state.settings.hear_change(update),
+            CHANGED if is_own => self.state.settings.hear_change(update),
             "usage_update" if is_own => {
                 let number = |name: &str| update[name].as_u64();
                 if let (Some(used_tokens), Some(size_tokens)) = (number("used"), number("size")) {

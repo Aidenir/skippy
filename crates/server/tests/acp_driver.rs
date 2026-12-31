@@ -409,29 +409,90 @@ fn models_that_come_late_are_offered_too() {
     );
 }
 
-#[test]
-fn a_chat_goes_back_to_the_usual_model_that_came_late() {
-    let mut state = DRIVER.begin(&Start::default()).state;
-    let opened = json!({ "sessionId": "main", "configOptions": models(&["free"], "free") });
+/// A process for a chat, and what it is told to change after the conversation opened.
+fn opened(resume: Option<&str>, model: Option<&str>, names: &[&str], current: &str) -> Value {
+    let start = Start {
+        resume: resume.map(str::to_owned),
+        settings: choice(model),
+        ..Start::default()
+    };
+    let mut state = DRIVER.begin(&start).state;
+    let opened = json!({ "sessionId": "main", "configOptions": models(names, current) });
     let opened = json!({ "id": "open", "result": opened });
     read(&mut state, &[greeting("2.7.0", true), opened]);
-    read(&mut state, &[changed(&["free", "mine"], "mine")]);
-    let usual = ChatSettings::default();
-    let picked = ChatSettings {
-        model: Some("free".into()),
+    state
+}
+
+fn choice(model: Option<&str>) -> ChatSettings {
+    ChatSettings {
+        model: model.map(str::to_owned),
         ..ChatSettings::default()
-    };
-    assert!(
-        DRIVER
-            .configure(&mut state, &usual, &picked)
-            .contains("free")
-    );
+    }
+}
+
+fn resume_id(state: &mut Value) -> String {
+    let events = read(state, &[mark("began:prompt-one")]);
+    let mut ids = events.iter().filter_map(|event| match event {
+        AgentEvent::Conversation { resume_id, .. } => Some(resume_id.clone()),
+        _ => None,
+    });
+    ids.next().expect("a turn should start")
+}
+
+#[test]
+fn a_chat_goes_back_to_the_usual_model_that_came_late() {
+    let mut state = opened(None, None, &["free"], "free");
+    read(&mut state, &[changed(&["free", "mine"], "mine")]);
+    let input = DRIVER.configure(&mut state, &choice(None), &choice(Some("free")));
+    assert!(input.contains("free"));
     // What the agent uses now is what the user picked.
     read(&mut state, &[json!({ "id": "model", "result": {} })]);
-    read(&mut state, &[changed(&["free", "mine", "more"], "free")]);
+    read(&mut state, &[changed(&["mine", "free"], "free")]);
+    let input = DRIVER.configure(&mut state, &choice(Some("free")), &choice(None));
+    assert!(input.contains("mine"));
+}
+
+#[test]
+fn a_restart_never_changes_a_model_that_nobody_picked() {
+    // OpenCode names one of its free online models before it knows the user's own.
+    let mut state = opened(None, None, &["free"], "free");
+    let resume = resume_id(&mut state);
+    // Skipper 0.1.3 remembered that one.
+    for resume in [resume.as_str(), "main free"] {
+        let state = opened(Some(resume), None, &["free", "mine"], "mine");
+        assert_eq!(DRIVER.phase(&state), Phase::Ready, "{resume}");
+    }
+}
+
+#[test]
+fn a_usual_model_from_a_part_of_the_list_is_not_used() {
+    let mut state = opened(None, Some("other"), &["free", "other"], "free");
+    assert_eq!(DRIVER.phase(&state), Phase::Starting);
+    read(&mut state, &[json!({ "id": "model", "result": {} })]);
+    read(&mut state, &[changed(&["free", "other", "mine"], "other")]);
+    let input = DRIVER.configure(&mut state, &choice(Some("other")), &choice(None));
+    assert!(!input.contains("free") && !input.is_empty(), "{input}");
+    let events = read(&mut state, &[mark("no-usual-model")]);
+    assert!(format!("{events:?}").contains("Pick a model"));
+    assert_eq!(DRIVER.phase(&state), Phase::Ready);
+
+    // The same while no agent runs.
+    let resume = resume_id(&mut state);
+    let state = opened(Some(&resume), None, &["free", "other", "mine"], "other");
     assert!(
-        DRIVER
-            .configure(&mut state, &picked, &usual)
-            .contains("mine")
+        state["changes"][0]
+            .as_str()
+            .unwrap()
+            .contains("no-usual-model")
     );
+}
+
+#[test]
+fn a_restart_goes_back_from_a_model_the_user_picked() {
+    let mut state = opened(None, Some("other"), &["other", "mine"], "mine");
+    read(&mut state, &[json!({ "id": "model", "result": {} })]);
+    let resume = resume_id(&mut state);
+    let state = opened(Some(&resume), None, &["other", "mine"], "other");
+    assert_eq!(DRIVER.phase(&state), Phase::Starting);
+    assert!(state["changes"][0].as_str().unwrap().contains("mine"));
 }

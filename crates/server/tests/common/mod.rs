@@ -129,6 +129,8 @@ impl TestServer {
                 variable("PATH", &path),
                 variable("NO_PROXY", "127.0.0.1"),
                 variable("OPENCODE_DISABLE_MODELS_FETCH", "1"),
+                // It has free online models of its own, which no test may use.
+                variable("HTTPS_PROXY", "http://127.0.0.1:9"),
             ]),
         );
         let mut settings = serde_json::json!({

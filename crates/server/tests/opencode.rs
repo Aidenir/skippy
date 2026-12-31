@@ -437,56 +437,13 @@ async fn a_message_right_before_an_interrupt_is_not_lost() {
     assert_eq!(client.app.said(), ["Done: still here"]);
 }
 
-fn dump(place: &str) {
-    println!("STUCK in {place}");
-    let agents = std::fs::read_dir(format!("{place}/data/agents"));
-    for agent in agents.into_iter().flatten().flatten() {
-        for name in ["output.log", "errors.log", "exit.json"] {
-            let path = agent.path().join(name);
-            let text = std::fs::read(&path).unwrap_or_default();
-            let text = String::from_utf8_lossy(&text);
-            let lines: Vec<&str> = text.lines().collect();
-            println!("---- {} ({} lines)", path.display(), lines.len());
-            let tail = lines.len().saturating_sub(12);
-            for (number, line) in lines.iter().enumerate() {
-                if number < 14 || number >= tail {
-                    println!("{number}: {}", line.chars().take(1200).collect::<String>());
-                }
-            }
-        }
-    }
-    let ps = std::process::Command::new("ps")
-        .args(["-axo", "pid,ppid,pgid,stat,etime,command"])
-        .output()
-        .unwrap();
-    for line in String::from_utf8_lossy(&ps.stdout).lines() {
-        if line.contains("opencode") || line.contains("skipper") {
-            println!("{}", line.chars().take(260).collect::<String>());
-        }
-    }
-}
-
 #[tokio::test]
 #[ignore = "needs OpenCode"]
 async fn it_continues_after_its_process_is_killed() {
-    let place = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
-    let mut body = Box::pin(continues(place.clone()));
-    if tokio::time::timeout(Duration::from_secs(150), &mut body)
-        .await
-        .is_err()
-    {
-        dump(&place.lock().unwrap());
-        panic!("stuck");
-    }
-}
-
-async fn continues(place: std::sync::Arc<std::sync::Mutex<String>>) {
     let (model, server, mut client, chat) = begin(20).await;
-    *place.lock().unwrap() = server.folder();
     client.say(&chat, "count 100000").await;
     client.until(|app| words(app) > 10).await;
     server.kill_agent();
-    println!("killed");
     // It would take half an hour to say all of it.
     client
         .until(|app| ends(app).len() == 2 || words(app) > 1000)
