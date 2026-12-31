@@ -246,10 +246,10 @@ class Example {
             openRequests = requests.toList(), openDecisions = emptyList(), runningWork = listOf(dev),
             projects = listOf(
                 Project(
-                    "gift", "Gift cards", "gift-chat", "claude", listOf("shop"), "ticket-40", true, false, true,
+                    "gift", "Gift cards", "gift-chat", "claude", listOf("shop"), "/work", "ticket-40", true, false, true,
                     now - hour, now),
                 Project(
-                    "sizes", "Size guide", "sizes-chat", "claude", listOf("shop"), null, false, false, true,
+                    "sizes", "Size guide", "sizes-chat", "claude", listOf("shop"), null, null, false, false, true,
                     now - hour, now - hour)),
             repositories = listOf(Repository("shop", "shop", "/work/shop", shop, RepositoryTrust.Trusted)),
             tasks = tasks, tickets = tickets,
