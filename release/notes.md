@@ -1,6 +1,5 @@
-- Projects are now called trips. Searching for "project" still finds them.
-- Tasks that are being worked on or need you stay in the sidebar, also when you open something else.
-- What you ask in a trip's chat goes to the task it belongs to, or to a new one. You see which, and one click opens it.
-- Keep several start folders and pick one for each new chat or trip. Skipper writes a SKIPPER.md in each, which tells agents what the folder is about.
-- OpenCode chats now always use the effort you chose, and show the list of models on slower machines too.
-- The last message stays on screen when a panel opens.
+- Use Pi as an agent beside Claude, Codex and OpenCode. It needs Pi 1.1.0 or later.
+- Plan first now also works with OpenCode and Pi.
+- The list of OpenCode models is complete, also when OpenCode starts slowly.
+- Skipper is more careful about what you have allowed for good. It asks when your message didn't clearly say so.
+- A quick second click on the terminal button no longer opens an extra terminal.
