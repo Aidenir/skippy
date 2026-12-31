@@ -177,3 +177,18 @@ private func pullRequest(
     overview.apply(.item(shell(.succeeded)))
     #expect(overview.work(inProject: project.id).isEmpty)
 }
+
+@Test func finishedWorkThatWasNotPushedNeedsTheUser() {
+    func worktree(_ state: WorktreeState) -> Worktree {
+        Worktree(
+            id: "worktree", projectId: "project", taskId: "a", repositoryId: "repository",
+            folder: "/work/a", branch: "a", state: state, setup: nil, createdAt: 0)
+    }
+    var overview = Overview()
+    overview.apply(.worktree(worktree(.ready)))
+    #expect(overview.needsYou.isEmpty)
+    overview.apply(.worktree(worktree(.kept(KeptWorktree(message: "1 commit is not pushed.")))))
+    #expect(overview.needsYou.map(\.id) == ["kept-worktree"])
+    overview.apply(.worktree(worktree(.removed)))
+    #expect(overview.needsYou.isEmpty)
+}

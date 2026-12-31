@@ -16,6 +16,7 @@ struct NeedsYouView: View {
                 case .decision(let decision): DecisionCard(decision: decision)
                 case .merge(let pullRequest):
                     PullRequestCard(pullRequest: pullRequest, showsTask: true)
+                case .kept(let worktree, let kept): KeptWorkCard(worktree: worktree, kept: kept)
                 }
             }
         }

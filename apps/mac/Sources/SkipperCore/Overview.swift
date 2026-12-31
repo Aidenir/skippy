@@ -171,7 +171,8 @@ public struct Overview: Sendable, Equatable {
 
     // MARK: What needs the user
 
-    /// Repositories to decide on, then questions, then decisions, then what can be merged.
+    /// Repositories to decide on, then questions, then decisions, then what can be merged,
+    /// then finished work that is only on the server.
     public var needsYou: [Attention] {
         let projects = projectsByActivity
         let undecided = projects.flatMap(repositories(of:)).filter { $0.trust == .undecided }
@@ -188,6 +189,10 @@ public struct Overview: Sendable, Equatable {
         all += openDecisions.values.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
             .map { .decision($0) }
         all += ready.map { .merge($0) }
+        all += worktrees.values.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
+            .compactMap { worktree in
+                if case .kept(let kept) = worktree.state { .kept(worktree, kept) } else { nil }
+            }
         return all
     }
 }
@@ -207,6 +212,8 @@ public enum Attention: Sendable, Equatable, Identifiable {
     /// Something that Skipper leaves to the user.
     case decision(Decision)
     case merge(PullRequest)
+    /// A task is over, but some of its work was never pushed.
+    case kept(Worktree, KeptWorktree)
 
     public var id: String {
         switch self {
@@ -214,6 +221,7 @@ public enum Attention: Sendable, Equatable, Identifiable {
         case .request(let request): "request-\(request.id)"
         case .decision(let decision): "decision-\(decision.id)"
         case .merge(let pullRequest): "merge-\(pullRequest.id)"
+        case .kept(let worktree, _): "kept-\(worktree.id)"
         }
     }
 }
