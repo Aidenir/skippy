@@ -227,6 +227,11 @@ impl Tx<'_> {
         let Some(mut project) = self.project(&command.project_id)? else {
             return Ok((no_project(), Vec::new()));
         };
+        if project.repository_ids.contains(&command.repository_id)
+            && let Some(repository) = self.repository(&command.repository_id)?
+        {
+            self.remember_taken_out(&project.id, &repository.folder)?;
+        }
         project
             .repository_ids
             .retain(|id| *id != command.repository_id);

@@ -1432,6 +1432,32 @@ async fn a_project_gets_the_repositories_of_its_start_folder_as_it_needs_them() 
     let key = set.key(&chat);
     let told = set.tool(&key, "add_repository", ask("api")).await;
     assert!(told.text.starts_with("Added."), "{}", told.text);
+
+    // Taken out by the user, it needs a yes again.
+    let folder = acme.join("api").to_string_lossy().into_owned();
+    let mut all = set.client.app.repositories.values();
+    let api = all.find(|one| one.folder == folder).unwrap().id.clone();
+    let remove = RemoveRepository {
+        project_id: set.project.clone(),
+        repository_id: api,
+    };
+    set.client.command(Command::RemoveRepository(remove)).await;
+    let told = set.tool(&key, "add_repository", ask("api")).await;
+    assert!(told.text.contains("asked the user"), "{}", told.text);
+
+    // So it does when the user wants to be asked.
+    begin_in(&mut set, &acme.to_string_lossy()).await;
+    let (_, chat) = set.worked_on("Add a menu").await;
+    let key = set.key(&chat);
+    let refuse = SetStandingAnswer {
+        action: AskedFirst::WiderScope,
+        place: AnswerPlace::Project(set.project.clone()),
+        allowed: false,
+    };
+    set.client.command(Command::SetStandingAnswer(refuse)).await;
+    let told = set.tool(&key, "add_repository", ask("api")).await;
+    assert!(told.text.contains("asked the user"), "{}", told.text);
+
     let elsewhere = repository(Path::new(&set.server.folder()), "elsewhere");
     let add = AddRepository {
         project_id: set.project.clone(),

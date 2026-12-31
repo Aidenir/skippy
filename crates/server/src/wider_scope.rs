@@ -12,7 +12,7 @@ use skipper_protocol::{
 
 use crate::chats::Affected;
 use crate::projects::checkout;
-use crate::store::{Tx, new_id};
+use crate::store::{Tx, new_id, to_json};
 
 const YES: &str = "yes";
 const NO: &str = "no";
@@ -68,7 +68,7 @@ impl Tx<'_> {
                 return Ok(Err(problem.into()));
             }
             // The user started the project among these repositories, and trusts this one.
-            None if self.is_in_start_folder(project, &folder)? => {
+            None if self.comes_with_start_folder(project, chat, &folder)? => {
                 let add = AddRepository {
                     project_id: project.id.clone(),
                     folder,
@@ -95,8 +95,19 @@ impl Tx<'_> {
         ))
     }
 
-    /// Whether a repository lies in the folder the project was started in, and is trusted.
-    fn is_in_start_folder(&self, project: &Project, folder: &str) -> Result<bool> {
+    /// Whether a repository lies in the folder the project was started in, is trusted, and the
+    /// user has not said or shown that they want to be asked.
+    fn comes_with_start_folder(
+        &self,
+        project: &Project,
+        chat: &ChatId,
+        folder: &str,
+    ) -> Result<bool> {
+        if self.wants_to_be_asked(AskedFirst::WiderScope, chat)?
+            || self.taken_out(&project.id)?.iter().any(|out| out == folder)
+        {
+            return Ok(false);
+        }
         let start = project.start_folder.as_ref();
         // Repositories are saved without links in their path.
         let start = start.and_then(|start| Path::new(start).canonicalize().ok());
@@ -106,6 +117,24 @@ impl Tx<'_> {
         let all = self.repositories()?;
         let known = all.iter().find(|known| known.folder == folder);
         Ok(known.is_some_and(|known| known.trust == RepositoryTrust::Trusted))
+    }
+
+    /// The folders of the repositories that the user took out of a project.
+    fn taken_out(&self, project: &ProjectId) -> Result<Vec<String>> {
+        let folders = self.one(
+            "SELECT value FROM meta WHERE key = ?1",
+            [taken_out_key(project)],
+        )?;
+        Ok(folders.unwrap_or_default())
+    }
+
+    pub(crate) fn remember_taken_out(&self, project: &ProjectId, folder: &str) -> Result<()> {
+        let mut folders = self.taken_out(project)?;
+        if !folders.iter().any(|known| known == folder) {
+            folders.push(folder.to_owned());
+            self.set_meta(&taken_out_key(project), &to_json(&folders)?)?;
+        }
+        Ok(())
     }
 
     fn asked_about(&self, project: &ProjectId, folder: &str) -> Result<Option<Decision>> {
@@ -166,6 +195,10 @@ impl Tx<'_> {
         }
         Ok(Some((CommandOutcome::Done, affected)))
     }
+}
+
+fn taken_out_key(project: &ProjectId) -> String {
+    format!("taken_out:{}", project.0)
 }
 
 fn question(

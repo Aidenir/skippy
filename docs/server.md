@@ -155,7 +155,7 @@ When the task is done or closed and its agents are quiet, the server removes the
 
 The user can keep several folders to start work in, such as one with all repositories of a company and one that is a single program. `start_folders.rs` puts a file `SKIPPER.md` in each, which says what the folder is about. The first version lists the repositories in it, with the first line of their readmes. Agents that start there get the file with their instructions, and correct it when they learn something lasting. Skipper never replaces it, and git is told to leave it out of commits, with a line in `.git/info/exclude`.
 
-A project that starts in a repository uses it. In any other start folder the project begins without repositories, and its agents hear which ones are there. They get those that the user trusts without a question, and the others after a yes. The real path counts, so a link does not lead to a repository elsewhere.
+A project that starts in a repository uses it. In any other start folder the project begins without repositories, and its agents hear which ones are there. They get those that the user trusts without a question, and the others after a yes. One that the user took out of the project needs a yes again, and so do all when the user wants to be asked. The real path counts, so a link does not lead to a repository elsewhere.
 
 ### More repositories
 
