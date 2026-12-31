@@ -33,7 +33,7 @@ shoot palette-messages --example --run=openPalette "--type=balance"
 shoot web-pages --example --run=toggleChatSidebar
 shoot quick-chat --example "--chat=Why is the build slow?"
 shoot quick-chat-details --example "--chat=Why is the build slow?" --run=toggleChatSidebar
-shoot details-narrow --example --run=toggleFiles --run=toggleSidebar --run=toggleChatSidebar
+shoot details-narrow --example --run=toggleFiles --run=toggleChatSidebar
 shoot tasks --example --run=toggleTasks
 shoot needs-you --example --run=showNeedsYou
 shoot new-project --example --run=newProject

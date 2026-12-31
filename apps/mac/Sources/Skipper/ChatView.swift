@@ -67,6 +67,14 @@ struct ChatView: View {
     }
 }
 
+private struct ScrollPlace: Equatable {
+    let size: CGSize
+    let content: CGSize
+    let top: Double
+    /// How much there is below what is on screen.
+    let below: Double
+}
+
 private struct MessagesView: View {
     let session: ServerSession
     let chat: Chat
@@ -75,9 +83,22 @@ private struct MessagesView: View {
     @Environment(AppModel.self) private var model
     @State private var openFolds: Set<ItemId> = []
 
+    @State private var isAtEnd = true
+    @State private var resizedAt = Date.now
+
+    private static let contentId = "messages"
+
     var body: some View {
         ScrollViewReader { scroll in
-            messages.environment(\.openFolds, openFolds).task(id: model.revealed) {
+            messages.environment(\.openFolds, openFolds)
+                .onScrollGeometryChange(for: ScrollPlace.self) {
+                    ScrollPlace(
+                        size: $0.containerSize, content: $0.contentSize, top: $0.visibleRect.minY,
+                        below: $0.contentSize.height - $0.visibleRect.maxY)
+                } action: { old, new in
+                    if follow(old, new) { scroll.scrollTo(Self.contentId, anchor: .bottom) }
+                }
+                .task(id: model.revealed) {
                 guard let revealed = model.revealed, revealed.chatId == chat.id else { return }
                 let isLoaded = await session.load(back: revealed.position, in: chat.id)
                 openFolds = Set(holder.timeline?.parents(of: revealed.itemId) ?? [])
@@ -89,6 +110,22 @@ private struct MessagesView: View {
                 model.revealed = nil
             }
         }
+    }
+
+    /// Whether to go back to the end, because a new size pushed it off the screen. The last
+    /// message can hold a question, whose buttons have to stay in sight when a panel opens. The
+    /// text gets its new places in several steps, so this goes on for a moment.
+    private func follow(_ old: ScrollPlace, _ new: ScrollPlace) -> Bool {
+        if old.size != new.size { resizedAt = .now }
+        if new.below < 4 {
+            isAtEnd = true
+            return false
+        }
+        let isNewLayout = old.size != new.size || old.content != new.content
+        // Otherwise the user scrolled, or opened something.
+        if isNewLayout, isAtEnd, resizedAt.timeIntervalSinceNow > -1 { return true }
+        if isNewLayout || new.top < old.top { isAtEnd = false }
+        return false
     }
 
     private var messages: some View {
@@ -111,6 +148,7 @@ private struct MessagesView: View {
             .padding(.vertical, 20)
             .frame(maxWidth: 860)
             .frame(maxWidth: .infinity)
+            .id(Self.contentId)
         }
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.top, for: .alignment)
