@@ -27,7 +27,8 @@ pub struct Simple {
     pub files: Vec<Word>,
     /// The values that it gets as variables, as in `A=b program`.
     pub variables: Vec<Word>,
-    /// What it puts into variables for later.
+    /// What it puts into variables for later, as in `A=b` and `for A in b c`, or gives in
+    /// place of one, as in `${A:-b}`.
     pub given: Vec<Word>,
 }
 
@@ -316,7 +317,7 @@ impl Parser {
                             let inside = self.found[before..].iter();
                             self.given.extend(inside.flat_map(|one| one.words.clone()));
                         }
-                        // Another command can follow.
+                        // `for a (b c) d` in zsh, and `case a in (b) c` in every shell
                         cuts.push((words.len(), words.len()));
                     }
                 }
@@ -330,7 +331,7 @@ impl Parser {
                 _ => {
                     let start = self.at;
                     let word = self.word()?;
-                    // The same after these.
+                    // In zsh a command can follow right after these.
                     let written: String = self.rest[start..self.at].iter().collect();
                     let is_cut = ["]]", "{", "}"].contains(&written.as_str());
                     // The number in `2>&1`.
@@ -409,8 +410,8 @@ impl Parser {
         self.found[own].repeats = self.loops > 0 || self.has_function;
     }
 
-    /// Keeps the command, and also each part of it that could be one. Whether it is one is
-    /// not worked out.
+    /// Keeps the command, and also each part of it that could be one in zsh, such as `b` in
+    /// `if [[ a ]] b` and `while (a) { b }`. Whether it is one is not worked out.
     fn finish(&mut self, own: usize, words: Vec<Word>, cuts: &[Cut]) {
         let first = words.first().map_or("", |word| word.text.as_str());
         let mut cuts = cuts.to_vec();
@@ -474,6 +475,7 @@ impl Parser {
         }
         let stops = |word: &Word| word.text.starts_with('-') && word.text.contains('e');
         if first == "set" {
+            self.given.extend(words.iter().skip(1).cloned());
             let ends = words.iter().any(|word| word.text.starts_with('+'));
             let is_here = self.found[own].subshells == self.subshells;
             let starts = words.get(1).is_some_and(stops);
@@ -803,6 +805,7 @@ impl Parser {
                         unsure: true,
                     });
                 }
+                // `${=a}` is `$a` in zsh, split into words.
                 word.add(&self.value(name.trim_start_matches(['=', '~', '^'])));
             }
             Some('\'') => {
@@ -835,12 +838,14 @@ impl Parser {
                 if name.is_empty() {
                     self.at += 1;
                 }
+                // In zsh, `$a[b]` and `$#a` look into the variable too.
                 let follows = self.peek();
                 self.is_plain &= follows != Some('[');
                 self.is_plain &= !name.is_empty() || !follows.is_some_and(is_name);
                 word.add(&self.value(&name));
             }
             Some('=' | '~' | '^') if self.rest.get(self.at + 1).copied().is_some_and(is_name) => {
+                // The same without brackets.
                 self.is_plain = false;
                 self.at += 1;
                 let start = self.at;
@@ -851,6 +856,7 @@ impl Parser {
                 word.add(&self.value(&name));
             }
             next => {
+                // Such as the calculation in `$[a]`, or `$~a` in zsh.
                 self.is_plain &= !next.is_some_and(|next| "[~=^+:".contains(next));
                 word.text.push('$');
             }
@@ -966,6 +972,20 @@ mod tests {
             ("a ${X:-$(b c)}", vec!["a|*?", "b|c"]),
             ("a \"${X:-`b`}\"", vec!["a|*?", "b"]),
             ("a \\\n b", vec!["a|b"]),
+            // The first of each is the whole, as another shell would read it.
+            ("if [[ a ]] b c", vec!["[[|a|]]|b|c", "[[|a", "b|c"]),
+            ("if [[ a || b ]] c", vec!["[[|a", "b|]]|c", "b", "c"]),
+            ("for a (b c) d $a", vec!["b|c", "d|*?"]),
+            (
+                "{ a } always { b c }",
+                vec!["a|}|always|{|b|c|}", "a", "b|c"],
+            ),
+            (
+                "case a in (b) c d;; esac",
+                vec!["case|a|in|c|d", "b", "c|d", "esac"],
+            ),
+            ("repeat 3 a b", vec!["repeat|3|a|b", "a|b"]),
+            ("a '}' b", vec!["a|}|b"]),
             (
                 "a \"$(git branch --show-current)\"",
                 vec!["a|HEAD", "git|branch|--show-current"],
