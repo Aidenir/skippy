@@ -116,6 +116,9 @@ async fn ask(driver: &dyn Driver, folder: &std::path::Path) -> Result<AgentOptio
             let _ = tokio::time::timeout(Duration::from_secs(2), agent.wait()).await;
             return Ok(options);
         }
+        if let Some(more) = driver.ask_more(&mut heard, &folder.to_string_lossy()) {
+            input.write_all(more.as_bytes()).await?;
+        }
     }
     anyhow::bail!("the agent ended without saying what it offers")
 }

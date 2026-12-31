@@ -146,6 +146,7 @@ impl Server {
             create_private_dir(&files.0)?;
             let tools = &project.tools;
             write_private(Path::new(&tools.file), &tools.to_json().to_string())?;
+            write_private(&project.instructions_file(), &project.instructions)?;
         }
         let child = self.holders.start(&files, &driver.launch(&start))?;
         Ok((session, Some(child)))
@@ -191,8 +192,11 @@ impl Server {
                 }
             }
 
+            let settles_after = driver.settles_after(&session.driver_state);
             tokio::select! {
                 () = wake.notified() => {}
+                () = tokio::time::sleep(settles_after.unwrap_or_default()),
+                    if settles_after.is_some() => self.settle(session, driver)?,
                 news = link.next() => match news {
                     Some(FromHolder::OutputGrew) => tokio::time::sleep(GATHER).await,
                     Some(FromHolder::InputWritten { seq }) => {
@@ -202,6 +206,15 @@ impl Server {
                 },
             }
         }
+    }
+
+    /// Ends the turn of an agent that went quiet.
+    fn settle(&self, session: &mut Session, driver: &dyn Driver) -> Result<()> {
+        let mut next = session.clone();
+        let events = driver.settle(&mut next.driver_state);
+        self.store.write(|tx| tx.apply(&next, events, &self.dir))?;
+        *session = next;
+        Ok(())
     }
 
     /// Saves the next batch of output. Returns whether there was any.

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -45,6 +46,17 @@ pub trait Driver: Send + Sync {
     /// or be skipped, and must not stop the chat.
     fn read(&self, state: &mut Value, line: &str) -> Vec<AgentEvent>;
 
+    /// How long an agent has to be quiet until its turn counts as over, for agents that do not
+    /// always say so.
+    fn settles_after(&self, _state: &Value) -> Option<Duration> {
+        None
+    }
+
+    /// Ends the turn after that.
+    fn settle(&self, _state: &mut Value) -> Vec<AgentEvent> {
+        Vec::new()
+    }
+
     /// The input that gives the agent a user message. It is sent as soon as the agent is
     /// ready, also during a turn. The agent has it once `AgentEvent::MessageTaken` arrives.
     ///
@@ -71,6 +83,11 @@ pub trait Driver: Send + Sync {
 
     /// How to ask for what the agent offers, without starting a chat or using the plan.
     fn ask_options(&self) -> Option<AskOptions> {
+        None
+    }
+
+    /// What to ask after the last line, for agents that tell one thing at a time.
+    fn ask_more(&self, _heard: &mut Value, _folder: &str) -> Option<String> {
         None
     }
 
@@ -218,6 +235,13 @@ pub struct ToolServer {
     pub environment: BTreeMap<String, String>,
     /// The same in the usual `mcpServers` form, in a file only the user can read.
     pub file: String,
+}
+
+impl ProjectStart {
+    /// The instructions in a file only the user can read, for agents that want them so.
+    pub fn instructions_file(&self) -> PathBuf {
+        Path::new(&self.tools.file).with_file_name("instructions.md")
+    }
 }
 
 impl ToolServer {

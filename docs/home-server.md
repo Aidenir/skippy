@@ -25,6 +25,7 @@ Do this on the server, as the user who will run Skipper. Everything keeps its ow
 | --- | --- |
 | Claude Code | Run `claude`, open the link it shows on any machine, and paste the code. |
 | Codex | Turn on device code login in the security settings of ChatGPT. Then run `codex login --device-auth`, and enter the code on the page it names. |
+| OpenCode | Run `opencode auth login`, and choose the service whose models it should use. |
 | GitHub | Run `gh auth login`, then `gh auth setup-git`, so that agents can push. |
 
 Git also needs a name and an address for commits: `git config --global user.name` and `user.email`.
