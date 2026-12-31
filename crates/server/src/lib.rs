@@ -52,7 +52,6 @@ pub mod runner;
 pub mod services;
 pub mod settings;
 pub mod setup;
-pub mod shell;
 mod shell_words;
 pub mod standing_answers;
 pub mod store;
