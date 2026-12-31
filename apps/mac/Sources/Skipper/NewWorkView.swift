@@ -99,10 +99,13 @@ struct NewWorkView: View {
             VStack(alignment: .leading, spacing: 6) {
                 FieldLabel(text: "Repositories it works in")
                 HStack(alignment: .top) {
-                    folderField { add($0) }
-                    Button(isRepositoryAddress(folder) ? "Copy to server" : "Add") {
-                        Task { failure = await addTyped() }
+                    folderField { path in
+                        folder = path
+                        addFolder()
                     }
+                    Button(
+                        isRepositoryAddress(folder) ? "Copy to server" : "Add", action: addFolder
+                    )
                     .buttonStyle(SecondaryButton())
                     .disabled(cleaned(folder).isEmpty)
                 }
@@ -138,13 +141,20 @@ struct NewWorkView: View {
         folder = ""
     }
 
+    private func addFolder() {
+        guard let session = model.session else { return }
+        Task { failure = await addTyped(on: session) }
+    }
+
     /// Adds what is in the field. An address is copied to the server first.
     /// Returns what went wrong, if anything.
-    private func addTyped() async -> String? {
-        guard isRepositoryAddress(folder), let session = model.session else {
+    private func addTyped(on session: ServerSession) async -> String? {
+        guard isRepositoryAddress(folder) else {
             add(folder)
             return nil
         }
+        // Return in the field can also press Start.
+        guard !isCloning else { return "The repository is still being copied." }
         isCloning = true
         defer { isCloning = false }
         switch await session.clone(folder) {
@@ -204,12 +214,14 @@ struct NewWorkView: View {
 
     /// Returns what went wrong, if anything.
     private func createProject() async -> String? {
+        // Another server can be on screen once a repository has been copied.
+        guard let session = model.session else { return nil }
         // A folder that was typed but not added is meant as well.
-        if let problem = await addTyped() { return problem }
+        if let problem = await addTyped(on: session) { return problem }
         return await model.createProject(
             CreateProject(
                 title: nil, agentId: agentId, ticketId: ticket?.id, repositoryFolders: folders),
-            message: firstMessage)
+            on: session, message: firstMessage)
     }
 
     /// A ticket alone would leave the project's agent with nothing to do.
