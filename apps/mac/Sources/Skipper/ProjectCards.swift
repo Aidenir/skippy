@@ -65,8 +65,11 @@ struct KeptWorkCard: View {
             Text("Skipper looks again every few minutes, and removes the folder once it is pushed.")
                 .font(.system(size: 12)).foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
-            if let task {
-                Button("Open the task") { model.open(task) }.buttonStyle(PrimaryButton())
+            HStack(spacing: 12) {
+                if let task {
+                    Button("Open the task") { model.open(task) }.buttonStyle(PrimaryButton())
+                }
+                ShowChangesButton(source: .worktree(worktree.id), task: task)
             }
         }
     }
@@ -118,6 +121,11 @@ struct PullRequestCard: View {
                 if case .failed(let failure) = pullRequest.merge {
                     Text("Not merged. \(failure.message)").foregroundStyle(Theme.red)
                 }
+            }
+            if pullRequest.details != nil {
+                ShowChangesButton(
+                    source: .pullRequest(pullRequest.id),
+                    task: pullRequest.taskId.flatMap { model.session?.overview.tasks[$0] })
             }
             if pullRequest.isReady { MergeButton(pullRequest: pullRequest) }
         }

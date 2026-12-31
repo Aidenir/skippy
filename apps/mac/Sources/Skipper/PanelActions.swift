@@ -95,7 +95,7 @@ extension AppModel {
             switch content {
             case .chat: break
             case .terminal(let id): new = new.adding(terminal: id)
-            case .files, .file: new = new.adding(file: content)
+            case .files, .file, .changes: new = new.adding(file: content)
             }
         }
         preferences.setLayout(new, for: chat.id)

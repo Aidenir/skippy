@@ -77,6 +77,8 @@ final class AppModel {
     var newTerminal: TerminalId?
     /// Kept while the app runs, so that nothing is lost when another chat is on screen.
     @ObservationIgnored var files: [ChatId: ChatFiles] = [:]
+    /// Also kept, because of the comments that are not sent yet.
+    @ObservationIgnored var changes: [ChatId: [ChangesSource: CodeChanges]] = [:]
     /// The panel in each chat that the keyboard works in, named by its front tab.
     var focusedPanels: [ChatId: PanelContent] = [:]
     /// What was closed, with the layout it was in. The last one comes back first.
@@ -178,6 +180,7 @@ final class AppModel {
         for argument in arguments where argument.hasPrefix("--file=") {
             openFile(named: String(argument.dropFirst("--file=".count)))
         }
+        if arguments.contains("--changes") { await showExampleChanges() }
         if arguments.contains("--conflict") { await showConflict() }
     }
 
@@ -291,6 +294,7 @@ final class AppModel {
         session.stop()
         sessions.removeAll { $0 === session }
         files = files.filter { $0.value.session !== session }
+        changes = changes.filter { $0.value.values.allSatisfy { $0.session !== session } }
         if session.server.id == exampleId { exampleId = nil }
         if selectedServerId == session.server.id {
             selectedServerId = sessions.first?.server.id

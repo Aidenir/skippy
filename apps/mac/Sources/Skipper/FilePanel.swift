@@ -173,7 +173,7 @@ struct FilePanel: View {
 }
 
 /// Reads again whenever an agent or another app can have changed something.
-private struct KeepsUp: ViewModifier {
+struct KeepsUp: ViewModifier {
     let chat: Chat
     let reload: @MainActor () async -> Void
     @Environment(AppModel.self) private var model
@@ -198,7 +198,7 @@ private struct KeepsUp: ViewModifier {
 }
 
 /// The line on top of a panel.
-private struct PanelBar<Buttons: View>: View {
+struct PanelBar<Buttons: View>: View {
     let title: String
     var help: String?
     @ViewBuilder let buttons: Buttons
@@ -218,7 +218,7 @@ private struct PanelBar<Buttons: View>: View {
     }
 }
 
-private struct PanelNote<Buttons: View>: View {
+struct PanelNote<Buttons: View>: View {
     let text: String
     var isBad = false
     @ViewBuilder let buttons: Buttons
@@ -335,7 +335,7 @@ extension AppModel {
         Task { await document.save() }
     }
 
-    /// Takes a file, or the list of files, off the screen.
+    /// Takes a file, the list of files, or changes off the screen.
     func close(_ content: PanelContent, in chat: Chat) {
         let leave: @MainActor () -> Void = { [weak self] in
             guard let self else { return }

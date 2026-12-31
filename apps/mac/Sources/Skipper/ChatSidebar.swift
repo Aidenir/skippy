@@ -37,7 +37,10 @@ struct ChatSidebar: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
-                if let task { TaskHeading(task: task, session: session) }
+                if let task {
+                    TaskHeading(
+                        task: task, session: session, folders: session.overview.changes(for: chat))
+                }
                 if !pullRequests.isEmpty {
                     section("Pull requests", "\(pullRequests.count)") {
                         ForEach(pullRequests, id: \.id) { PullRequestCard(pullRequest: $0) }
@@ -137,6 +140,7 @@ struct AgentName: View {
 private struct TaskHeading: View {
     let task: ProjectTask
     let session: ServerSession
+    let folders: [ChangesSource]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -150,6 +154,16 @@ private struct TaskHeading: View {
             }
             if let progress = task.progress, !progress.isEmpty {
                 Text(progress).font(.system(size: 12)).foregroundStyle(Theme.muted)
+            }
+            // A pull request has its own card with this button.
+            ForEach(folders, id: \.self) { source in
+                if case .worktree = source {
+                    ShowChangesButton(
+                        source: source, task: task,
+                        title: folders.count == 1
+                            ? "Show code changes"
+                            : "Show code changes in \(session.overview.name(of: source))")
+                }
             }
         }
     }

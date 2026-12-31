@@ -205,7 +205,7 @@ extension AppModel {
             switch content {
             case .chat: layout(of: chat).selecting(content)
             case .terminal(let id): layout(of: chat).adding(terminal: id)
-            case .files, .file: layout(of: chat).adding(file: content)
+            case .files, .file, .changes: layout(of: chat).adding(file: content)
             }
         preferences.setLayout(layout, for: chat.id)
         focusedPanels[chat.id] = content

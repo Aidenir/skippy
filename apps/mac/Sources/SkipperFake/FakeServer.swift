@@ -250,6 +250,8 @@ public actor FakeServer {
         case .findFolders(let query): return findFolders(query)
         case .listFolder(let query): return listFolder(query)
         case .readFile(let query): return readFile(query)
+        case .changedFiles: return .changedFiles(Self.changedFiles)
+        case .fileChange(let query): return Self.fileChange(query)
         case .findFiles(let query): return .files(Self.findFiles(query))
         case .agentOptions(let query): return .agentOptions(Self.options(for: query.agentId))
         case .attachment(let query): return answer(query)

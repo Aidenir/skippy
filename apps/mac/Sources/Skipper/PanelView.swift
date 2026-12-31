@@ -215,6 +215,10 @@ private struct TabGroup: View {
                     if let document = model.files(of: chat)?.document(path) {
                         FilePanel(document: document, chat: chat, session: session).id(path)
                     }
+                case .changes(let source):
+                    if let changes = model.changes(source, in: chat) {
+                        ChangesPanel(changes: changes, session: session, chat: chat).id(source)
+                    }
                 }
             }
         }
@@ -285,7 +289,7 @@ private struct TabGroup: View {
         switch content {
         case .chat: return nil
         case .terminal(let id): return { model.confirmClose(id) }
-        case .files, .file: return { model.close(content, in: chat) }
+        case .files, .file, .changes: return { model.close(content, in: chat) }
         }
     }
 
@@ -300,6 +304,9 @@ private struct TabGroup: View {
         case .terminal(let id): session.overview.terminals[id]?.name ?? "Terminal"
         case .files: "Files"
         case .file(let path): fileName(path)
+        case .changes(.pullRequest(let id)):
+            session.overview.pullRequests[id].map { "Changes in #\($0.number)" } ?? "Changes"
+        case .changes(let source): "Changes in \(session.overview.name(of: source))"
         }
     }
 }

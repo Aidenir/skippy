@@ -9,9 +9,13 @@ public enum PanelContent: RawRepresentable, Codable, Sendable, Hashable {
     case files
     /// Its path in the chat's folder.
     case file(String)
+    /// What changed in the code.
+    case changes(ChangesSource)
 
     private static let terminalPrefix = "terminal:"
     private static let filePrefix = "file:"
+    private static let worktreePrefix = "changes-worktree:"
+    private static let pullRequestPrefix = "changes-pull-request:"
 
     /// The way a saved layout writes it.
     public var rawValue: String {
@@ -20,6 +24,8 @@ public enum PanelContent: RawRepresentable, Codable, Sendable, Hashable {
         case .terminal(let id): Self.terminalPrefix + id
         case .files: "files"
         case .file(let path): Self.filePrefix + path
+        case .changes(.worktree(let id)): Self.worktreePrefix + id
+        case .changes(.pullRequest(let id)): Self.pullRequestPrefix + id
         }
     }
 
@@ -30,6 +36,11 @@ public enum PanelContent: RawRepresentable, Codable, Sendable, Hashable {
             self = .files
         } else if rawValue.hasPrefix(Self.filePrefix) {
             self = .file(String(rawValue.dropFirst(Self.filePrefix.count)))
+        } else if rawValue.hasPrefix(Self.worktreePrefix) {
+            self = .changes(.worktree(String(rawValue.dropFirst(Self.worktreePrefix.count))))
+        } else if rawValue.hasPrefix(Self.pullRequestPrefix) {
+            self = .changes(
+                .pullRequest(String(rawValue.dropFirst(Self.pullRequestPrefix.count))))
         } else if rawValue.hasPrefix(Self.terminalPrefix) {
             self = .terminal(String(rawValue.dropFirst(Self.terminalPrefix.count)))
         } else {
@@ -41,9 +52,10 @@ public enum PanelContent: RawRepresentable, Codable, Sendable, Hashable {
         if case .terminal = self { true } else { false }
     }
 
+    /// Also the changes, which open beside files.
     public var isFile: Bool {
         switch self {
-        case .files, .file: true
+        case .files, .file, .changes: true
         case .chat, .terminal: false
         }
     }
@@ -132,7 +144,7 @@ extension PanelNode {
         adding(.terminal(id), to: \.isTerminal, or: .vertical, weight: 2)
     }
 
-    /// Adds a file, or the list of them, beside those already there, or right of everything else.
+    /// Adds a file, the list of them, or changes, beside those already there, or right of everything else.
     public func adding(file content: PanelContent) -> PanelNode {
         adding(content, to: \.isFile, or: .horizontal, weight: 1)
     }
