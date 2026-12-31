@@ -431,6 +431,18 @@ impl Reader<'_> {
 
     fn end_turn(&mut self, reason: TurnEndReason, message: Option<String>) {
         self.close_text();
+        // The user should still see what there is of it.
+        if let Some(text) = self.state.plan.take_plan() {
+            self.state.next_text += 1;
+            let key = format!("text-{}", self.state.next_text);
+            self.events.push(AgentEvent::Text {
+                key: key.clone(),
+                parent: None,
+                thought: false,
+                text,
+            });
+            self.events.push(AgentEvent::TextDone { key });
+        }
         if reason != TurnEndReason::Interrupted {
             self.answers();
         }

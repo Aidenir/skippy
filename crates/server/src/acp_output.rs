@@ -246,7 +246,7 @@ impl State {
 
     pub fn settle(&mut self) -> Vec<AgentEvent> {
         let mut events = Vec::new();
-        if self.settles_after().is_some() {
+        if self.settles_after().is_some() && !self.propose_plan(&mut events) {
             self.end_turn(TurnEndReason::Finished, None, &mut events);
         }
         events
@@ -272,6 +272,18 @@ impl State {
         events: &mut Vec<AgentEvent>,
     ) {
         self.close_text("", events);
+        // The user should still see what there is of it.
+        if let Some(text) = self.plan.take_plan() {
+            self.next_text += 1;
+            let key = format!("text-{}", self.next_text);
+            events.push(AgentEvent::Text {
+                key: key.clone(),
+                parent: None,
+                thought: false,
+                text,
+            });
+            events.push(AgentEvent::TextDone { key });
+        }
         let is_finished = reason == TurnEndReason::Finished;
         // After a normal end, the model has seen everything. Otherwise it may not have.
         let joined = std::mem::take(&mut self.joined).into_iter().map(ItemId);
@@ -285,6 +297,31 @@ impl State {
         self.tools.retain(|_, tool| !tool.subagent.is_empty());
         self.turn = None;
         self.denied = None;
+    }
+
+    /// Lets the turn wait for the user if the answer had a plan in it.
+    fn propose_plan(&mut self, events: &mut Vec<AgentEvent>) -> bool {
+        self.close_text("", events);
+        let plan = self.plan.take_plan().filter(|_| self.is_planning);
+        let (Some(text), Some(turn)) = (plan, &mut self.turn) else {
+            return false;
+        };
+        // It goes on with this once the user has answered.
+        turn.prompt = Some(GO_ON.to_owned());
+        let joined = std::mem::take(&mut self.joined).into_iter().map(ItemId);
+        events.extend(joined.map(|id| AgentEvent::MessageTaken { id }));
+        self.next_text += 1;
+        let key = format!("plan-request-{}", self.next_text);
+        self.open_plan = Some(key.clone());
+        self.requests.insert(key.clone(), Asked::default());
+        events.push(AgentEvent::Asked {
+            key,
+            parent: None,
+            tool_call: None,
+            content: RequestContent::Plan(ProposedPlan { text }),
+            acts: Vec::new(),
+        });
+        true
     }
 
     fn close_text(&mut self, subagent: &str, events: &mut Vec<AgentEvent>) {
@@ -560,26 +597,11 @@ impl Reader<'_> {
             let text = format!("{} stopped, because {why}.", self.agent.name());
             self.notice(NoticeLevel::Warning, text);
         }
-        if self.state.is_planning && self.propose_plan() {
+        if self.state.propose_plan(self.events) {
             return;
         }
         self.state
             .end_turn(TurnEndReason::Finished, None, self.events);
-    }
-
-    /// Lets the turn wait for the user if the answer had a plan in it.
-    fn propose_plan(&mut self) -> bool {
-        self.state.close_text("", self.events);
-        self.goes_on();
-        let Some(text) = self.state.plan.take_plan() else {
-            return false;
-        };
-        self.state.next_text += 1;
-        let key = format!("plan-request-{}", self.state.next_text);
-        self.state.open_plan = Some(key.clone());
-        let content = RequestContent::Plan(ProposedPlan { text });
-        self.ask(&key, "", Asked::default(), content, Vec::new());
-        true
     }
 
     fn joined(&mut self, message: &str, answer: &Value) {
