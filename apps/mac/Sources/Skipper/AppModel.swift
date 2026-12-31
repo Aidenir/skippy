@@ -81,7 +81,8 @@ final class AppModel {
     /// The last chat that drew its details, told by its view.
     var detailsOnScreen: ChatId?
     /// Where the user came from when the task list opened.
-    @ObservationIgnored private(set) var chatBeforeTasks: ChatId?
+    var chatBeforeTasks: ChatId? { selectedServerId.flatMap { chatsBeforeTasks[$0] } }
+    @ObservationIgnored private var chatsBeforeTasks: [UUID: ChatId] = [:]
     /// The layouts that files and terminals were hidden from, to put them back in their places.
     @ObservationIgnored var layoutsBeforeHiding: [ChatId: [AppAction: PanelNode]] = [:]
     var drafts: [ChatId: Draft] = [:]
@@ -111,7 +112,9 @@ final class AppModel {
         get { selectedServerId.flatMap { destinations[$0] } ?? firstChat }
         set {
             guard let selectedServerId else { return }
-            if case .tasks = newValue, !showsTasks { chatBeforeTasks = chat?.id }
+            if case .tasks = newValue, !showsTasks {
+                chatsBeforeTasks[selectedServerId] = chat?.id
+            }
             destinations[selectedServerId] = newValue
         }
     }
