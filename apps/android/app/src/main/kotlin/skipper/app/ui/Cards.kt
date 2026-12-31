@@ -203,7 +203,10 @@ private fun DecisionCard(decision: Decision) = Card {
     Question(decision.text)
     if (pullRequest != null) WebLink("#${pullRequest.number} in ${pullRequest.repository.name}", pullRequest.url)
     decision.quote?.let { QuoteView(it) }
-    decision.details?.let { MarkdownView(it, palette.muted) }
+    val quotes = decision.quotes.orEmpty()
+    for (quote in quotes) QuoteView(quote)
+    // Beside quotes, it only repeats their links for older apps.
+    if (quotes.isEmpty()) decision.details?.let { MarkdownView(it, palette.muted) }
     for ((index, option) in decision.options.withIndex()) {
         val answer = {
             isAnswering = true
