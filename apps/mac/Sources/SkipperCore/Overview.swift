@@ -14,6 +14,7 @@ public struct Overview: Sendable, Equatable {
     public private(set) var pullRequests: [PullRequestId: PullRequest] = [:]
     public private(set) var worktrees: [WorktreeId: Worktree] = [:]
     public private(set) var terminals: [TerminalId: Terminal] = [:]
+    public private(set) var webPages: [WebPageId: WebPage] = [:]
     public private(set) var planLimits: [AgentId: PlanLimits] = [:]
     public private(set) var services: [ServiceId: Service] = [:]
     public private(set) var standingAnswers: [StandingAnswerId: StandingAnswer] = [:]
@@ -41,6 +42,7 @@ public struct Overview: Sendable, Equatable {
         pullRequests = byId(snapshot.pullRequests, \.id)
         worktrees = byId(snapshot.worktrees, \.id)
         terminals = byId(snapshot.terminals, \.id)
+        webPages = byId(snapshot.webPages, \.id)
         planLimits = byId(snapshot.planLimits, \.agentId)
         services = byId(snapshot.services, \.id)
         standingAnswers = byId(snapshot.standingAnswers, \.id)
@@ -77,8 +79,7 @@ public struct Overview: Sendable, Equatable {
             if let item = runningWork[change.itemId] {
                 runningWork[change.itemId] = item.appending(change.text)
             }
-        // The app does not show this yet.
-        case .webPage: break
+        case .webPage(let page): webPages[page.id] = page.open ? page : nil
         }
     }
 

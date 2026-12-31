@@ -15,18 +15,27 @@ struct ChatView: View {
         GeometryReader { space in
             HStack(spacing: 0) {
                 let holder = session.timeline(for: chat.id)
+                let sidebar = ChatSidebar(
+                    session: session, chat: chat, timeline: holder.timeline,
+                    terminals: model.hiddenTerminals(of: chat))
+                let showsSidebar =
+                    model.showsChatSidebar && sidebar.hasContent
+                    && space.size.width >= Self.roomForBoth
                 VStack(spacing: 0) {
                     MessagesView(session: session, chat: chat, holder: holder)
+                    let pages = session.overview.webPages(beside: chat)
+                    if !showsSidebar, !pages.isEmpty {
+                        WebPageLine(pages: pages, session: session)
+                            .frame(maxWidth: 860)
+                            .padding(.horizontal, 24)
+                    }
                     ComposerView(session: session, chat: chat)
                         .frame(maxWidth: 860)
                         .padding(.horizontal, 20)
                         .padding(.bottom, 18)
                 }
                 .frame(maxWidth: .infinity)
-                let sidebar = ChatSidebar(
-                    session: session, chat: chat, timeline: holder.timeline,
-                    terminals: model.hiddenTerminals(of: chat))
-                if model.showsChatSidebar, sidebar.hasContent, space.size.width >= Self.roomForBoth {
+                if showsSidebar {
                     Rectangle().fill(Theme.line).frame(width: 1)
                     sidebar.frame(width: 300)
                 }

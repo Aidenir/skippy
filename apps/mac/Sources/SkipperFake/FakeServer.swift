@@ -59,6 +59,7 @@ public actor FakeServer {
     var services: [ServiceId: Service] = [:]
     var files = FakeFiles()
     var terminals: [TerminalId: FakeTerminal] = [:]
+    var webPages: [WebPageId: WebPage] = [:]
     var settings = ServerSettings(startFolder: nil, defaultAgentId: nil, agentDefaults: [])
     var standingAnswers: [StandingAnswerId: StandingAnswer] = [:]
     var uploads: [AttachmentId: (attachment: Attachment, data: Data)] = [:]
@@ -216,7 +217,8 @@ public actor FakeServer {
                         tickets: Array(tickets.values),
                         pullRequests: Array(pullRequests.values), worktrees: [],
                         terminals: terminals.values.map(\.terminal),
-                        planLimits: planLimits, webPages: [], services: Array(services.values),
+                        planLimits: planLimits, webPages: Array(webPages.values),
+                        services: Array(services.values),
                         standingAnswers: Array(standingAnswers.values), settings: settings)))
         }
         send(.caughtUp)

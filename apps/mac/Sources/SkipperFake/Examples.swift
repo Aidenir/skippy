@@ -136,6 +136,7 @@ extension FakeServer {
             if isWorking {
                 addItem(
                     to: chat, turnId: turn.id, tool("Run the tests", .execute, status: .running))
+                addWebPage(at: 5173, in: chat)
             } else {
                 addItem(to: chat, turnId: turn.id, wrote("Done, and the pull request is open."))
                 end(turn, .finished)
@@ -228,6 +229,7 @@ extension FakeServer {
                 BackgroundShell(
                     command: "npm run dev", status: .running,
                     output: "Ready on http://localhost:3000\n", exitCode: nil)))
+        addWebPage(at: 3000, in: chat)
         let words = add(said("You can merge everything in this project."))
         let answer = give(
             .merge, .project(project), allowed: true,

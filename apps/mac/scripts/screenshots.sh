@@ -30,6 +30,7 @@ shoot panels --example --run=newTerminal --run=showFiles --run=movePanelLeft --r
 shoot palette --example --run=openPalette
 shoot palette-search --example --run=openPalette "--type=blance acount"
 shoot palette-messages --example --run=openPalette "--type=balance"
+shoot web-pages --example --run=toggleChatSidebar
 shoot tasks --example --run=toggleTasks
 shoot needs-you --example --run=showNeedsYou
 shoot new-project --example --run=newProject
