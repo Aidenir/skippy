@@ -17,6 +17,7 @@ data class Completion(
     companion object {
         /** Null when the cursor is not at the end of such a word. */
         fun find(text: CharSequence, cursor: Int): Completion? {
+            if (cursor < text.length && !text[cursor].isWhitespace()) return null
             val before = text.substring(0, cursor)
             val start = before.indexOfLast { it.isWhitespace() } + 1
             val word = before.substring(start)

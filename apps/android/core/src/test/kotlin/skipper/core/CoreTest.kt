@@ -66,6 +66,7 @@ class CoreTest {
         assertEquals(Completion(Completion.Kind.Command, "rev", 0, 4), find("/rev"))
         for (text in listOf("/usr/bin", "Then /rev", "me@example.com", "@done ", "")) assertNull(find(text))
         assertEquals(Completion(Completion.Kind.File, "or", 4, 7), Completion.find("See @or now", 7))
+        assertNull(Completion.find("See @old.kt", 6))
 
         val commands = listOf("preview", "review", "commit").map { AgentCommand(it, "") }
         val found = AgentOptions(emptyList(), commands).commands("Rev")

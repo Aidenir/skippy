@@ -129,9 +129,17 @@ private fun Messages(chat: Chat, scroll: LazyListState, modifier: Modifier) {
 
 @Composable
 private fun TasksButton(project: Project, onClick: () -> Unit) {
-    val tasks = place.overview.tasks(project.id)
-    if (tasks.isEmpty()) return
-    val waiting = tasks.count { place.overview.stage(it) == TaskStage.NeedsYou }
+    val overview = place.overview
+    val tasks = overview.tasks(project.id)
+    if (tasks.isEmpty()) {
+        // The same sheet has more than tasks.
+        val hasMore = overview.standingAnswers(project.id).isNotEmpty() ||
+            overview.webPages.values.any { it.projectId == project.id } ||
+            overview.runningWork.values.any { overview.chats[it.chatId]?.projectId == project.id }
+        if (hasMore) TextButton(onClick) { Words("Details", size = 15.sp, weight = FontWeight.SemiBold) }
+        return
+    }
+    val waiting = tasks.count { overview.stage(it) == TaskStage.NeedsYou }
     TextButton(onClick) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Words("Tasks", size = 15.sp, weight = FontWeight.SemiBold)

@@ -205,6 +205,18 @@ class ScreensTest {
         waitUntil { example.commands.any { it is Command.RemoveStandingAnswer } }
     }
 
+    @Test fun aTripWithoutTasksShowsWhatWasAllowed() {
+        start()
+        tap("Trips")
+        tap("Size guide")
+        waitFor("Ask, or give it new work")
+        app.onNodeWithText("Details").assertDoesNotExist()
+        example.change(Change.StandingAnswer(
+            StandingAnswer("sizes", AskedFirst.Merge, AnswerPlace.Project("sizes"), true, null, 1u)))
+        tap("Details")
+        waitFor("What you allowed")
+    }
+
     /** Android can have ended the app since, so that nothing is known about the chat yet. */
     @Test fun aNotificationThatStartsTheAppOpensTheTask() {
         model = AppModel(scope, storage, TestKeys(), example::connect)
