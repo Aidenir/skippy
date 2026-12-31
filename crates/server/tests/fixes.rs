@@ -450,6 +450,102 @@ fn only_comments_by_people_who_can_push_go_to_the_agent() {
 }
 
 #[test]
+fn a_yes_counts_only_for_the_text_the_user_saw() {
+    let world = World::new();
+    let now = |comments: &[(u32, &str)]| {
+        let mut now = details("1", &[("test", PASSED)]);
+        let comments = comments.iter();
+        now.open_comments = comments
+            .map(|(number, text)| comment(*number, false, text))
+            .collect();
+        now
+    };
+    // Edited while the question is open.
+    world.github(now(&[(1, "Fix the typo")]));
+    let old = world.decision(DecisionKind::OutsideComment);
+    world.github(now(&[(1, "Second text")]));
+    let late = world.answer(&old, "yes");
+    assert!(matches!(late, CommandOutcome::Failed(_)));
+    let decision = world.decision(DecisionKind::OutsideComment);
+    assert_eq!(decision.quote.as_ref().unwrap().text, "Second text");
+
+    // Edited just before the yes, when Skipper has not looked at it again yet.
+    world.write(|tx| {
+        let mut pull = tx.pull_request(&pull_id())?.unwrap();
+        pull.details = Some(now(&[(1, "Third text")]));
+        tx.put_pull_request(&pull)
+    });
+    assert_eq!(world.answer(&decision, "yes"), CommandOutcome::Done);
+    assert_eq!(world.messages(), [""; 0]);
+    let decision = world.decision(DecisionKind::OutsideComment);
+    assert_eq!(decision.quote.as_ref().unwrap().text, "Third text");
+
+    // Edited after the yes, while the agent is busy.
+    let status = |status: ChatStatus| {
+        world.write(|tx| {
+            let mut chat = tx.chat(&chat_id())?.unwrap();
+            chat.status = status;
+            tx.put_chat(&chat)
+        });
+        world.look();
+    };
+    status(ChatStatus::Working);
+    assert_eq!(world.answer(&decision, "yes"), CommandOutcome::Done);
+    assert_eq!(world.state().unwrap().0, FixState::Waiting);
+    world.github(now(&[(1, "Fourth text")]));
+    status(ChatStatus::Idle);
+    assert_eq!(world.messages(), [""; 0]);
+    let decision = world.decision(DecisionKind::OutsideComment);
+    assert_eq!(decision.quote.as_ref().unwrap().text, "Fourth text");
+
+    // Several at once, where the question only has links.
+    world.github(now(&[(1, "Fourth text"), (2, "Me too")]));
+    let old = world.decision(DecisionKind::OutsideComment);
+    assert_eq!(old.quote, None);
+    world.github(now(&[(1, "Fourth text"), (2, "Fifth text")]));
+    let decision = world.decision(DecisionKind::OutsideComment);
+    assert_ne!(decision.id, old.id);
+    assert_eq!(world.answer(&decision, "yes"), CommandOutcome::Done);
+    let [message] = &world.messages()[..] else {
+        panic!("expected one message");
+    };
+    assert!(message.contains("Fourth text") && message.contains("Fifth text"));
+}
+
+#[test]
+fn the_question_shows_what_the_agent_gets() {
+    let world = World::new();
+    let mut now = details("1", &[("test", PASSED)]);
+    let text = format!("{}Hidden below", "\n".repeat(5000));
+    now.open_comments = vec![comment(1, false, &text)];
+    world.github(now);
+    let decision = world.decision(DecisionKind::OutsideComment);
+    assert_eq!(decision.quote.as_ref().unwrap().text, "Hidden below");
+}
+
+#[test]
+fn a_yes_from_an_older_version_is_asked_for_again() {
+    let world = World::new();
+    let mut now = details("1", &[("test", PASSED)]);
+    now.open_comments = vec![comment(1, false, "Fix the typo")];
+    world.github(now);
+    let old = world.decision(DecisionKind::OutsideComment);
+    let url = "https://github.com/example/website/pull/1#r1";
+    let before = serde_json::json!({
+        "approved": [url],
+        "askedComments": { "decisionId": old.id, "urls": [url] },
+    });
+    rusqlite::Connection::open(world.dir.database())
+        .unwrap()
+        .execute("UPDATE fixes SET value = ?1", [before.to_string()])
+        .unwrap();
+    world.look();
+    assert_eq!(world.messages(), [""; 0]);
+    let new = world.decision(DecisionKind::OutsideComment);
+    assert_ne!(new.id, old.id);
+}
+
+#[test]
 fn the_user_decides_about_conflicts() {
     let world = World::new();
     let mut now = details("1", &[("test", PASSED)]);
