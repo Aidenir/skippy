@@ -433,6 +433,11 @@ impl Reader<'_> {
                     self.notice(NoticeLevel::Warning, text);
                 } else {
                     self.state.settings.hear(answer, false);
+                    // Each turn begins by saying this, and this one began with another model.
+                    if self.state.turn.is_some() {
+                        let resume_id = self.state.resume_id();
+                        self.events.push(AgentEvent::Conversation { resume_id });
+                    }
                 }
                 if let Some(next) = self.state.changes.front().cloned() {
                     self.send(next);

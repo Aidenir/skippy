@@ -568,3 +568,13 @@ fn free_online_models_are_off_unless_the_user_picked_one() {
     // The list of models has them.
     assert!(!is_off(false, None));
 }
+
+#[test]
+fn a_model_picked_during_a_turn_is_remembered_right_away() {
+    let mut state = opened(None, None, &["other", "mine"], "mine");
+    assert_eq!(resume_id(&mut state), "main");
+    DRIVER.configure(&mut state, &choice(None), &choice(Some("other")));
+    let events = read(&mut state, &[json!({ "id": "model", "result": {} })]);
+    let resume_id = "main usual:mine".to_owned();
+    assert_eq!(events, [AgentEvent::Conversation { resume_id }]);
+}
