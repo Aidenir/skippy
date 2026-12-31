@@ -49,7 +49,8 @@ private func connect() async throws -> (ExampleServer, ServerSession) {
             }
         } ?? false
     }
-    #expect(session.outgoing.isEmpty)
+    // The server confirms it right after the message shows up in the chat.
+    try await wait { session.outgoing.isEmpty }
 }
 
 @Test @MainActor func aWaitingMessageCanBeChangedAndRemoved() async throws {
