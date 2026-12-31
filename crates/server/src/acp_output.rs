@@ -19,8 +19,8 @@ use skipper_protocol::{
 
 use crate::acp_driver::{
     ALLOWED, ANSWERED, APPROVED, AcpAgent, Action, BEGAN, DENIED, EFFORT, GO_ON, INITIALIZE,
-    INTERRUPTED, JOIN, MODEL, OPEN, OWN_WORDS, PROMPT, RECOVER, RECOVERY, SubagentChange, deny,
-    pick, refuse, say, words,
+    INTERRUPTED, JOIN, MODEL, NO_USUAL_MODEL, OPEN, OWN_WORDS, PROMPT, RECOVER, RECOVERY,
+    SubagentChange, deny, pick, refuse, say, words,
 };
 use crate::acp_options::{CHANGED, Settings};
 use crate::acp_tools::{self as tools, list, text_of};
@@ -35,6 +35,9 @@ const QUIET: Duration = Duration::from_secs(3);
 /// whatever follows begins a new turn.
 const QUIET_BEFORE_WORDS: Duration = Duration::from_secs(60);
 
+/// How often to ask an agent that does not know its models yet to open the conversation.
+const TRIES_TO_OPEN: u8 = 5;
+
 /// What has to be remembered between lines.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -43,8 +46,15 @@ pub struct State {
     /// The chat's own conversation. Known from the start if it continues an earlier one.
     pub session: String,
     is_new: bool,
+    /// What the chat remembers of it. Empty before the first turn.
+    remembered: String,
     open: bool,
     broken: bool,
+    /// The agent has to be started again once its turn is over.
+    is_outdated: bool,
+    /// The input that opens the conversation, until it is open.
+    opening: String,
+    tries_to_open: u8,
     can_join: bool,
     pub takes_pictures: bool,
     /// What the chat starts with, until the agent was told.
@@ -142,6 +152,12 @@ pub fn read(agent: &dyn AcpAgent, saved: &mut Value, line: &str) -> Vec<AgentEve
             events: &mut events,
         };
         reader.message(&message);
+        // The usual model can become known or unknown at any time.
+        let is_remembered = !reader.state.remembered.is_empty();
+        if is_remembered && reader.state.open && reader.state.remembered != reader.state.resume_id()
+        {
+            reader.remember();
+        }
         *saved = state.save();
     }
     events
@@ -166,25 +182,35 @@ fn parent(subagent: &str) -> Option<String> {
     (!subagent.is_empty()).then(|| agent_key(subagent))
 }
 
-/// Parts the conversation from the model it began with, which the agent does not tell again.
-const MODEL_MARK: char = ' ';
+/// Goes between the conversation and its usual model, in what a chat remembers. Only a chat
+/// with a model that the user picked has it.
+const USUAL_MARK: &str = " usual:";
 
-/// The conversation and its usual model, from what the chat remembers.
-pub fn remembered(resume: &str) -> (&str, Option<&str>) {
-    match resume.split_once(MODEL_MARK) {
-        Some((session, model)) => (session, Some(model)),
-        None => (resume, None),
+/// The conversation, and the model to go back to if the user picked another one.
+pub fn remembered(resume: &str) -> (&str, Option<Option<&str>>) {
+    match resume.split_once(USUAL_MARK) {
+        Some((session, model)) => (session, Some(Some(model).filter(|model| !model.is_empty()))),
+        // Skipper 0.1.3 added a model to each, which could be a wrong one.
+        None => (resume.split(' ').next().unwrap_or_default(), None),
     }
 }
 
 impl State {
-    pub fn new(start: &Start) -> Self {
-        let (session, model) = remembered(start.resume.as_deref().unwrap_or_default());
+    pub fn new(start: &Start, opening: &str) -> Self {
+        let resume = start.resume.as_deref().unwrap_or_default();
+        let (session, usual) = remembered(resume);
+        // What Skipper 0.1.3 remembered does not tell whether the model was picked before.
+        let is_unclear = resume != session && start.settings.model.is_some();
+        let usual = usual.or(is_unclear.then_some(None));
         Self {
             folder: start.folder.clone(),
             session: session.to_owned(),
-            settings: Settings::resumed(model.map(str::to_owned)),
+            settings: usual.map_or_else(Settings::default, |model| {
+                Settings::picked(model.map(str::to_owned))
+            }),
             is_new: start.resume.is_none(),
+            remembered: resume.to_owned(),
+            opening: opening.to_owned(),
             wanted: start.settings.clone(),
             is_planning: start.settings.plan_first,
             ..Self::default()
@@ -192,10 +218,11 @@ impl State {
     }
 
     fn resume_id(&self) -> String {
-        match self.settings.usual_model() {
-            Some(model) => format!("{}{MODEL_MARK}{model}", self.session),
-            None => self.session.clone(),
+        if !self.settings.is_picked() {
+            return self.session.clone();
         }
+        let usual = self.settings.usual_model().unwrap_or_default();
+        format!("{}{USUAL_MARK}{usual}", self.session)
     }
 
     pub fn load(value: &Value) -> Self {
@@ -208,7 +235,10 @@ impl State {
 
     pub fn phase(&self) -> Phase {
         let is_busy = self.turn.is_some() && !self.can_join || self.open_plan.is_some();
-        match (self.broken, self.open) {
+        if self.is_outdated && self.turn.is_some() {
+            return Phase::Starting;
+        }
+        match (self.broken || self.is_outdated, self.open) {
             (true, _) => Phase::Broken,
             (false, true) if self.changes.is_empty() && !is_busy => Phase::Ready,
             (false, _) => Phase::Starting,
@@ -384,9 +414,26 @@ impl Reader<'_> {
             INITIALIZE => self.greeted(answer),
             OPEN if failed => self.not_opened(error),
             OPEN => self.opened(answer),
-            MODEL | EFFORT => {
-                self.state.changes.pop_front();
-                if failed {
+            MODEL | EFFORT | NO_USUAL_MODEL => {
+                let change = self.state.changes.pop_front().unwrap_or_default();
+                if id == MODEL && failed && self.needs_restart_for(&change) {
+                    self.state.is_outdated = true;
+                    self.state.changes.clear();
+                    let text = format!(
+                        "{} has to be started again to use this model.",
+                        self.agent.name()
+                    );
+                    self.notice(NoticeLevel::Info, text);
+                    return;
+                }
+                if id == NO_USUAL_MODEL {
+                    let text = format!(
+                        "{} keeps the model it has here, because Skipper does not know which \
+                         one is the usual one. Pick a model to change that.",
+                        self.agent.name()
+                    );
+                    self.notice(NoticeLevel::Warning, text);
+                } else if failed {
                     let text = format!(
                         "{} could not change its {id}: {}",
                         self.agent.name(),
@@ -438,7 +485,18 @@ impl Reader<'_> {
                 self.agent.sign_in()
             );
         }
-        text.trim_start_matches("Internal error: ").to_owned()
+        let text = text.trim_start_matches("Internal error: ");
+        match self.agent.advice(error) {
+            Some(advice) => format!("{text}\n\n{advice}"),
+            None => text.to_owned(),
+        }
+    }
+
+    fn needs_restart_for(&self, change: &str) -> bool {
+        let change: Value = serde_json::from_str(change).unwrap_or_default();
+        let started_with = self.state.wanted.model.as_deref();
+        let model = text_of(&change["params"]["value"]);
+        self.agent.needs_restart_for(model, started_with)
     }
 
     /// Without this, the chat would wait for a turn that never comes.
@@ -466,6 +524,11 @@ impl Reader<'_> {
     }
 
     fn not_opened(&mut self, error: &Value) {
+        if self.agent.has_no_models_yet(error) && self.state.tries_to_open < TRIES_TO_OPEN {
+            self.state.tries_to_open += 1;
+            self.send(self.state.opening.clone());
+            return;
+        }
         let is_lost = text_of(&error["message"]).contains("not found");
         if self.state.is_new || !is_lost {
             self.give_up(error);
@@ -482,10 +545,13 @@ impl Reader<'_> {
 
     fn opened(&mut self, answer: &Value) {
         self.state.open = true;
+        self.state.opening.clear();
         if let Some(session) = answer["sessionId"].as_str() {
             self.state.session = session.to_owned();
         }
-        self.state.settings.hear(answer, self.state.is_new);
+        // One that was picked earlier says nothing about the usual one.
+        let is_usual = !self.state.settings.is_picked();
+        self.state.settings.hear(answer, is_usual);
         let old = match self.state.is_new {
             true => ChatSettings::default(),
             false => self.state.settings.left_over(answer, &self.state.wanted),
@@ -522,6 +588,13 @@ impl Reader<'_> {
         self.start_turn(prompt);
     }
 
+    /// Tells what continues this conversation later.
+    fn remember(&mut self) {
+        let resume_id = self.state.resume_id();
+        self.state.remembered.clone_from(&resume_id);
+        self.events.push(AgentEvent::Conversation { resume_id });
+    }
+
     fn start_turn(&mut self, prompt: &str) {
         self.state.close_text("", self.events);
         let by = match prompt {
@@ -530,9 +603,7 @@ impl Reader<'_> {
         };
         self.state
             .begin_turn(Some(prompt.to_owned()), by, self.events);
-        self.events.push(AgentEvent::Conversation {
-            resume_id: self.state.resume_id(),
-        });
+        self.remember();
         if let Some(id) = prompt.strip_prefix(PROMPT) {
             let id = ItemId(id.to_owned());
             self.events.push(AgentEvent::MessageTaken { id });
@@ -686,7 +757,7 @@ impl Reader<'_> {
                     content: ItemContent::Plan(Plan { entries }),
                 });
             }
-            CHANGED if is_own && self.state.is_new => self.state.settings.hear_change(update),
+            CHANGED if is_own => self.state.settings.hear_change(update),
             "usage_update" if is_own => {
                 let number = |name: &str| update[name].as_u64();
                 if let (Some(used_tokens), Some(size_tokens)) = (number("used"), number("size")) {

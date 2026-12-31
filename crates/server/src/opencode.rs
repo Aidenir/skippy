@@ -56,6 +56,11 @@ fn settings(start: &Start) -> Value {
     settings
 }
 
+/// Whether OpenCode itself offers it. Some of those are free, and need no login.
+fn is_own_model(model: &str) -> bool {
+    model.starts_with("opencode/")
+}
+
 impl OpenCode {
     fn program(&self) -> PathBuf {
         find_program("opencode", self.program.as_deref())
@@ -81,14 +86,21 @@ impl AcpAgent for OpenCode {
 
     fn launch(&self, start: &Start) -> Launch {
         let program = self.program();
+        let mut environment = BTreeMap::from([
+            ("PATH".to_owned(), path_with(&program)),
+            (
+                "OPENCODE_CONFIG_CONTENT".to_owned(),
+                settings(start).to_string(),
+            ),
+        ]);
+        // Until OpenCode knows the user's own models, it uses one of its free online ones. What
+        // the user says may only go there if they picked that. A list of all models has them.
+        let is_picked = start.settings.model.as_deref().is_some_and(is_own_model);
+        if start.project.is_some() && !is_picked {
+            environment.insert("OPENCODE_DISABLE_FREE_MODELS".to_owned(), "1".to_owned());
+        }
         Launch {
-            environment: BTreeMap::from([
-                ("PATH".to_owned(), path_with(&program)),
-                (
-                    "OPENCODE_CONFIG_CONTENT".to_owned(),
-                    settings(start).to_string(),
-                ),
-            ]),
+            environment,
             program: program.to_string_lossy().into_owned(),
             arguments: vec!["acp".to_owned()],
             // With a key, a model could be billed per use instead of on the user's plan.
@@ -107,6 +119,28 @@ impl AcpAgent for OpenCode {
                  in a terminal, and then send your message again."
             )
         })
+    }
+
+    fn needs_restart_for(&self, model: &str, started_with: Option<&str>) -> bool {
+        is_own_model(model) && !started_with.is_some_and(is_own_model)
+    }
+
+    fn has_no_models_yet(&self, error: &Value) -> bool {
+        error["data"]["errorName"] == "CatalogNotReady"
+    }
+
+    fn advice(&self, error: &Value) -> Option<&'static str> {
+        match error["data"]["errorName"].as_str()? {
+            "CatalogNotReady" => Some(
+                "To use a service of your own, run `opencode auth login` in a terminal. Or pick \
+                 one of OpenCode's free online models for this chat. Then send your message \
+                 again.",
+            ),
+            "provider.no-route" => {
+                Some("Pick a model for this chat, and then send your message again.")
+            }
+            _ => None,
+        }
     }
 
     fn sign_in(&self) -> &'static str {

@@ -3,7 +3,10 @@
 
 mod common;
 
+use std::io::{BufRead, BufReader};
+use std::net::TcpListener;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use common::model::Model;
@@ -295,12 +298,10 @@ async fn it_asks_the_user_questions() {
     assert_eq!(client.answer(answers).await, CommandOutcome::Done);
     client.until_idle(&chat).await;
     let seen: Value = serde_json::from_str(&model.seen.lock().unwrap()).unwrap();
-    let answers = seen["messages"].as_array().unwrap().last().unwrap();
-    let turns = &client.app.turns;
-    assert_eq!(
-        answers["content"][0]["type"], "tool_result",
-        "{seen:#} {turns:?}"
-    );
+    // OpenCode can add a note of its own after them, like one about tools that came late.
+    let mut messages = seen["messages"].as_array().unwrap().iter().rev();
+    let answers = messages.find(|message| message["role"] == "user").unwrap();
+    assert_eq!(answers["content"][0]["type"], "tool_result", "{seen:#}");
     let answers = answers.to_string();
     let is_there = |answer: &str| answers.contains(answer);
     assert!(is_there("Blue") && is_there("Red, Roof"), "{answers}");
@@ -467,7 +468,13 @@ async fn it_continues_after_its_process_is_killed() {
         ends(&client.app),
         [TurnEndReason::AgentLost, TurnEndReason::Finished]
     );
-    assert!(client.app.said()[1].contains("You were interrupted"));
+    let said = client.app.said();
+    assert!(
+        said[1].contains("You were interrupted"),
+        "{said:?} {:?} {}",
+        client.app.in_order(),
+        model.seen.lock().unwrap()
+    );
     assert!(model.seen.lock().unwrap().contains("count 100000"));
 }
 
@@ -605,6 +612,76 @@ async fn a_chat_uses_the_chosen_model_and_effort() {
     server.kill_agent();
     client.command(change(&chat, None, None)).await;
     assert_eq!(say(&mut client).await.0, usual);
+}
+
+/// Takes the place of the internet. It notes what OpenCode looks for there, and gives nothing.
+fn internet() -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let notes = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut line = String::new();
+            let _ = BufReader::new(stream).read_line(&mut line);
+            notes.lock().unwrap().push(line);
+        }
+    });
+    (url, seen)
+}
+
+const FREE: &str = "opencode/big-pickle";
+
+#[tokio::test]
+#[ignore = "needs OpenCode"]
+async fn only_a_user_who_picks_a_free_online_model_gets_one() {
+    let model = Model::start(0).await;
+    let (url, online) = internet();
+    let is_online = || {
+        online
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.contains("opencode.ai"))
+    };
+    let server = TestServer::start_with_opencode_behind(&url, &model.url, &json!({}));
+    let device = server.pair().await;
+    let mut client = server.connect(&device, App::default()).await;
+    let chat = client.create_chat(&server, "opencode").await;
+    client.say(&chat, "one").await;
+    client.until_idle(&chat).await;
+    assert!(!is_online());
+
+    // It runs without them, so it is started again.
+    client.command(change(&chat, Some(FREE), None)).await;
+    client.say(&chat, "two").await;
+    let start = std::time::Instant::now();
+    while !is_online() {
+        assert!(
+            start.elapsed() < Duration::from_secs(60),
+            "{:?}",
+            client.app.said()
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    client
+        .until(|app| told(app, "has to be started again"))
+        .await;
+    assert!(!model.seen.lock().unwrap().contains("two"));
+}
+
+#[tokio::test]
+#[ignore = "needs OpenCode"]
+async fn without_a_login_nothing_goes_to_a_free_online_model() {
+    let (url, online) = internet();
+    let nothing = json!({ "model": null, "providers": {} });
+    let server = TestServer::start_with_opencode_behind(&url, "http://127.0.0.1:9", &nothing);
+    let device = server.pair().await;
+    let mut client = server.connect(&device, App::default()).await;
+    let chat = client.create_chat(&server, "opencode").await;
+    client.say(&chat, "one").await;
+    client.until(|app| told(app, "opencode auth login")).await;
+    assert_eq!(*online.lock().unwrap(), Vec::<String>::new());
 }
 
 #[tokio::test]
