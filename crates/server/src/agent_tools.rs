@@ -164,6 +164,7 @@ pub fn definitions(is_quick: bool) -> Value {
 
 /// The agent of a project that makes a call.
 struct Caller {
+    chat: ChatId,
     project: Project,
     task: Option<ProjectTask>,
 }
@@ -208,6 +209,7 @@ impl Tx<'_> {
             return Ok(None);
         };
         Ok(Some(Caller {
+            chat: chat.id.clone(),
             project: self.project(project)?.context("the project is missing")?,
             task: match &chat.task_id {
                 Some(id) => self.task(id)?,
@@ -433,10 +435,14 @@ impl Tx<'_> {
         dir: &DataDir,
         wake: &mut Vec<ChatId>,
     ) -> Result<Told<String>> {
+        if let Some(reason) = self.must_wait_for_yes(task, &caller.chat)? {
+            return Ok(Err(reason));
+        }
         let agent = &caller.project.agent_id;
         let can_start = task.closed.is_none() && self.task_chats(&task.id)?.is_empty();
-        if can_start && !self.may_start_automatic_work(agent)? {
-            self.let_task_wait(&task.id)?;
+        let place = AnswerPlace::Chat(caller.chat.clone());
+        if can_start && !self.may_start_automatic_work(agent, &place)? {
+            self.let_task_wait(&task.id, &caller.chat)?;
             return Ok(Ok(
                 "The user's plan is used up, so it has to wait. Skipper starts it by itself \
                  when the limit resets or the user chooses to go on."

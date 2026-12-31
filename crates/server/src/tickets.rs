@@ -264,6 +264,9 @@ impl Tx<'_> {
             .filter_map(|task| Some((task.ticket_id?, task.id)))
             .collect();
 
+        // The first tasks are for what was there when the user chose the ticket. Anyone in
+        // the team can have added the others.
+        let is_later = !tasks.is_empty();
         if let Some(id) = &project.ticket_id
             && let Some(ticket) = self.ticket(id)?
         {
@@ -287,6 +290,9 @@ impl Tx<'_> {
                 if !tasks.contains_key(&ticket.id) {
                     let new = task_for(ticket, tasks.get(&parent).cloned());
                     let task = self.add_task(&project.id, new)?;
+                    if is_later {
+                        self.mark_as_later(&task.id)?;
+                    }
                     tasks.insert(ticket.id.clone(), task.id);
                 }
                 if seen.insert(ticket.id.clone()) {

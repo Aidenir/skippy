@@ -109,7 +109,7 @@ The user gives one in three ways: with `setStandingAnswer`, by picking a permiss
 
 ## Changes and search
 
-`changedFiles` lists the files that differ in a worktree or pull request, and `fileChange` reads one of them. Line numbers count on from the start of each hunk. `search` looks through everything on the server, and marks the pieces of text that match.
+`changedFiles` lists the files that differ in a worktree or pull request, and `fileChange` reads one of them. Line numbers count on from the start of each hunk. `search` looks through everything on the server, and marks the pieces of text that match. It finds projects, tasks, chats, tickets and pull requests by title, and what users and agents wrote by its words. All words have to be there, in any order, and each may go on: `log pag` finds “login page”. Forgiving typos is up to the app, which has all titles.
 
 ## Settings and folders
 
