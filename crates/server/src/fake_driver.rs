@@ -52,6 +52,7 @@ impl Driver for FakeDriver {
                 edit_waiting: true,
                 plan_first: false,
             },
+            version: None,
         }
     }
 

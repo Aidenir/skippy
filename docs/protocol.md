@@ -84,6 +84,10 @@ What the server does not do yet fails with `unsupported`.
 
 A repository can have a setup command, which prepares each new worktree. A file in the repository can only suggest one. The user approves it by sending the exact text back with `setRepositorySetup`, so a change to the file afterwards has no effect.
 
+`cloneRepository` copies a repository to the server and answers with its new folder, which can take minutes. `addRepository` or `createProject` then takes that folder.
+
+A worktree with something that would get lost is `kept`, with a message that says what. To remove it anyway, `removeWorktree` repeats that message in `discard`, so that the user only loses what they saw.
+
 A `WebPage` is something that an agent or a terminal started and that a browser can open.
 
 ## Decisions

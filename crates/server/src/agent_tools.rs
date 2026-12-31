@@ -140,6 +140,16 @@ pub fn definitions(is_quick: bool) -> Value {
             &["repository"],
         ),
         tool(
+            "add_repository",
+            "Asks the user for another repository in this project, if the work turns out to \
+             need one. It has to be on this machine already.",
+            json!({
+                "folder": text("The whole path of its folder."),
+                "reason": text("One sentence for the user on why it is needed."),
+            }),
+            &["folder", "reason"],
+        ),
+        tool(
             "report_progress",
             "Tells the user and the project's chat how this task is going, in one line. \
              Call it when something worth knowing has changed.",
@@ -164,6 +174,7 @@ pub fn definitions(is_quick: bool) -> Value {
 
 /// The agent of a project that makes a call.
 struct Caller {
+    chat: ChatId,
     project: Project,
     task: Option<ProjectTask>,
 }
@@ -208,6 +219,7 @@ impl Tx<'_> {
             return Ok(None);
         };
         Ok(Some(Caller {
+            chat: chat.id.clone(),
             project: self.project(project)?.context("the project is missing")?,
             task: match &chat.task_id {
                 Some(id) => self.task(id)?,
@@ -370,6 +382,13 @@ impl Tx<'_> {
                 given("branch"),
                 dir,
             ),
+            "add_repository" => done(self.repository_for_agent(
+                &caller.project,
+                caller.task.as_ref().map(|task| task.id.clone()),
+                &caller.chat,
+                given("folder").unwrap_or_default(),
+                given("reason").unwrap_or_default(),
+            )?),
             "report_progress" => {
                 let Some(text) = given("text") else {
                     return done(Err("A text is needed.".into()));
@@ -433,6 +452,9 @@ impl Tx<'_> {
         dir: &DataDir,
         wake: &mut Vec<ChatId>,
     ) -> Result<Told<String>> {
+        if let Some(reason) = self.must_wait_for_yes(task, &caller.chat)? {
+            return Ok(Err(reason));
+        }
         let agent = &caller.project.agent_id;
         let can_start = task.closed.is_none() && self.task_chats(&task.id)?.is_empty();
         if can_start && !self.may_start_automatic_work(agent)? {

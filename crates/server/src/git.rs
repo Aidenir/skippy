@@ -6,8 +6,11 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use skipper_protocol::GitHubRepository;
 
+use crate::programs::find_program;
+
 const LOCAL_TIMEOUT: Duration = Duration::from_secs(120);
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(300);
+const CLONE_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// Git would look inside submodules with their own settings. It never removes a worktree
 /// that has any, so nothing in them gets lost.
 const STATUS: [&str; 3] = ["status", "--porcelain", "--ignore-submodules=dirty"];
@@ -265,14 +268,38 @@ pub async fn unpushed(repository: &Path, folder: &Path) -> Result<Option<String>
     Ok((!parts.is_empty()).then(|| format!("It has {}.", parts.join(" and "))))
 }
 
-/// Git itself refuses this when files changed. The branch stays.
-pub async fn remove_worktree(repository: &Path, folder: &Path) -> Result<()> {
+/// Without `force`, git itself refuses this when files changed. The branch stays.
+pub async fn remove_worktree(repository: &Path, folder: &Path, force: bool) -> Result<()> {
     if !folder.exists() {
         git(repository, &["worktree", "prune"], LOCAL_TIMEOUT).await?;
         return Ok(());
     }
     let path = folder.to_str().context("the path is not valid text")?;
-    git(repository, &["worktree", "remove", path], LOCAL_TIMEOUT).await?;
+    let mut remove = vec!["worktree", "remove"];
+    if force {
+        remove.push("--force");
+    }
+    remove.push(path);
+    git(repository, &remove, LOCAL_TIMEOUT).await?;
+    Ok(())
+}
+
+/// Copies a repository into a new folder. Never asks for a password, because nobody would
+/// see the question.
+pub async fn clone(address: &str, folder: &Path) -> Result<()> {
+    let parent = folder.parent().context("the folder has no parent")?;
+    let path = folder.to_str().context("the path is not valid text")?;
+    // The login of `gh`, if git has none of its own.
+    let helper = find_program("gh", None).to_str().map(|gh| {
+        let gh = gh.replace('\'', r"'\''");
+        format!("credential.https://github.com.helper=!'{gh}' auth git-credential")
+    });
+    let mut arguments = Vec::new();
+    if let Some(helper) = &helper {
+        arguments.extend(["-c", helper]);
+    }
+    arguments.extend(["clone", "--quiet", "--", address, path]);
+    output_of(command(parent, &arguments), "clone", CLONE_TIMEOUT).await?;
     Ok(())
 }
 

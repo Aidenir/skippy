@@ -365,13 +365,44 @@ async fn an_unpushed_commit_keeps_its_worktree() {
     git(folder, &["commit", "-q", "--allow-empty", "-m", "Work"]);
     let remove = RemoveWorktree {
         worktree_id: worktree.id.clone(),
+        discard: None,
     };
     set.client.command(Command::RemoveWorktree(remove)).await;
-    let expected = WorktreeState::Kept(KeptWorktree {
-        message: "It has 1 commit that is not pushed.".into(),
-    });
-    set.client.worktree_in(&task, expected).await;
-    assert!(folder.exists());
+    let expected = |message: &str| {
+        WorktreeState::Kept(KeptWorktree {
+            message: message.into(),
+        })
+    };
+    let first = "It has 1 commit that is not pushed.";
+    set.client.worktree_in(&task, expected(first)).await;
+
+    // The user agrees to lose that, but there is more by now.
+    let discard = |message: &str| {
+        Command::RemoveWorktree(RemoveWorktree {
+            worktree_id: worktree.id.clone(),
+            discard: Some(message.into()),
+        })
+    };
+    std::fs::write(folder.join("form.html"), "<form>").unwrap();
+    let outcome = set.client.command(discard(first)).await;
+    assert_eq!(outcome, CommandOutcome::Done);
+    let both = "It has 1 changed file that is not committed and 1 commit that is not pushed.";
+    set.client.worktree_in(&task, expected(both)).await;
+    assert!(folder.join("form.html").exists());
+    let outdated = set.client.command(discard(first)).await;
+    assert!(matches!(outdated, CommandOutcome::Failed(_)));
+
+    let outcome = set.client.command(discard(both)).await;
+    assert_eq!(outcome, CommandOutcome::Done);
+    set.client.worktree_in(&task, WorktreeState::Removed).await;
+    assert!(!folder.exists());
+    // The commit is still on its branch.
+    let repository = only(&set.client.app.repositories).folder;
+    let log = git(
+        Path::new(&repository),
+        &["log", "-1", "--format=%s", &worktree.branch],
+    );
+    assert_eq!(log, "Work");
 }
 
 #[tokio::test]
@@ -1235,4 +1266,141 @@ async fn waiting_tasks_start_when_the_limit_resets() {
         .await;
     let question = only(&set.client.app.decisions);
     assert_eq!(question.state, DecisionState::Withdrawn);
+}
+
+/// Asks for a repository that is not in the project, and returns its folder.
+async fn ask_for_api(set: &mut Setting, key: &str) -> (String, ToolResult) {
+    let folder = Path::new(&set.server.folder()).join("api");
+    if !folder.exists() {
+        repository(Path::new(&set.server.folder()), "api");
+    }
+    let folder = folder.canonicalize().unwrap().display().to_string();
+    let ask = json!({ "folder": folder, "reason": "The form needs a new endpoint." });
+    let told = set.tool(key, "add_repository", ask).await;
+    (folder, told)
+}
+
+async fn decide(set: &mut Setting, option: &str) {
+    let is_open = |app: &App| {
+        let mut decisions = app.decisions.values();
+        let open = decisions.find(|one| one.state == DecisionState::Open);
+        open.map(|one| (one.id.clone(), one.kind))
+    };
+    set.client.until(|app| is_open(app).is_some()).await;
+    let (decision_id, kind) = is_open(&set.client.app).unwrap();
+    assert_eq!(kind, DecisionKind::WiderScope);
+    let answer = AnswerDecision {
+        decision_id,
+        option_id: option.into(),
+    };
+    let outcome = set.client.command(Command::AnswerDecision(answer)).await;
+    assert_eq!(outcome, CommandOutcome::Done);
+}
+
+#[tokio::test]
+async fn an_agent_gets_another_repository_only_with_a_yes() {
+    let mut set = begin(&["website"]).await;
+    set.trust(true).await;
+    let (_, chat) = set.worked_on("Add a form").await;
+    let key = set.key(&chat);
+
+    let nothing = json!({ "folder": "/", "reason": "" });
+    assert!(set.tool(&key, "add_repository", nothing).await.is_error);
+    let (folder, told) = ask_for_api(&mut set, &key).await;
+    assert!(!told.is_error && told.text.contains("asked the user"));
+    let (_, again) = ask_for_api(&mut set, &key).await;
+    assert!(again.text.contains("already been asked"));
+    let has_api = |app: &App| app.repositories.values().any(|one| one.folder == folder);
+    assert!(!has_api(&set.client.app));
+    let worktree = json!({ "repository": "api" });
+    let none = set.tool(&key, "create_worktree", worktree.clone()).await;
+    assert!(none.is_error);
+
+    decide(&mut set, "yes").await;
+    set.client.until(has_api).await;
+    let mut repositories = set.client.app.repositories.values();
+    let api = repositories.find(|one| one.folder == folder).unwrap();
+    assert_eq!(api.trust, RepositoryTrust::Trusted);
+    set.client
+        .until(|app| {
+            app.items.values().any(|item| {
+                matches!(&item.content, ItemContent::UserMessage(it)
+                    if it.sender == Sender::Skipper
+                        && it.delivery == Delivery::Delivered
+                        && it.text.contains("has added"))
+            })
+        })
+        .await;
+    let made = set.tool(&key, "create_worktree", worktree).await;
+    assert!(!made.is_error, "{}", made.text);
+    let (_, there) = ask_for_api(&mut set, &key).await;
+    assert!(there.text.contains("already has it"));
+}
+
+#[tokio::test]
+async fn a_no_to_another_repository_holds_until_it_is_allowed() {
+    let mut set = begin(&["website"]).await;
+    set.trust(true).await;
+    let (_, chat) = set.worked_on("Add a form").await;
+    let key = set.key(&chat);
+    ask_for_api(&mut set, &key).await;
+    decide(&mut set, "no").await;
+    let (_, told) = ask_for_api(&mut set, &key).await;
+    assert!(told.is_error && told.text.contains("does not want"));
+
+    let allow = SetStandingAnswer {
+        action: AskedFirst::WiderScope,
+        place: AnswerPlace::Project(set.project.clone()),
+        allowed: true,
+    };
+    set.client.command(Command::SetStandingAnswer(allow)).await;
+    let (folder, told) = ask_for_api(&mut set, &key).await;
+    assert!(!told.is_error, "{}", told.text);
+    set.client.until(|app| app.repositories.len() == 2).await;
+    let mut repositories = set.client.app.repositories.values();
+    let api = repositories.find(|one| one.folder == folder).unwrap();
+    // Trust is another question, which the permission does not answer.
+    assert_eq!(api.trust, RepositoryTrust::Undecided);
+}
+
+#[tokio::test]
+async fn clones_a_repository_from_its_address() {
+    let mut set = begin(&[]).await;
+    let place = std::path::PathBuf::from(set.server.folder());
+    repository(&place, "api");
+    // Git finds the stand-in in place of GitHub.
+    let origin = place.join("api-origin.git");
+    let settings = format!(
+        "[url \"{}\"]\n\tinsteadOf = https://github.com/example/api\n",
+        origin.display()
+    );
+    std::fs::create_dir_all(place.join("home")).unwrap();
+    std::fs::write(place.join("home/.gitconfig"), settings).unwrap();
+    let work = place.join("work");
+    std::fs::create_dir(&work).unwrap();
+    let clone = |address: &str| {
+        Command::CloneRepository(CloneRepository {
+            address: address.into(),
+            parent: Some(work.display().to_string()),
+        })
+    };
+    let CommandOutcome::RepositoryCloned(cloned) = set.client.command(clone("example/api")).await
+    else {
+        panic!("it was not cloned");
+    };
+    assert_eq!(
+        Path::new(&cloned.folder),
+        work.canonicalize().unwrap().join("api")
+    );
+    assert!(work.join("api/README.md").exists());
+
+    std::fs::write(work.join("api/README.md"), "mine").unwrap();
+    for address in ["example/api", "example/missing", "file:///etc"] {
+        let outcome = set.client.command(clone(address)).await;
+        assert!(matches!(outcome, CommandOutcome::Failed(_)), "{address}");
+    }
+    let text = std::fs::read_to_string(work.join("api/README.md")).unwrap();
+    assert_eq!(text, "mine");
+    // Nothing half done is left.
+    assert_eq!(std::fs::read_dir(&work).unwrap().count(), 1);
 }

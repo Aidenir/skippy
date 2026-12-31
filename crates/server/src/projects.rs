@@ -302,7 +302,7 @@ impl Tx<'_> {
     }
 }
 
-fn checkout(folder: &str) -> Option<crate::git::Checkout> {
+pub(crate) fn checkout(folder: &str) -> Option<crate::git::Checkout> {
     let folder = expand(folder);
     let folder = Path::new(&folder);
     if !folder.is_absolute() {

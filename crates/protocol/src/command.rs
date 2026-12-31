@@ -36,6 +36,7 @@ pub enum Command {
     EditProject(EditProject),
     AddRepository(AddRepository),
     RemoveRepository(RemoveRepository),
+    CloneRepository(CloneRepository),
     TrustRepository(TrustRepository),
     SetRepositorySetup(SetRepositorySetup),
     CreateTask(CreateTask),
@@ -234,6 +235,19 @@ pub struct AddRepository {
     pub folder: String,
 }
 
+/// Copies a repository to the server, with the server's own git and logins. This can take
+/// minutes. It is not added to a project yet.
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CloneRepository {
+    /// An address with `https://`, `ssh://` or `git@`, or `owner/name` on GitHub.
+    pub address: String,
+    /// The folder on the server that the new one is made in. Missing means the start folder, or the
+    /// user's home until that is set.
+    pub parent: Option<String>,
+}
+
 /// Takes a repository out of a project. Nothing is deleted.
 #[typeshare]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -310,6 +324,10 @@ pub struct CloseTask {
 #[serde(rename_all = "camelCase")]
 pub struct RemoveWorktree {
     pub worktree_id: WorktreeId,
+    /// Removes it although something would get lost: the message of the kept worktree, as the
+    /// user saw it. If more has changed since, the worktree is kept again. Commits stay in the
+    /// repository, on the worktree's branch.
+    pub discard: Option<String>,
 }
 
 /// Tells Skipper that a pull request belongs to a task.
@@ -384,6 +402,7 @@ pub enum CommandOutcome {
     MessageSaved(MessageSaved),
     ProjectCreated(ProjectCreated),
     RepositoryAdded(RepositoryAdded),
+    RepositoryCloned(RepositoryCloned),
     TaskCreated(TaskCreated),
     PullRequestAdded(PullRequestAdded),
     TerminalOpened(TerminalOpened),
@@ -420,6 +439,14 @@ pub struct ProjectCreated {
 #[serde(rename_all = "camelCase")]
 pub struct RepositoryAdded {
     pub repository_id: RepositoryId,
+}
+
+#[typeshare]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryCloned {
+    /// Where it is, for `AddRepository` or `CreateProject`.
+    pub folder: String,
 }
 
 #[typeshare]

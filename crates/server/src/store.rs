@@ -29,6 +29,8 @@ const MIGRATIONS: &[&str] = &[
     include_str!("schema/012_fixes.sql"),
     include_str!("schema/013_automatic_merges.sql"),
     include_str!("schema/014_switching_agents.sql"),
+    include_str!("schema/015_later_tickets.sql"),
+    include_str!("schema/016_missing_parts.sql"),
 ];
 
 const LOCK_TIMEOUT: Duration = Duration::from_secs(10);
@@ -353,6 +355,13 @@ impl Tx<'_> {
 
     pub fn chat(&self, id: &ChatId) -> Result<Option<Chat>> {
         self.one("SELECT value FROM chats WHERE id = ?1", [&id.0])
+    }
+
+    pub fn is_any_agent_working(&self) -> Result<bool> {
+        self.exists(
+            "SELECT 1 FROM chats WHERE value ->> 'status' = 'working'",
+            [],
+        )
     }
 
     pub fn put_chat(&self, chat: &Chat) -> Result<()> {

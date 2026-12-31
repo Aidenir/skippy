@@ -23,6 +23,7 @@ use crate::options::KnownOptions;
 use crate::paths::{DataDir, create_private_dir};
 use crate::store::Store;
 use crate::updater::Updater;
+use crate::versions::AgentVersions;
 
 /// Output that arrives within this time becomes one event per text.
 const GATHER: Duration = Duration::from_millis(30);
@@ -33,6 +34,7 @@ pub struct Server {
     pub store: Arc<Store>,
     pub dir: DataDir,
     pub drivers: Drivers,
+    pub versions: Arc<AgentVersions>,
     pub holders: Holders,
     pub runners: Runners,
     pub options: KnownOptions,

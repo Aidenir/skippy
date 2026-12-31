@@ -37,6 +37,10 @@ skipper-server uninstall     # stop for good, and keep the data
 
 On a Mac the app does this. On Linux an app can ask for the update too, and then the server runs the same steps itself. The server gets the `PATH` of the user's own shell, so that agents find the same tools. Options for `run` go after `--`, and stay until they are given again.
 
+On a Mac, `awake.rs` runs `caffeinate -i` while an agent works, so that the Mac does not fall asleep by itself. The screen may turn off, and closing the lid still puts it to sleep.
+
+Agents update themselves. `versions.rs` looks every hour which versions are installed, and apps can show when one is not the version that Skipper was tested with.
+
 ## What waits for the user
 
 Agents do not ask for permission, with these exceptions, which count for every chat and for subagents:
@@ -122,7 +126,13 @@ A project has a chat of its own, which plans, and tasks, each with its own agent
 
 An agent asks for a worktree, and the server makes it inside the task's folder, on a new branch from the newest state of the main branch. The user's own checkout is never touched. A task has at most one worktree for each repository.
 
-When the task is done or closed and its agents are quiet, the server removes the worktree. If files are not committed or commits are not pushed, it is `kept` instead, with the reason, and checked again every five minutes. Nothing is ever forced. Files that git ignores do go, and the branch stays in the repository.
+When the task is done or closed and its agents are quiet, the server removes the worktree. If files are not committed or commits are not pushed, it is `kept` instead, with the reason, and checked again every five minutes. Only the user can have it removed anyway, from an app, and only while exactly what they saw would get lost. Files that git ignores do go, and the branch stays in the repository.
+
+### More repositories
+
+A project can use every repository on the machine, but an agent has to ask for one that is not in its project yet. `wider_scope.rs` puts that to the user, unless they have allowed it for good. A yes also counts as trust in that repository. A no holds until the user adds it themselves or allows it.
+
+`cloning.rs` clones with the user's own git, and with the login of `gh` where git has none for GitHub. The new folder only gets its name once it is complete.
 
 ### Changes
 
@@ -145,7 +155,7 @@ A repository can suggest a command in the file `.skipper/setup`. Anyone who can 
 
 ### Web pages
 
-`web_pages.rs` finds the web pages that agents have running, such as a site in development. It looks at the ports that the agents' own processes listen on, and asks each new one for a page once in a while until it gets one, for about a minute. Only what answers with a page or sends the browser on to one is shown.
+`web_pages.rs` finds the web pages that agents have running or that the user started in a terminal, such as a site in development. It looks at the ports that the processes of agents and terminals listen on, and asks each new one for a page once in a while until it gets one, for about a minute. Only what answers with a page or sends the browser on to one is shown.
 
 ### Tools for agents
 
@@ -166,6 +176,7 @@ Merging, starting related tickets and a few other things wait for the user, unti
 - **In Codex chats** the question uses the user's plan, but not their settings. Codex always offers a tool that changes files, and refuses to use it here. The user gets the question instead if they have their own `AGENTS.md` for all of Codex, because it would take part in the answer, or if their Codex works with another service.
 - **Used by the server.** Agents ask Skipper before they push to the main branch or change a branch's rules. `let_through.rs` answers for the user if they have allowed it, and only for the project's own repositories on github.com. A push that could throw commits away or delete a branch always asks. So does anything that goes to GitHub through a program such as `curl`, or through a tool of a connected server. When it is not clear what a command would do, the user still has to look. Where merging is allowed, an agent of a task that tries it is told that Skipper merges by itself.
 - **Taken back.** Once the user has undone an answer, older messages can no longer bring it back.
+- **Tickets that were added later.** Anyone in a team can add a ticket below the one the user chose. An agent starts on it only once the user has said yes. The user can also start it in the app.
 - **Agents hear about changes** with the next message they get.
 
 The second model can be wrong too, for example about text that the user pasted into their message. That is why every answer is shown.
