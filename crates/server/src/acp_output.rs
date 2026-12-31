@@ -46,6 +46,8 @@ pub struct State {
     /// The chat's own conversation. Known from the start if it continues an earlier one.
     pub session: String,
     is_new: bool,
+    /// What the chat remembers of it. Empty before the first turn.
+    remembered: String,
     open: bool,
     broken: bool,
     /// The agent has to be started again once its turn is over.
@@ -150,6 +152,12 @@ pub fn read(agent: &dyn AcpAgent, saved: &mut Value, line: &str) -> Vec<AgentEve
             events: &mut events,
         };
         reader.message(&message);
+        // The usual model can become known or unknown at any time.
+        let is_remembered = !reader.state.remembered.is_empty();
+        if is_remembered && reader.state.open && reader.state.remembered != reader.state.resume_id()
+        {
+            reader.remember();
+        }
         *saved = state.save();
     }
     events
@@ -201,6 +209,7 @@ impl State {
                 Settings::picked(model.map(str::to_owned))
             }),
             is_new: start.resume.is_none(),
+            remembered: resume.to_owned(),
             opening: opening.to_owned(),
             wanted: start.settings.clone(),
             is_planning: start.settings.plan_first,
@@ -433,11 +442,6 @@ impl Reader<'_> {
                     self.notice(NoticeLevel::Warning, text);
                 } else {
                     self.state.settings.hear(answer, false);
-                    // Each turn begins by saying this, and this one began with another model.
-                    if self.state.turn.is_some() {
-                        let resume_id = self.state.resume_id();
-                        self.events.push(AgentEvent::Conversation { resume_id });
-                    }
                 }
                 if let Some(next) = self.state.changes.front().cloned() {
                     self.send(next);
@@ -584,6 +588,13 @@ impl Reader<'_> {
         self.start_turn(prompt);
     }
 
+    /// Tells what continues this conversation later.
+    fn remember(&mut self) {
+        let resume_id = self.state.resume_id();
+        self.state.remembered.clone_from(&resume_id);
+        self.events.push(AgentEvent::Conversation { resume_id });
+    }
+
     fn start_turn(&mut self, prompt: &str) {
         self.state.close_text("", self.events);
         let by = match prompt {
@@ -592,9 +603,7 @@ impl Reader<'_> {
         };
         self.state
             .begin_turn(Some(prompt.to_owned()), by, self.events);
-        self.events.push(AgentEvent::Conversation {
-            resume_id: self.state.resume_id(),
-        });
+        self.remember();
         if let Some(id) = prompt.strip_prefix(PROMPT) {
             let id = ItemId(id.to_owned());
             self.events.push(AgentEvent::MessageTaken { id });

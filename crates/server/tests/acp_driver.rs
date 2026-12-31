@@ -578,3 +578,15 @@ fn a_model_picked_during_a_turn_is_remembered_right_away() {
     let resume_id = "main usual:mine".to_owned();
     assert_eq!(events, [AgentEvent::Conversation { resume_id }]);
 }
+
+#[test]
+fn a_usual_model_that_turns_out_wrong_is_forgotten_right_away() {
+    let mut state = opened(None, Some("other"), &["early", "other"], "early");
+    read(&mut state, &[json!({ "id": "model", "result": {} })]);
+    assert_eq!(resume_id(&mut state), "main usual:early");
+    let whole = changed(&["early", "other", "mine"], "other");
+    let events = read(&mut state, std::slice::from_ref(&whole));
+    let resume_id = "main usual:".to_owned();
+    assert_eq!(events, [AgentEvent::Conversation { resume_id }]);
+    assert_eq!(read(&mut state, &[whole]), []);
+}
