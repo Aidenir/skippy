@@ -69,6 +69,7 @@ fn question(limits: &PlanLimits, pause: &PausedWork, name: &str, now: Timestamp)
              allowed going past the limit."
         )),
         quote: None,
+        quotes: Vec::new(),
         options: vec![
             option(WAIT, "Wait until the limit resets", wait),
             option(GO_ON, "Go on now", cost),

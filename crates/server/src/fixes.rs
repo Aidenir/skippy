@@ -32,6 +32,8 @@ const LOOK_AGAIN: Duration = Duration::from_secs(5);
 /// Agents write in small steps, and looking after each of them would be wasted.
 const PAUSE: Duration = Duration::from_millis(200);
 const MAX_COMMENT: usize = 4000;
+/// The user has to read them all. The others get their own question after this one.
+const ASKED_AT_ONCE: usize = 10;
 
 const YES: &str = "yes";
 const NO: &str = "no";
@@ -450,7 +452,7 @@ impl Fixing<'_> {
                 DecisionKind::FixesFailed,
                 format!("Checks still fail on pull request {number}. Try again?"),
                 Some(format!("{what}\n\nFailing: {}", names.join(", "))),
-                None,
+                Vec::new(),
                 [("Try again", None), ("Leave it to me", None)],
             )?;
             self.work.asked_checks = Some(decision);
@@ -470,6 +472,7 @@ impl Fixing<'_> {
             .filter(|comment| !comment.author_can_push)
             .filter(|comment| !self.work.settled.contains(&comment.url))
             .filter(|comment| !self.is_approved(comment))
+            .take(ASKED_AT_ONCE)
             .collect();
         let seen: Vec<_> = outside
             .iter()
@@ -481,40 +484,35 @@ impl Fixing<'_> {
             self.tx
                 .withdraw_decision(&old.expect("just seen").decision_id)?;
         }
-        let Some(first) = outside.first() else {
+        if outside.is_empty() {
             return Ok(Vec::new());
-        };
+        }
         if self.work.asked_comments.is_none() {
             let number = self.pull.number;
-            let (text, details, quote) = if outside.len() == 1 {
-                let quote = Quote {
-                    author: first.author.clone(),
-                    // Just as the agent gets it.
-                    text: shortened(first.text.trim()),
-                    url: Some(first.url.clone()),
-                };
-                let text = format!(
+            let text = if outside.len() == 1 {
+                format!(
                     "Someone who cannot push commented on pull request {number}. Should the \
                      agent look at it?"
-                );
-                (text, None, Some(quote))
+                )
             } else {
-                let lines: Vec<_> = outside
-                    .iter()
-                    .map(|comment| format!("- {}: {}", code(&comment.author), comment.url))
-                    .collect();
-                let text = format!(
+                format!(
                     "{} comments on pull request {number} are by people or bots who cannot \
                      push. Should the agent look at them?",
                     outside.len()
-                );
-                (text, Some(lines.join("\n")), None)
+                )
             };
+            // Never only a link: what is there could be something else by then.
+            let quotes = outside.iter().map(|comment| Quote {
+                author: comment.author.clone(),
+                // Just as the agent gets it.
+                text: shortened(comment.text.trim()),
+                url: Some(comment.url.clone()),
+            });
             let decision_id = self.ask(
                 DecisionKind::OutsideComment,
                 text,
-                details,
-                quote,
+                None,
+                quotes.collect(),
                 [
                     (
                         "Let the agent look",
@@ -550,7 +548,7 @@ impl Fixing<'_> {
                 DecisionKind::Conflicts,
                 format!("Pull request {number} has conflicts. Should the agent solve them?"),
                 Some(format!("It would merge {target} into the pull request.")),
-                None,
+                Vec::new(),
                 [("Solve them", None), ("Leave it to me", None)],
             )?;
             self.work.asked_conflicts = Some(decision);
@@ -563,7 +561,7 @@ impl Fixing<'_> {
         kind: DecisionKind,
         text: String,
         details: Option<String>,
-        quote: Option<Quote>,
+        mut quotes: Vec<Quote>,
         [yes, no]: [(&str, Option<&str>); 2],
     ) -> Result<DecisionId> {
         let option = |id: &str, (label, description): (&str, Option<&str>)| QuestionOption {
@@ -576,7 +574,12 @@ impl Fixing<'_> {
             kind,
             text,
             details,
-            quote,
+            quote: if quotes.len() == 1 {
+                quotes.pop()
+            } else {
+                None
+            },
+            quotes,
             options: vec![option(YES, yes), option(NO, no)],
             project_id: Some(self.pull.project_id.clone()),
             task_id: self.pull.task_id.clone(),

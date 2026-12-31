@@ -16,6 +16,10 @@ pub struct Decision {
     pub details: Option<String>,
     /// What someone else wrote that this is about. Shown as their words, not Skipper's.
     pub quote: Option<Quote>,
+    /// The words of several people, if the question is about all of them. `quote` is missing
+    /// then. Each must be shown with its author.
+    #[serde(default)]
+    pub quotes: Vec<Quote>,
     /// The first one is what Skipper suggests.
     pub options: Vec<QuestionOption>,
     pub project_id: Option<ProjectId>,

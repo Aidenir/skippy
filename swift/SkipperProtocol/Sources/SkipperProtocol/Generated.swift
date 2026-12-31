@@ -2005,6 +2005,9 @@ public struct Decision: Codable, Sendable, Equatable {
 	public let details: String?
 	/// What someone else wrote that this is about. Shown as their words, not Skipper's.
 	public let quote: Quote?
+	/// The words of several people, if the question is about all of them. `quote` is missing
+	/// then. Each must be shown with its author.
+	public let quotes: [Quote]?
 	/// The first one is what Skipper suggests.
 	public let options: [QuestionOption]
 	public let projectId: ProjectId?
@@ -2013,12 +2016,13 @@ public struct Decision: Codable, Sendable, Equatable {
 	public let createdAt: Timestamp
 	public let state: DecisionState
 
-	public init(id: DecisionId, kind: DecisionKind, text: String, details: String?, quote: Quote?, options: [QuestionOption], projectId: ProjectId?, taskId: TaskId?, pullRequestId: PullRequestId?, createdAt: Timestamp, state: DecisionState) {
+	public init(id: DecisionId, kind: DecisionKind, text: String, details: String?, quote: Quote?, quotes: [Quote]?, options: [QuestionOption], projectId: ProjectId?, taskId: TaskId?, pullRequestId: PullRequestId?, createdAt: Timestamp, state: DecisionState) {
 		self.id = id
 		self.kind = kind
 		self.text = text
 		self.details = details
 		self.quote = quote
+		self.quotes = quotes
 		self.options = options
 		self.projectId = projectId
 		self.taskId = taskId

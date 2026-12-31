@@ -13,6 +13,9 @@ struct DecisionCard: View {
             place
             RequestTitle(text: decision.text)
             if let quote = decision.quote { QuoteView(quote: quote) }
+            ForEach(Array((decision.quotes ?? []).enumerated()), id: \.offset) { _, quote in
+                QuoteView(quote: quote)
+            }
             if let details = decision.details { MarkdownView(text: details) }
             ForEach(decision.options, id: \.id) { option in
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
