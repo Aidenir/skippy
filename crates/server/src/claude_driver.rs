@@ -234,7 +234,7 @@ impl Driver for ClaudeDriver {
         user_content(&message.id.0, &with_files(message))
     }
 
-    fn configure(&self, _state: &Value, old: &ChatSettings, new: &ChatSettings) -> String {
+    fn configure(&self, _state: &mut Value, old: &ChatSettings, new: &ChatSettings) -> String {
         settings_input(old, new, true)
     }
 

@@ -277,8 +277,11 @@ impl<A: AcpAgent> Driver for AcpDriver<A> {
         }
     }
 
-    fn configure(&self, state: &Value, old: &ChatSettings, new: &ChatSettings) -> String {
-        State::load(state).configure(old, new)
+    fn configure(&self, saved: &mut Value, old: &ChatSettings, new: &ChatSettings) -> String {
+        let mut state = State::load(saved);
+        let input = state.configure(old, new);
+        *saved = state.save();
+        input.unwrap_or_default()
     }
 
     fn answer(
