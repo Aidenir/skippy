@@ -42,6 +42,8 @@ struct GitHub {
     config: std::path::PathBuf,
     /// What the server is told.
     options: &'static [&'static str],
+    /// On a Mac, `gh` only finds its logins with the user's own `HOME`.
+    is_real: bool,
 }
 
 pub struct TestServer {
@@ -180,6 +182,7 @@ impl TestServer {
         Self::start_with(GitHub {
             config: config.to_owned(),
             options: &["--github-host", "github.localhost", "--github-seconds", "1"],
+            is_real: false,
         })
     }
 
@@ -190,6 +193,7 @@ impl TestServer {
         Self::start_with(GitHub {
             config: config.unwrap_or_else(usual),
             options: &[],
+            is_real: true,
         })
     }
 
@@ -246,13 +250,15 @@ impl TestServer {
         if let Some(github) = &self.github {
             program.args(github.options);
         }
+        if self.github.as_ref().is_none_or(|github| !github.is_real) {
+            program.env("HOME", self.folder.path().join("home"));
+        }
         let process = program
             .arg("--data-dir")
             .arg(self.data_dir())
             .args(["--listen", "127.0.0.1:0", "--name", "Test server"])
             .args(["--fake-agent", env!("CARGO_BIN_EXE_skipper-fake-agent")])
             .env("SKIPPER_FAKE_DELAY_MS", self.delay_ms.to_string())
-            .env("HOME", self.folder.path().join("home"))
             .env("TMPDIR", self.folder.path())
             .env("RUST_LOG", "warn")
             .stderr(Stdio::inherit())
