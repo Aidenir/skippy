@@ -55,7 +55,8 @@ struct ComposerView: View {
                 draft.text
             } set: { text in
                 model.changeDraft(in: chat.id) { $0.text = text }
-            }, height: $height, completion: $completion, handle: handle, onSend: send,
+            }, height: $height, completion: $completion,
+            returnStartsLine: model.preferences.returnStartsLine, handle: handle, onSend: send,
             onKey: take, onPaste: take
         )
         .frame(height: min(max(height, 20), 200))

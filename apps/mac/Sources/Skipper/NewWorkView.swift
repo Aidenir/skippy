@@ -13,6 +13,9 @@ struct NewWorkView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var agentId = ""
+    @State private var options = AgentOptions(models: [], commands: [])
+    /// Missing until the user picks something else than the agent's defaults.
+    @State private var settings: ChatSettings?
     @State private var ticket: Ticket?
     @State private var folders: [String] = []
     @State private var folder = ""
@@ -49,10 +52,19 @@ struct NewWorkView: View {
                 .lineLimit(4...8)
                 .modifier(FieldBox())
             }
-            Picker("Agent", selection: $agentId) {
-                ForEach(model.session?.agents ?? [], id: \.id) { Text($0.name).tag($0.id) }
+            HStack(spacing: 12) {
+                Picker("Agent", selection: $agentId) {
+                    ForEach(model.session?.agents ?? [], id: \.id) { Text($0.name).tag($0.id) }
+                }
+                .fixedSize()
+                if let session = model.session {
+                    ModelMenu(
+                        agentId: agentId, options: options,
+                        settings: settings ?? session.defaults(for: agentId)
+                    ) { settings = $0 }
+                }
             }
-            .fixedSize()
+            .task(id: agentId) { await loadOptions() }
             if let failure {
                 Text(failure).font(.system(size: 13)).foregroundStyle(Theme.red)
             }
@@ -178,6 +190,16 @@ struct NewWorkView: View {
 
     private var asksForFolder: Bool { startFolder == nil || changesFolder }
 
+    /// Each agent has its own models, so a choice for one does not stay for the other.
+    private func loadOptions() async {
+        settings = nil
+        options = AgentOptions(models: [], commands: [])
+        guard let session = model.session, !agentId.isEmpty else { return }
+        if case .success(let found) = await session.findOptions(for: agentId), !Task.isCancelled {
+            options = found
+        }
+    }
+
     /// Returns what went wrong, if anything.
     private func createChat() async -> String? {
         // The settings window can pick another server while this one answers.
@@ -196,7 +218,7 @@ struct NewWorkView: View {
             }
         }
         return await model.createChat(
-            on: session, agentId: agentId, folder: place, message: cleaned(message))
+            on: session, agentId: agentId, settings: settings, folder: place, message: cleaned(message))
     }
 
     private func create() {
@@ -221,7 +243,7 @@ struct NewWorkView: View {
         return await model.createProject(
             CreateProject(
                 title: nil, agentId: agentId, ticketId: ticket?.id, repositoryFolders: folders),
-            on: session, message: firstMessage)
+            settings: settings, on: session, message: firstMessage)
     }
 
     /// A ticket alone would leave the project's agent with nothing to do.

@@ -140,12 +140,11 @@ final class AppModel {
     func start(arguments: [String]) async {
         guard !started else { return }
         started = true
-        // The settings window does not take this from its view.
-        NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
         reconnectOnWake()
         notifications.start(in: self)
         if arguments.contains("--example") {
             await openExample()
+            if arguments.contains("--light") { Look.light.apply() }
             if arguments.contains("--pairing") { pairing = PairingDraft() }
             await runActions(in: arguments)
             return
@@ -345,11 +344,12 @@ final class AppModel {
 
     /// Returns what went wrong, if anything.
     func createChat(
-        on session: ServerSession, agentId: AgentId, folder: String?, message: String
+        on session: ServerSession, agentId: AgentId, settings: ChatSettings?, folder: String?,
+        message: String
     ) async -> String? {
         let create = CreateChat(
             agentId: agentId, folder: folder, title: nil, projectId: nil, taskId: nil,
-            settings: nil)
+            settings: settings)
         switch await session.perform(.createChat(create)) {
         case .chatCreated(let created):
             destinations[session.server.id] = .chat(created.chatId)
@@ -362,13 +362,20 @@ final class AppModel {
 
     // MARK: Projects
 
-    /// Returns what went wrong, if anything.
+    /// Returns what went wrong, if anything. The settings are for the project's own chat.
     func createProject(
-        _ create: CreateProject, on session: ServerSession, message: String
+        _ create: CreateProject, settings: ChatSettings?, on session: ServerSession, message: String
     ) async -> String? {
         switch await session.perform(.createProject(create)) {
         case .projectCreated(let created):
             destinations[session.server.id] = .chat(created.chatId)
+            // Before the message, so that the first answer already uses them.
+            if let settings {
+                let edit = EditChatSettings(chatId: created.chatId, settings: settings)
+                if case .failed(let failure) = await session.perform(.editChatSettings(edit)) {
+                    alert = failure.message
+                }
+            }
             if !message.isEmpty { session.sendMessage(message, to: created.chatId) }
             return nil
         case .failed(let failure): return failure.message
@@ -440,6 +447,16 @@ final class Preferences {
     var playsSound: Bool {
         didSet { UserDefaults.standard.set(playsSound, forKey: "playsSound") }
     }
+    var look: Look {
+        didSet {
+            UserDefaults.standard.set(look.rawValue, forKey: "look")
+            look.apply()
+        }
+    }
+    /// Return starts a new line in the message box, and only ⌘Return sends.
+    var returnStartsLine: Bool {
+        didSet { UserDefaults.standard.set(returnStartsLine, forKey: "returnStartsLine") }
+    }
     private var layouts: [ChatId: PanelNode] = [:]
     /// The path of the app that also opens files.
     var editor: String? {
@@ -451,6 +468,8 @@ final class Preferences {
         playsSound = UserDefaults.standard.object(forKey: "playsSound") as? Bool ?? true
         pinned = Set(UserDefaults.standard.stringArray(forKey: "pinnedChats") ?? [])
         editor = UserDefaults.standard.string(forKey: "editor")
+        look = UserDefaults.standard.string(forKey: "look").flatMap { Look(rawValue: $0) } ?? .dark
+        returnStartsLine = UserDefaults.standard.bool(forKey: "returnStartsLine")
     }
 
     func togglePin(_ id: ChatId) {

@@ -2,7 +2,8 @@ import AppKit
 import SkipperCore
 import SwiftUI
 
-/// A text field that grows. Return sends, and Shift-Return or Option-Return starts a new line.
+/// A text field that grows. Return sends, and Shift-Return or Option-Return starts a new
+/// line. The user can choose that Return starts one too. ⌘Return always sends.
 ///
 /// AppKit's text view leaves Return to the input method while it composes a character, which
 /// a key handler in SwiftUI would take away.
@@ -10,6 +11,7 @@ struct MessageField: NSViewRepresentable {
     @Binding var text: String
     @Binding var height: CGFloat
     @Binding var completion: Completion?
+    let returnStartsLine: Bool
     let handle: MessageFieldHandle
     let onSend: () -> Void
     /// Returns whether the list of matches took the key.
@@ -33,6 +35,7 @@ struct MessageField: NSViewRepresentable {
         view.textContainer?.widthTracksTextView = true
         scroll.documentView = view
         view.onPaste = { [coordinator = context.coordinator] in coordinator.field.onPaste($0) }
+        view.onSend = { [coordinator = context.coordinator] in coordinator.field.onSend() }
         handle.view = view
         view.delegate = context.coordinator
         view.drawsBackground = false
@@ -115,7 +118,8 @@ struct MessageField: NSViewRepresentable {
         func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
             if let key = MessageFieldKey(selector), field.onKey(key) { return true }
             guard selector == #selector(NSResponder.insertNewline) else { return false }
-            if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+            let isShifted = NSApp.currentEvent?.modifierFlags.contains(.shift) == true
+            if field.returnStartsLine || isShifted {
                 view.insertNewlineIgnoringFieldEditor(nil)
             } else {
                 field.onSend()
@@ -158,6 +162,18 @@ enum MessageFieldKey {
 /// Offers files and long text to the message box first, and takes the rest as plain text.
 final class MessageTextView: NSTextView {
     var onPaste: ((NSPasteboard) -> Bool)?
+    var onSend: (() -> Void)?
+
+    /// ⌘Return, also on the number pad. Every view in the window is asked, not only this one
+    /// while the user types in it.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        guard modifiers == .command, event.keyCode == 36 || event.keyCode == 76,
+            window?.firstResponder === self, !hasMarkedText()
+        else { return super.performKeyEquivalent(with: event) }
+        onSend?()
+        return true
+    }
 
     override func paste(_ sender: Any?) {
         if onPaste?(.general) != true { pasteAsPlainText(sender) }

@@ -96,7 +96,7 @@ final class CodeEditor: NSScrollView, NSTextViewDelegate {
         textView.backgroundColor = NSColor(Theme.panel)
         textView.insertionPointColor = NSColor(Theme.text)
         textView.selectedTextAttributes = [
-            .backgroundColor: NSColor.white.withAlphaComponent(0.2)
+            .backgroundColor: NSColor(Theme.strongLine)
         ]
         let style = NSMutableParagraphStyle()
         style.lineHeightMultiple = 1.2

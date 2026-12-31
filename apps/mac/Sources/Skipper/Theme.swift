@@ -1,44 +1,95 @@
+import AppKit
 import SkipperCore
 import SkipperProtocol
 import SwiftUI
 
-extension Color {
-    fileprivate init(hex: UInt32) {
+extension NSColor {
+    fileprivate convenience init(hex: UInt32) {
         self.init(
-            red: Double(hex >> 16 & 0xff) / 255, green: Double(hex >> 8 & 0xff) / 255,
-            blue: Double(hex & 0xff) / 255)
+            srgbRed: Double(hex >> 16 & 0xff) / 255, green: Double(hex >> 8 & 0xff) / 255,
+            blue: Double(hex & 0xff) / 255, alpha: 1)
     }
 }
 
-/// The warm dark palette from the prototype.
-enum Theme {
-    static let backdrop = Color(hex: 0x151210)
-    static let panel = Color(hex: 0x1c1917)
-    static let sidebar = Color(hex: 0x231f1d)
-    static let card = Color(hex: 0x292524)
-    static let bubble = Color(hex: 0x3c3835)
-    static let selection = Color.white.opacity(0.07)
-    static let line = Color.white.opacity(0.10)
-    static let strongLine = Color.white.opacity(0.20)
-    static let text = Color(hex: 0xfafaf9)
-    static let muted = Color(hex: 0xb5afa9)
-    static let track = Color.white.opacity(0.14)
+extension Color {
+    /// Follows the window, so one color serves both looks.
+    fileprivate init(light: UInt32, dark: UInt32) {
+        self.init(
+            nsColor: NSColor(name: nil) { appearance in
+                NSColor(hex: appearance.isDark ? dark : light)
+            })
+    }
 
-    static let green = Color(hex: 0x34d399)
-    static let blue = Color(hex: 0x7db4fb)
-    static let yellow = Color(hex: 0xfbbf24)
-    static let orange = Color(hex: 0xfb923c)
-    static let purple = Color(hex: 0xb79bfa)
-    static let red = Color(hex: 0xf87171)
+    /// A little darker than what is behind it, or a little lighter in the dark.
+    fileprivate init(shade opacity: Double) {
+        self.init(
+            nsColor: NSColor(name: nil) { appearance in
+                NSColor(white: appearance.isDark ? 1 : 0, alpha: opacity)
+            })
+    }
+}
+
+extension NSAppearance {
+    fileprivate var isDark: Bool { bestMatch(from: [.aqua, .darkAqua]) == .darkAqua }
+}
+
+/// Whether the app is light or dark.
+enum Look: String, CaseIterable, Identifiable {
+    case system, light, dark
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .system: "Same as macOS"
+        case .light: "Light"
+        case .dark: "Dark"
+        }
+    }
+
+    @MainActor func apply() {
+        NSApplication.shared.appearance =
+            switch self {
+            case .system: nil
+            case .light: NSAppearance(named: .aqua)
+            case .dark: NSAppearance(named: .darkAqua)
+            }
+    }
+}
+
+/// The warm palette from the prototype, and a light one to match.
+enum Theme {
+    static let backdrop = Color(light: 0xece7e2, dark: 0x151210)
+    static let panel = Color(light: 0xfefdfc, dark: 0x1c1917)
+    static let sidebar = Color(light: 0xf5f2ee, dark: 0x231f1d)
+    static let card = Color(light: 0xf7f4f1, dark: 0x292524)
+    static let bubble = Color(light: 0xeae4de, dark: 0x3c3835)
+    static let selection = Color(shade: 0.07)
+    static let line = Color(shade: 0.10)
+    static let strongLine = Color(shade: 0.20)
+    static let text = Color(light: 0x1c1917, dark: 0xfafaf9)
+    static let muted = Color(light: 0x655e58, dark: 0xb5afa9)
+    static let track = Color(shade: 0.14)
+
+    static let green = Color(light: 0x047857, dark: 0x34d399)
+    static let blue = Color(light: 0x1d5fd1, dark: 0x7db4fb)
+    static let yellow = Color(light: 0x946200, dark: 0xfbbf24)
+    static let orange = Color(light: 0xb9430b, dark: 0xfb923c)
+    static let purple = Color(light: 0x6d3fd6, dark: 0xb79bfa)
+    static let red = Color(light: 0xc02222, dark: 0xf87171)
 
     /// Each agent keeps one color everywhere.
     static func agent(_ id: AgentId) -> Color {
         switch id {
-        case "claude": Color(hex: 0xf0885a)
-        case "codex": Color(hex: 0x6ea8fe)
-        default: Color(hex: 0xc4b5fd)
+        case "claude": claude
+        case "codex": codex
+        default: otherAgent
         }
     }
+
+    private static let claude = Color(light: 0xb84f22, dark: 0xf0885a)
+    private static let codex = Color(light: 0x1f62cc, dark: 0x6ea8fe)
+    private static let otherAgent = Color(light: 0x6b46c1, dark: 0xc4b5fd)
 }
 
 struct PrimaryButton: ButtonStyle {
