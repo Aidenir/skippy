@@ -357,6 +357,14 @@ fn plan_limits(automatic_work: AutomaticWork) -> PlanLimits {
     }
 }
 
+fn quote_by(author: &str) -> Quote {
+    Quote {
+        author: author.into(),
+        text: "Why two?".into(),
+        url: None,
+    }
+}
+
 fn decision(state: DecisionState) -> Decision {
     Decision {
         id: DecisionId("decision-1".into()),
@@ -368,6 +376,7 @@ fn decision(state: DecisionState) -> Decision {
             text: "Why two?".into(),
             url: Some("https://github.com/example/website/pull/12#discussion_r1".into()),
         }),
+        quotes: Vec::new(),
         options: vec![
             QuestionOption {
                 id: "again".into(),
@@ -516,6 +525,11 @@ fn project_changes() -> Vec<Change> {
             option_id: "again".into(),
         }))),
         Change::Decision(decision(DecisionState::Withdrawn)),
+        Change::Decision(Decision {
+            quote: None,
+            quotes: ["example", "another"].map(quote_by).into(),
+            ..decision(DecisionState::Open)
+        }),
         Change::Settings(ServerSettings {
             start_folder: Some("/work".into()),
             default_agent_id: Some(AgentId("fake".into())),
