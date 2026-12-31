@@ -379,7 +379,15 @@ struct CodeView: View {
     }
 }
 
+private struct OpenFoldsKey: EnvironmentKey {
+    static let defaultValue: Set<ItemId> = []
+}
+
 extension EnvironmentValues {
-    /// The folds around a message that is about to be shown.
-    @Entry var openFolds: Set<ItemId> = []
+    /// The folds around a message that is about to be shown. `@Entry` would be shorter, but it
+    /// only builds with all of Xcode, and people install Skipper with the command line tools.
+    var openFolds: Set<ItemId> {
+        get { self[OpenFoldsKey.self] }
+        set { self[OpenFoldsKey.self] = newValue }
+    }
 }
