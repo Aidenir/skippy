@@ -121,6 +121,16 @@ impl TestServer {
 
     /// With the OpenCode from `SKIPPER_TEST_OPENCODE` or `PATH`, in the same way.
     pub fn start_with_opencode(model: &str, more_settings: &serde_json::Value) -> Self {
+        Self::start_with_opencode_behind("http://127.0.0.1:9", model, more_settings)
+    }
+
+    /// OpenCode has free online models of its own, which no test may use. It looks for them at
+    /// `proxy`.
+    pub fn start_with_opencode_behind(
+        proxy: &str,
+        model: &str,
+        more_settings: &serde_json::Value,
+    ) -> Self {
         let variable = |name: &str, value: &str| (name.to_owned(), value.to_owned());
         let path = std::env::var("PATH").unwrap();
         let mut server = Self::prepare(
@@ -129,6 +139,7 @@ impl TestServer {
                 variable("PATH", &path),
                 variable("NO_PROXY", "127.0.0.1"),
                 variable("OPENCODE_DISABLE_MODELS_FETCH", "1"),
+                variable("HTTPS_PROXY", proxy),
             ]),
         );
         let mut settings = serde_json::json!({

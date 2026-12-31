@@ -4,7 +4,7 @@
 use serde_json::{Value, json};
 use skipper_protocol::*;
 use skipper_server::acp_driver::AcpDriver;
-use skipper_server::driver::{AgentEvent, Driver, Message, Phase, Start};
+use skipper_server::driver::{AgentEvent, Driver, Message, Phase, ProjectStart, Start, ToolServer};
 use skipper_server::opencode::OpenCode;
 
 const DRIVER: AcpDriver<OpenCode> = AcpDriver(OpenCode { program: None });
@@ -409,29 +409,184 @@ fn models_that_come_late_are_offered_too() {
     );
 }
 
-#[test]
-fn a_chat_goes_back_to_the_usual_model_that_came_late() {
-    let mut state = DRIVER.begin(&Start::default()).state;
-    let opened = json!({ "sessionId": "main", "configOptions": models(&["free"], "free") });
+/// A process for a chat, and what it is told to change after the conversation opened.
+fn opened(resume: Option<&str>, model: Option<&str>, names: &[&str], current: &str) -> Value {
+    let start = Start {
+        resume: resume.map(str::to_owned),
+        settings: choice(model),
+        ..Start::default()
+    };
+    let mut state = DRIVER.begin(&start).state;
+    let opened = json!({ "sessionId": "main", "configOptions": models(names, current) });
     let opened = json!({ "id": "open", "result": opened });
     read(&mut state, &[greeting("2.7.0", true), opened]);
-    read(&mut state, &[changed(&["free", "mine"], "mine")]);
-    let usual = ChatSettings::default();
-    let picked = ChatSettings {
-        model: Some("free".into()),
+    state
+}
+
+fn choice(model: Option<&str>) -> ChatSettings {
+    ChatSettings {
+        model: model.map(str::to_owned),
         ..ChatSettings::default()
-    };
-    assert!(
-        DRIVER
-            .configure(&mut state, &usual, &picked)
-            .contains("free")
-    );
+    }
+}
+
+fn resume_id(state: &mut Value) -> String {
+    let events = read(state, &[mark("began:prompt-one")]);
+    let mut ids = events.iter().filter_map(|event| match event {
+        AgentEvent::Conversation { resume_id, .. } => Some(resume_id.clone()),
+        _ => None,
+    });
+    ids.next().expect("a turn should start")
+}
+
+#[test]
+fn a_chat_goes_back_to_the_usual_model_that_came_late() {
+    let mut state = opened(None, None, &["free"], "free");
+    read(&mut state, &[changed(&["free", "mine"], "mine")]);
+    let input = DRIVER.configure(&mut state, &choice(None), &choice(Some("free")));
+    assert!(input.contains("free"));
     // What the agent uses now is what the user picked.
     read(&mut state, &[json!({ "id": "model", "result": {} })]);
-    read(&mut state, &[changed(&["free", "mine", "more"], "free")]);
+    read(&mut state, &[changed(&["mine", "free"], "free")]);
+    let input = DRIVER.configure(&mut state, &choice(Some("free")), &choice(None));
+    assert!(input.contains("mine"));
+}
+
+#[test]
+fn a_restart_never_changes_a_model_that_nobody_picked() {
+    // OpenCode names one of its free online models before it knows the user's own.
+    let mut state = opened(None, None, &["free"], "free");
+    let resume = resume_id(&mut state);
+    // Skipper 0.1.3 remembered that one.
+    for resume in [resume.as_str(), "main free"] {
+        let state = opened(Some(resume), None, &["free", "mine"], "mine");
+        assert_eq!(DRIVER.phase(&state), Phase::Ready, "{resume}");
+    }
+}
+
+#[test]
+fn a_usual_model_from_a_part_of_the_list_is_not_used() {
+    let mut state = opened(None, Some("other"), &["free", "other"], "free");
+    assert_eq!(DRIVER.phase(&state), Phase::Starting);
+    read(&mut state, &[json!({ "id": "model", "result": {} })]);
+    read(&mut state, &[changed(&["free", "other", "mine"], "other")]);
+    let input = DRIVER.configure(&mut state, &choice(Some("other")), &choice(None));
+    assert!(!input.contains("free") && !input.is_empty(), "{input}");
+    let events = read(&mut state, &[mark("no-usual-model")]);
+    assert!(format!("{events:?}").contains("Pick a model"));
+    assert_eq!(DRIVER.phase(&state), Phase::Ready);
+
+    // The same while no agent runs.
+    let resume = resume_id(&mut state);
+    let state = opened(Some(&resume), None, &["free", "other", "mine"], "other");
     assert!(
-        DRIVER
-            .configure(&mut state, &picked, &usual)
-            .contains("mine")
+        state["changes"][0]
+            .as_str()
+            .unwrap()
+            .contains("no-usual-model")
     );
+}
+
+#[test]
+fn a_restart_goes_back_from_a_model_the_user_picked() {
+    let mut state = opened(None, Some("other"), &["other", "mine"], "mine");
+    read(&mut state, &[json!({ "id": "model", "result": {} })]);
+    let resume = resume_id(&mut state);
+    let state = opened(Some(&resume), None, &["other", "mine"], "other");
+    assert_eq!(DRIVER.phase(&state), Phase::Starting);
+    assert!(state["changes"][0].as_str().unwrap().contains("mine"));
+}
+
+#[test]
+fn a_model_picked_while_no_agent_ran_can_be_undone() {
+    let mut state = opened(None, None, &["other", "mine"], "mine");
+    let resume = resume_id(&mut state);
+    let mut state = opened(Some(&resume), Some("other"), &["other", "mine"], "mine");
+    read(&mut state, &[json!({ "id": "model", "result": {} })]);
+    let input = DRIVER.configure(&mut state, &choice(Some("other")), &choice(None));
+    assert!(input.contains("mine"), "{input}");
+
+    // With what Skipper 0.1.3 remembered, the current model can be one that was picked.
+    let mut state = opened(
+        Some("main free"),
+        Some("other"),
+        &["other", "mine"],
+        "other",
+    );
+    read(&mut state, &[json!({ "id": "model", "result": {} })]);
+    let input = DRIVER.configure(&mut state, &choice(Some("other")), &choice(None));
+    assert!(input.contains("no-usual-model"), "{input}");
+}
+
+#[test]
+fn a_conversation_is_asked_for_again_until_the_agent_knows_its_models() {
+    let mut state = DRIVER.begin(&Start::default()).state;
+    read(&mut state, &[greeting("2.7.0", true)]);
+    let not_yet = json!({ "id": "open", "error": {
+        "code": -32603,
+        "message": "Internal error: No models are available",
+        "data": { "errorName": "CatalogNotReady" },
+    }});
+    for _ in 0..5 {
+        let events = read(&mut state, std::slice::from_ref(&not_yet));
+        assert!(
+            matches!(&events[..], [AgentEvent::Send { input, .. }] if input.contains("session/new")),
+            "{events:?}"
+        );
+        assert_eq!(DRIVER.phase(&state), Phase::Starting);
+    }
+    let events = read(&mut state, &[not_yet]);
+    assert!(format!("{events:?}").contains("opencode auth login"));
+    assert_eq!(DRIVER.phase(&state), Phase::Broken);
+}
+
+#[test]
+fn free_online_models_are_off_unless_the_user_picked_one() {
+    let is_off = |project: bool, model: Option<&str>| {
+        let start = Start {
+            project: project.then(|| ProjectStart {
+                is_quick: true,
+                instructions: String::new(),
+                tools: ToolServer {
+                    file: String::new(),
+                    program: String::new(),
+                    arguments: Vec::new(),
+                    environment: Default::default(),
+                },
+            }),
+            settings: choice(model),
+            ..Start::default()
+        };
+        let launch = DRIVER.launch(&start);
+        launch
+            .environment
+            .contains_key("OPENCODE_DISABLE_FREE_MODELS")
+    };
+    assert!(is_off(true, None));
+    assert!(is_off(true, Some("anthropic/claude-haiku-5-5")));
+    assert!(!is_off(true, Some("opencode/big-pickle")));
+    // The list of models has them.
+    assert!(!is_off(false, None));
+}
+
+#[test]
+fn a_model_picked_during_a_turn_is_remembered_right_away() {
+    let mut state = opened(None, None, &["other", "mine"], "mine");
+    assert_eq!(resume_id(&mut state), "main");
+    DRIVER.configure(&mut state, &choice(None), &choice(Some("other")));
+    let events = read(&mut state, &[json!({ "id": "model", "result": {} })]);
+    let resume_id = "main usual:mine".to_owned();
+    assert_eq!(events, [AgentEvent::Conversation { resume_id }]);
+}
+
+#[test]
+fn a_usual_model_that_turns_out_wrong_is_forgotten_right_away() {
+    let mut state = opened(None, Some("other"), &["early", "other"], "early");
+    read(&mut state, &[json!({ "id": "model", "result": {} })]);
+    assert_eq!(resume_id(&mut state), "main usual:early");
+    let whole = changed(&["early", "other", "mine"], "other");
+    let events = read(&mut state, std::slice::from_ref(&whole));
+    let resume_id = "main usual:".to_owned();
+    assert_eq!(events, [AgentEvent::Conversation { resume_id }]);
+    assert_eq!(read(&mut state, &[whole]), []);
 }

@@ -38,6 +38,9 @@ pub(crate) const ANSWERED: &str = "answered:";
 pub(crate) const APPROVED: &str = "approved:";
 pub(crate) const INTERRUPTED: &str = "interrupted:";
 
+/// The chat should use the usual model again, but which one that is was not heard.
+pub(crate) const NO_USUAL_MODEL: &str = "no-usual-model";
+
 /// The effort that a model has if nobody picks one.
 pub(crate) const USUAL_EFFORT: &str = "default";
 
@@ -52,6 +55,23 @@ pub trait AcpAgent: Send + Sync {
 
     /// Why this version cannot be used, and what the user can do about it.
     fn objection(&self, _version: &str) -> Option<String> {
+        None
+    }
+
+    /// Whether it has to be started again before it can use this model. `started_with` is the
+    /// one that the user had picked when it was started.
+    fn needs_restart_for(&self, _model: &str, _started_with: Option<&str>) -> bool {
+        false
+    }
+
+    /// Whether it could not open a conversation because it does not know its models yet, or
+    /// has none.
+    fn has_no_models_yet(&self, _error: &Value) -> bool {
+        false
+    }
+
+    /// What the user can do about an error, if it does not say so.
+    fn advice(&self, _error: &Value) -> Option<&'static str> {
         None
     }
 
@@ -120,7 +140,7 @@ pub(crate) fn call(id: &str, method: &str, params: &Value) -> String {
     line(&json!({ "id": id, "method": method, "params": params }))
 }
 
-fn mark(id: &str) -> String {
+pub(crate) fn mark(id: &str) -> String {
     call(id, MARK, &json!({}))
 }
 
@@ -247,9 +267,10 @@ impl<A: AcpAgent> Driver for AcpDriver<A> {
             }
             None => "session/new",
         };
+        let open = call(OPEN, method, &open);
         Beginning {
-            state: State::new(start).save(),
-            input: Some(greeting() + &call(OPEN, method, &open)),
+            state: State::new(start, &open).save(),
+            input: Some(greeting() + &open),
         }
     }
 
