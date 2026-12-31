@@ -502,7 +502,10 @@ fn a_yes_counts_only_for_the_text_the_user_saw() {
     world.github(now(&[(1, "Fourth text"), (2, "Me too")]));
     let old = world.decision(DecisionKind::OutsideComment);
     let texts = |decision: &Decision| -> Vec<String> {
-        assert_eq!((&decision.quote, &decision.details), (&None, &None));
+        assert_eq!(decision.quote, None);
+        // For apps that do not know `quotes`.
+        let links = decision.details.as_ref().unwrap().lines();
+        assert_eq!(links.count(), decision.quotes.len());
         let quotes = decision.quotes.iter();
         quotes.map(|quote| quote.text.clone()).collect()
     };

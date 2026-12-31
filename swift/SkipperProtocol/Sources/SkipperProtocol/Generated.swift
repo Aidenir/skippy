@@ -2006,7 +2006,8 @@ public struct Decision: Codable, Sendable, Equatable {
 	/// What someone else wrote that this is about. Shown as their words, not Skipper's.
 	public let quote: Quote?
 	/// The words of several people, if the question is about all of them. `quote` is missing
-	/// then. Each must be shown with its author.
+	/// then. Each must be shown with its author. `details` only has links to them then, for
+	/// clients that do not know this list, and is not shown beside it.
 	public let quotes: [Quote]?
 	/// The first one is what Skipper suggests.
 	public let options: [QuestionOption]

@@ -13,10 +13,12 @@ struct DecisionCard: View {
             place
             RequestTitle(text: decision.text)
             if let quote = decision.quote { QuoteView(quote: quote) }
-            ForEach(Array((decision.quotes ?? []).enumerated()), id: \.offset) { _, quote in
+            let quotes = decision.quotes ?? []
+            ForEach(Array(quotes.enumerated()), id: \.offset) { _, quote in
                 QuoteView(quote: quote)
             }
-            if let details = decision.details { MarkdownView(text: details) }
+            // Beside quotes, it only repeats their links for older apps.
+            if quotes.isEmpty, let details = decision.details { MarkdownView(text: details) }
             ForEach(decision.options, id: \.id) { option in
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     let button = Button(option.label) { answer(option) }

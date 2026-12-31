@@ -501,6 +501,13 @@ impl Fixing<'_> {
                     outside.len()
                 )
             };
+            // For apps from before `quotes`, which would show nothing else.
+            let links = (outside.len() > 1).then(|| {
+                let links = outside.iter();
+                let links =
+                    links.map(|comment| format!("- {}: {}", code(&comment.author), comment.url));
+                links.collect::<Vec<_>>().join("\n")
+            });
             // Never only a link: what is there could be something else by then.
             let quotes = outside.iter().map(|comment| Quote {
                 author: comment.author.clone(),
@@ -511,7 +518,7 @@ impl Fixing<'_> {
             let decision_id = self.ask(
                 DecisionKind::OutsideComment,
                 text,
-                None,
+                links,
                 quotes.collect(),
                 [
                     (
