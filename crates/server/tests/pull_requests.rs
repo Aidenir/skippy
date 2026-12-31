@@ -612,6 +612,8 @@ async fn follows_and_merges_a_real_pull_request() {
     let variable = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
     let name = variable("SKIPPER_TEST_REPOSITORY");
     let branch = variable("SKIPPER_TEST_BRANCH");
+    // "command", "itself" once it is allowed, or "nobody" to merge it on GitHub by hand.
+    let merges = std::env::var("SKIPPER_TEST_MERGES").unwrap_or_else(|_| "command".into());
     let server = TestServer::start_with_real_github();
     let device = server.pair().await;
     if let Ok(account) = std::env::var("SKIPPER_TEST_ACCOUNT") {
@@ -634,6 +636,14 @@ async fn follows_and_merges_a_real_pull_request() {
     let CommandOutcome::TaskCreated(TaskCreated { task_id }) = client.command(create).await else {
         panic!("there is no task");
     };
+    if merges == "itself" {
+        let answer = Command::SetStandingAnswer(SetStandingAnswer {
+            action: AskedFirst::Merge,
+            place: AnswerPlace::Project(project.clone()),
+            allowed: true,
+        });
+        assert_eq!(client.command(answer).await, CommandOutcome::Done);
+    }
     let store = Store::open(&server.data_dir().join("skipper.db")).unwrap();
     let worktree = Worktree {
         setup: None,
@@ -662,12 +672,31 @@ async fn follows_and_merges_a_real_pull_request() {
         };
         let details = pull.details.as_ref();
         let seen = format!(
-            "{status:?}, {:?}, blockers {:?}, merge {:?}, problem {:?}",
+            "{status:?}, {:?} {:?}, blockers {:?}, merge {:?}, problem {:?}, outside {:?}",
+            details.map(|details| details.commit.get(..7)),
             details.map(|details| details.state),
             details.map(|details| &details.blockers),
             pull.merge,
             pull.problem,
+            pull.outside_merge,
         );
+        if details.is_some() && last.is_empty() {
+            let place = ChangesPlace::PullRequest(pull.id.clone());
+            let list = Query::ChangedFiles(ChangedFilesQuery {
+                place: place.clone(),
+            });
+            let QueryOutcome::ChangedFiles(found) = client.query(list).await else {
+                panic!("no changes");
+            };
+            for file in found.files {
+                let path = file.path;
+                let one = Query::FileChange(FileChangeQuery {
+                    place: place.clone(),
+                    path: path.clone(),
+                });
+                println!("{path}: {:?}", client.query(one).await);
+            }
+        }
         if seen != last {
             println!("{:4} s: {seen}", start.elapsed().as_secs());
             last = seen;
@@ -676,6 +705,7 @@ async fn follows_and_merges_a_real_pull_request() {
             && details.blockers.is_empty()
             && details.state == PullRequestState::Open
             && !asked
+            && merges == "command"
         {
             asked = true;
             let merge = Command::MergePullRequest(MergePullRequest {
@@ -687,6 +717,12 @@ async fn follows_and_merges_a_real_pull_request() {
         }
     }
     println!("{:4} s: the task is done", start.elapsed().as_secs());
+    for pull in client.app.pull_requests.values() {
+        println!("merged outside Skipper: {:?}", pull.outside_merge);
+    }
+    for repository in client.app.repositories.values() {
+        println!("main branch: {:?}", repository.main_branch);
+    }
 }
 
 #[tokio::test]
