@@ -95,6 +95,7 @@ async fn titles_come_before_messages() {
         agent_id: AgentId("fake".into()),
         ticket_id: None,
         repository_folders: vec![],
+        start_folder: None,
     });
     let CommandOutcome::ProjectCreated(project) = client.command(create).await else {
         panic!("no project");

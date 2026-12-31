@@ -70,6 +70,7 @@ async fn begin() -> (World, ProjectId) {
         agent_id: AgentId("claude".into()),
         ticket_id: Some(TicketId("ONE-1".into())),
         repository_folders: vec![folder.to_string_lossy().into_owned()],
+        start_folder: None,
     };
     let CommandOutcome::ProjectCreated(created) =
         client.command(Command::CreateProject(create)).await

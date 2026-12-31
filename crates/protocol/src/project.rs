@@ -15,6 +15,8 @@ pub struct Project {
     /// The agent that new tasks get.
     pub agent_id: AgentId,
     pub repository_ids: Vec<RepositoryId>,
+    /// The folder on the server that the user started it in.
+    pub start_folder: Option<String>,
     /// The ticket the project was started from.
     pub ticket_id: Option<TicketId>,
     pub pinned: bool,

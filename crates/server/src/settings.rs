@@ -1,7 +1,5 @@
 //! What the user chose for this server.
 
-use std::path::Path;
-
 use anyhow::Result;
 use skipper_protocol::{
     AgentId, Change, ChatSettings, CommandOutcome, EditSettings, FailureReason, ServerSettings,
@@ -9,9 +7,17 @@ use skipper_protocol::{
 
 use crate::chats::{failed, not_yet};
 use crate::driver::Drivers;
-use crate::folders::expand;
+use crate::folders::is_folder;
 use crate::projects::no_agent;
+use crate::start_folders::clean;
 use crate::store::{Tx, to_json};
+
+pub(crate) fn no_folder() -> CommandOutcome {
+    failed(
+        FailureReason::Invalid,
+        "That folder does not exist on the server.",
+    )
+}
 
 /// Why an agent cannot work with these settings.
 pub(crate) fn check(
@@ -50,7 +56,14 @@ impl Tx<'_> {
 
     pub fn settings(&self) -> Result<ServerSettings> {
         let saved = self.one("SELECT value FROM meta WHERE key = 'settings'", [])?;
-        Ok(saved.unwrap_or_default())
+        let mut settings: ServerSettings = saved.unwrap_or_default();
+        // Servers used to know only one.
+        if let Some(folder) = &settings.start_folder
+            && !settings.start_folders.contains(folder)
+        {
+            settings.start_folders.insert(0, folder.clone());
+        }
+        Ok(settings)
     }
 
     pub(crate) fn edit_settings(
@@ -59,16 +72,29 @@ impl Tx<'_> {
         drivers: &Drivers,
     ) -> Result<CommandOutcome> {
         let mut settings = self.settings()?;
-        if let Some(folder) = &command.start_folder {
-            let folder = expand(folder);
-            let path = Path::new(&folder);
-            if !path.is_absolute() || !path.is_dir() {
-                return Ok(failed(
-                    FailureReason::Invalid,
-                    "That folder does not exist on the server.",
-                ));
+        if let Some(folder) = &command.remove_start_folder {
+            let all = &mut settings.start_folders;
+            all.retain(|known| known != folder);
+            if settings.start_folder.as_ref() == Some(folder) {
+                settings.start_folder = all.first().cloned();
             }
-            settings.start_folder = Some(folder);
+        }
+        for (folder, is_first) in [
+            (&command.add_start_folder, false),
+            (&command.start_folder, true),
+        ] {
+            let Some(folder) = folder.as_deref().map(clean) else {
+                continue;
+            };
+            if !is_folder(&folder) {
+                return Ok(no_folder());
+            }
+            if !settings.start_folders.contains(&folder) {
+                settings.start_folders.push(folder.clone());
+            }
+            if is_first || settings.start_folder.is_none() {
+                settings.start_folder = Some(folder);
+            }
         }
         if let Some(defaults) = &command.agent_defaults {
             if let Some(refusal) = check(&defaults.settings, &defaults.agent_id, drivers) {

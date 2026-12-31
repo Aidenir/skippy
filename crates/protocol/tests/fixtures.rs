@@ -199,6 +199,7 @@ fn project() -> Project {
         chat_id: chat_id(),
         agent_id: AgentId("fake".into()),
         repository_ids: vec![repository_id()],
+        start_folder: Some("/work".into()),
         ticket_id: Some(TicketId("ticket-1".into())),
         pinned: true,
         archived: false,
@@ -532,6 +533,7 @@ fn project_changes() -> Vec<Change> {
         }),
         Change::Settings(ServerSettings {
             start_folder: Some("/work".into()),
+            start_folders: vec!["/work".into(), "/home/me/tool".into()],
             default_agent_id: Some(AgentId("fake".into())),
             agent_defaults: vec![AgentDefaults {
                 agent_id: AgentId("fake".into()),
@@ -784,6 +786,8 @@ fn client_messages() {
         }),
         Command::EditSettings(EditSettings {
             start_folder: Some("~/code".into()),
+            add_start_folder: Some("~/code/acme".into()),
+            remove_start_folder: Some("/work/old".into()),
             default_agent_id: None,
             agent_defaults: Some(AgentDefaults {
                 agent_id: AgentId("fake".into()),
@@ -874,6 +878,7 @@ fn client_messages() {
             agent_id: AgentId("fake".into()),
             ticket_id: Some(TicketId("ticket-1".into())),
             repository_folders: vec!["/work/website".into()],
+            start_folder: Some("~/code/acme".into()),
         }),
         Command::EditProject(EditProject {
             project_id: project_id(),

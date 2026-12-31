@@ -614,12 +614,14 @@ async fn bad_commands_change_nothing() {
             agent_id: agent(),
             ticket_id: None,
             repository_folders: vec![folder.clone()],
+            start_folder: None,
         }),
         Command::CreateProject(CreateProject {
             title: None,
             agent_id: AgentId("nobody".into()),
             ticket_id: None,
             repository_folders: vec![],
+            start_folder: None,
         }),
         Command::AddRepository(AddRepository {
             project_id: set.project.clone(),
@@ -1381,6 +1383,106 @@ async fn a_no_to_another_repository_holds_until_it_is_allowed() {
     let api = repositories.find(|one| one.folder == folder).unwrap();
     // Trust is another question, which the permission does not answer.
     assert_eq!(api.trust, RepositoryTrust::Undecided);
+}
+
+/// Starts a project in a folder, without any repositories.
+async fn begin_in(set: &mut Setting, folder: &str) -> CommandOutcome {
+    let create = CreateProject {
+        title: None,
+        agent_id: AgentId("fake".into()),
+        ticket_id: None,
+        repository_folders: vec![],
+        start_folder: Some(folder.into()),
+    };
+    let outcome = set.client.command(Command::CreateProject(create)).await;
+    if let CommandOutcome::ProjectCreated(created) = &outcome {
+        set.project = created.project_id.clone();
+        set.chat = created.chat_id.clone();
+    }
+    outcome
+}
+
+#[tokio::test]
+async fn a_project_gets_the_repositories_of_its_start_folder_as_it_needs_them() {
+    let mut set = begin(&[]).await;
+    let missing = begin_in(&mut set, "/does/not/exist").await;
+    assert!(matches!(missing, CommandOutcome::Failed(_)));
+    let acme = Path::new(&set.server.folder()).join("acme");
+    std::fs::create_dir(&acme).unwrap();
+    for name in ["api", "web"] {
+        repository(&acme, name);
+    }
+    let acme = acme.canonicalize().unwrap();
+    begin_in(&mut set, &format!("{}/", acme.display())).await;
+    let start_folder = |set: &Setting| set.client.app.projects[&set.project].start_folder.clone();
+    assert_eq!(start_folder(&set), Some(acme.display().to_string()));
+    assert!(set.client.app.repositories.is_empty());
+
+    let (_, chat) = set.worked_on("Add a form").await;
+    let key = set.key(&chat);
+    let ask = |name: &str| json!({ "folder": acme.join(name), "reason": "" });
+    // The first time, the user has to say that they trust it.
+    let told = set.tool(&key, "add_repository", ask("api")).await;
+    assert!(told.text.contains("asked the user"), "{}", told.text);
+    decide(&mut set, "yes").await;
+
+    // The next project in the folder just gets it, but nothing from elsewhere.
+    begin_in(&mut set, &acme.to_string_lossy()).await;
+    let (_, chat) = set.worked_on("Add a page").await;
+    let key = set.key(&chat);
+    let told = set.tool(&key, "add_repository", ask("api")).await;
+    assert!(told.text.starts_with("Added."), "{}", told.text);
+
+    // Taken out by the user, it needs a yes again.
+    let folder = acme.join("api").to_string_lossy().into_owned();
+    let mut all = set.client.app.repositories.values();
+    let api = all.find(|one| one.folder == folder).unwrap().id.clone();
+    let remove = RemoveRepository {
+        project_id: set.project.clone(),
+        repository_id: api,
+    };
+    set.client.command(Command::RemoveRepository(remove)).await;
+    let told = set.tool(&key, "add_repository", ask("api")).await;
+    assert!(told.text.contains("asked the user"), "{}", told.text);
+
+    // So it does when the user wants to be asked.
+    begin_in(&mut set, &acme.to_string_lossy()).await;
+    let (_, chat) = set.worked_on("Add a menu").await;
+    let key = set.key(&chat);
+    let refuse = SetStandingAnswer {
+        action: AskedFirst::WiderScope,
+        place: AnswerPlace::Project(set.project.clone()),
+        allowed: false,
+    };
+    set.client.command(Command::SetStandingAnswer(refuse)).await;
+    let told = set.tool(&key, "add_repository", ask("api")).await;
+    assert!(told.text.contains("asked the user"), "{}", told.text);
+
+    let elsewhere = repository(Path::new(&set.server.folder()), "elsewhere");
+    let add = AddRepository {
+        project_id: set.project.clone(),
+        folder: elsewhere.to_string_lossy().into_owned(),
+    };
+    set.client.command(Command::AddRepository(add)).await;
+    set.trust(true).await;
+    begin_in(&mut set, &acme.to_string_lossy()).await;
+    let (_, chat) = set.worked_on("Add a list").await;
+    let key = set.key(&chat);
+    std::os::unix::fs::symlink(&elsewhere, acme.join("link")).unwrap();
+    let told = set.tool(&key, "add_repository", ask("link")).await;
+    assert!(told.text.contains("asked the user"), "{}", told.text);
+}
+
+#[tokio::test]
+async fn a_project_uses_the_repository_it_starts_in() {
+    let mut set = begin(&[]).await;
+    let folder = repository(Path::new(&set.server.folder()), "website");
+    begin_in(&mut set, &folder.to_string_lossy()).await;
+    set.client.until(|app| app.repositories.len() == 1).await;
+    let repository = only(&set.client.app.repositories);
+    let project = &set.client.app.projects[&set.project];
+    assert_eq!(project.repository_ids, [repository.id]);
+    assert_eq!(repository.trust, RepositoryTrust::Undecided);
 }
 
 #[tokio::test]
