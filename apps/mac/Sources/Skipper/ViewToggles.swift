@@ -36,7 +36,6 @@ extension AppModel {
         if showsTasks {
             _ = goToWorkChat()
         } else if let project = currentProject {
-            chatBeforeTasks = chat?.id
             destination = .tasks(project.id)
         }
     }
@@ -44,7 +43,23 @@ extension AppModel {
     func toggleFiles() {
         let isOpen = showsFiles
         guard let chat = goToWorkChat() else { return }
-        if isOpen { close(.files, in: chat) } else { show(.files, in: chat) }
+        if isOpen {
+            layoutsBeforeHiding[chat.id, default: [:]][.toggleFiles] = layout(of: chat)
+            close(.files, in: chat)
+        } else {
+            putBack(.toggleFiles, in: chat) { $0 == .files }
+            show(.files, in: chat)
+        }
+    }
+
+    /// Only when nothing else in the layout has changed since.
+    private func putBack(
+        _ action: AppAction, in chat: Chat, _ isHidden: (PanelContent) -> Bool
+    ) {
+        guard let before = layoutsBeforeHiding[chat.id]?.removeValue(forKey: action),
+            before.keeping({ !isHidden($0) }) == layout(of: chat)
+        else { return }
+        preferences.setLayout(before, for: chat.id)
     }
 
     /// Hiding leaves what runs in the terminals alone. The next click brings them back.
@@ -53,14 +68,20 @@ extension AppModel {
         guard let chat = goToWorkChat() else { return }
         let layout = layout(of: chat)
         if isOpen {
+            layoutsBeforeHiding[chat.id, default: [:]][.toggleTerminals] = layout
             preferences.setLayout(layout.keeping { !$0.isTerminal }, for: chat.id)
         } else if let behind = layout.contents.last(where: \.isTerminal) {
             show(behind, in: chat)
         } else {
             let hidden = hiddenTerminals(of: chat)
             if hidden.isEmpty { return openTerminal(beside: chat) }
-            for terminal in hidden { show(.terminal(terminal.id), in: chat) }
-            newTerminal = hidden.last?.id
+            putBack(.toggleTerminals, in: chat, \.isTerminal)
+            // Adds those that were not there before, and keeps the tabs that were in front.
+            let known = self.layout(of: chat).contents
+            for terminal in hidden where !known.contains(.terminal(terminal.id)) {
+                show(.terminal(terminal.id), in: chat)
+            }
+            newTerminal = self.layout(of: chat).frontTerminal
         }
     }
 

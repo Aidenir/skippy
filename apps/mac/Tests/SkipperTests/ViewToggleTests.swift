@@ -33,6 +33,11 @@ import Testing
             AppAction.toggleTasks.run(in: model)
             #expect(model.destination == .chat(id))
         }
+        // Also when something else than the button opened the list.
+        model.destination = .chat(project.chatId)
+        model.destination = .tasks(project.id)
+        AppAction.toggleTasks.run(in: model)
+        #expect(model.destination == .chat(project.chatId))
     }
 
     @Test func everyButtonWorksBesideTheTasks() async throws {
@@ -59,13 +64,16 @@ import Testing
         AppAction.toggleTerminals.run(in: model)
         try await wait { model.showsTerminals }
         let chat = try #require(model.session?.overview.chats[project.chatId])
-        let open = model.layout(of: chat).contents.filter(\.isTerminal)
+        let terminal = try #require(model.layout(of: chat).contents.first(where: \.isTerminal))
+        // The user moved it, and that place has to survive.
+        let moved = try #require(model.layout(of: chat).moving(terminal, toward: .up))
+        model.preferences.setLayout(moved, for: chat.id)
 
         AppAction.toggleTerminals.run(in: model)
         #expect(!model.showsTerminals)
         #expect(!model.hiddenTerminals(of: chat).isEmpty)
         AppAction.toggleTerminals.run(in: model)
-        #expect(model.layout(of: chat).contents.filter(\.isTerminal) == open)
+        #expect(model.layout(of: chat) == moved)
     }
 
     @Test func detailsCanBeAskedForInAChatWithNothingInThem() async throws {

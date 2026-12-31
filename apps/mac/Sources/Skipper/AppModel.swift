@@ -81,7 +81,9 @@ final class AppModel {
     /// The last chat that drew its details, told by its view.
     var detailsOnScreen: ChatId?
     /// Where the user came from when the task list opened.
-    @ObservationIgnored var chatBeforeTasks: ChatId?
+    @ObservationIgnored private(set) var chatBeforeTasks: ChatId?
+    /// The layouts that files and terminals were hidden from, to put them back in their places.
+    @ObservationIgnored var layoutsBeforeHiding: [ChatId: [AppAction: PanelNode]] = [:]
     var drafts: [ChatId: Draft] = [:]
     /// Takes the keyboard as soon as it is on screen.
     var newTerminal: TerminalId?
@@ -109,6 +111,7 @@ final class AppModel {
         get { selectedServerId.flatMap { destinations[$0] } ?? firstChat }
         set {
             guard let selectedServerId else { return }
+            if case .tasks = newValue, !showsTasks { chatBeforeTasks = chat?.id }
             destinations[selectedServerId] = newValue
         }
     }
