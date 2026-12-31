@@ -27,8 +27,16 @@ jobs:
           persist-credentials: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         # It hung until the end of the job once.
-        timeout-minutes: 3
+        timeout-minutes: 4
         continue-on-error: true
+        with:
+          # Maven Central turns away runners that download everything each time.
+          cache-directories: |
+            ~/.gradle/caches/modules-2
+            ~/.gradle/wrapper
+            ~/.m2/repository
+          key: ${{ hashFiles('apps/android/**/*.gradle.kts') }}
+          cache-on-failure: true
       - run: cargo build --locked
       - name: Compile
         working-directory: apps/android
