@@ -1,9 +1,9 @@
 package skipper.app.ui
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -84,7 +84,7 @@ fun NewWorkPage(startsWithProject: Boolean) {
             }
             if (isProject) RepositoryPicker(folders, isExtra = startFolder != null) { folders = it }
             GroupTitle("Agent")
-            Row(inset.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+            FlowRow(inset, Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
                 for (agent in here.state.agents) {
                     Chip(agent.name, agent.id == agentId, palette.agent(agent.id)) { chosenAgent = agent.id }
                 }
