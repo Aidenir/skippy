@@ -157,7 +157,7 @@ Merging, starting related tickets and a few other things wait for the user, unti
 
 The second model can be wrong too, for example about text that the user pasted into their message. That is why every answer is shown.
 
-Tickets, terminals, automatic fixes, switching agents and search are still being built. Their commands fail with `unsupported`.
+Tickets, terminals, switching agents and search are still being built. Their commands fail with `unsupported`.
 
 ## Pull requests
 
@@ -193,6 +193,17 @@ To see what Skipper makes of a real one:
 ```sh
 cargo run -p skipper-server --example follow-pull-request -- OWNER/NAME NUMBER
 ```
+
+### Automatic fixes
+
+`fixes.rs` looks at each open pull request of a task, and gives its problems to the task's agent. It works out what to do from the database alone, and saves a message together with the note that it was sent. So a killed server neither forgets an attempt nor makes it twice.
+
+- **Failing checks** go to the agent once no check is running any more, and only while its chat is quiet. After three attempts, or one that pushed nothing, Skipper asks. The count starts again when every check that had failed has passed.
+- **Review comments** go to the agent once, if their author can push to the repository. About all others, bots included, Skipper asks first. The agent does not answer reviewers unless the user has allowed it.
+- **Conflicts** are only solved when the user says so.
+- **When the plan is used up,** nothing new starts.
+
+A project can switch this off with `automaticFixes`.
 
 ## Data
 

@@ -263,7 +263,11 @@ impl Tx<'_> {
         }
         let chats = self.task_chats(&task.id)?;
         let is = |status| chats.iter().any(|chat| chat.status == status);
-        if is(ChatStatus::NeedsYou) || is(ChatStatus::Failed) {
+        let is_asked = self.exists(
+            "SELECT 1 FROM decisions WHERE task_id = ?1 AND open",
+            [&task.id.0],
+        )?;
+        if is_asked || is(ChatStatus::NeedsYou) || is(ChatStatus::Failed) {
             return Ok(TaskStatus::NeedsYou);
         }
         if is(ChatStatus::Working) {

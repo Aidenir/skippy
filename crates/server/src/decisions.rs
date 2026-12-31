@@ -7,7 +7,7 @@ use skipper_protocol::{
     DecisionState, FailureReason,
 };
 
-use crate::chats::{Affected, failed, not_yet};
+use crate::chats::{Affected, failed};
 use crate::driver::Drivers;
 use crate::paths::DataDir;
 use crate::store::{Tx, to_json};
@@ -37,7 +37,22 @@ impl Tx<'_> {
                 to_json(decision)?
             ],
         )?;
-        self.append(&Change::Decision(decision.clone()), None)
+        self.append(&Change::Decision(decision.clone()), None)?;
+        match &decision.task_id {
+            Some(task) => self.refresh_task(task),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) fn withdraw_decision(&self, id: &DecisionId) -> Result<()> {
+        let Some(mut decision) = self.decision(id)? else {
+            return Ok(());
+        };
+        if decision.state == DecisionState::Open {
+            decision.state = DecisionState::Withdrawn;
+            self.put_decision(&decision)?;
+        }
+        Ok(())
     }
 
     pub(crate) fn answer_decision(
@@ -47,7 +62,7 @@ impl Tx<'_> {
         dir: &DataDir,
     ) -> Result<(CommandOutcome, Affected)> {
         let fail = |reason, message| Ok((failed(reason, message), Vec::new()));
-        let Some(decision) = self.decision(&command.decision_id)? else {
+        let Some(mut decision) = self.decision(&command.decision_id)? else {
             return fail(FailureReason::NotFound, "That question does not exist.");
         };
         if decision.state != DecisionState::Open {
@@ -57,18 +72,17 @@ impl Tx<'_> {
         if !decision.options.iter().any(|it| it.id == *option) {
             return fail(FailureReason::Invalid, "That is not one of the answers.");
         }
-        match decision.kind {
-            DecisionKind::PlanLimit => self.answer_plan_limit(&decision, option, drivers, dir),
-            _ if self.answer_about_claim(&decision.id, option)? => {
-                self.put_decision(&Decision {
-                    state: DecisionState::Answered(DecisionAnswer {
-                        option_id: option.clone(),
-                    }),
-                    ..decision
-                })?;
-                Ok((CommandOutcome::Done, Vec::new()))
-            }
-            _ => Ok((not_yet(), Vec::new())),
+        if decision.kind == DecisionKind::PlanLimit {
+            return self.answer_plan_limit(&decision, option, drivers, dir);
         }
+        decision.state = DecisionState::Answered(DecisionAnswer {
+            option_id: option.clone(),
+        });
+        self.put_decision(&decision)?;
+        if self.answer_about_claim(&decision.id, option)? {
+            return Ok((CommandOutcome::Done, Vec::new()));
+        }
+        let affected = self.answer_about_fix(&decision, option)?;
+        Ok((CommandOutcome::Done, affected.unwrap_or_default()))
     }
 }
