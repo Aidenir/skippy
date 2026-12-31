@@ -20,6 +20,7 @@ getrandom = "0.4"
 ignore = "0.4.35"
 nix = { version = "0.31", features = ["hostname", "process", "signal", "user"] }
 p256 = { version = "0.14", features = ["ecdsa"] }
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "system-proxy"] }
 rpassword = "8"

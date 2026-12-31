@@ -48,6 +48,18 @@ Open the link on the Mac within five minutes. For another device, or if it took 
 ~/.skipper/current/skipper-server pair
 ```
 
+### An Android phone
+
+The phone needs Tailscale too, signed in to the same account. Show a code on the server and scan it in the app:
+
+```sh
+~/.skipper/current/skipper-server pair --qr
+```
+
+The code has the address that the server listened on first. If that is `127.0.0.1`, add `--address "$(tailscale ip -4):7420"`.
+
+The app stays connected in the background to tell when an agent needs you, without any service on the internet in between. Android can still cut that off while the phone sleeps, so the app's settings offer to allow it.
+
 ## Later
 
 ```sh

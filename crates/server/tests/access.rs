@@ -193,6 +193,22 @@ async fn a_pairing_code_works_once() {
 }
 
 #[tokio::test]
+async fn a_pairing_link_can_be_shown_as_a_code() {
+    let server = TestServer::start(10);
+    server.link().await;
+    let shown = server.command_line(&["pair", "--qr"]).unwrap();
+    let (code, link) = shown.rsplit_once('\n').unwrap();
+    assert!(link.starts_with("skipper://pair?"));
+    // A camera needs every line to be as wide as the others.
+    let widths: Vec<_> = code
+        .trim_end()
+        .lines()
+        .map(|line| line.chars().count())
+        .collect();
+    assert!(widths.len() > 20 && widths.iter().all(|width| *width == widths[0]));
+}
+
+#[tokio::test]
 async fn removing_a_device_cuts_it_off_at_once() {
     let server = TestServer::start(10);
     let first = server.pair().await;
