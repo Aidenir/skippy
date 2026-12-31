@@ -64,7 +64,8 @@ import Testing
         AppAction.toggleTerminals.run(in: model)
         try await wait { model.showsTerminals }
         let chat = try #require(model.session?.overview.chats[project.chatId])
-        let terminal = try #require(model.layout(of: chat).contents.first(where: \.isTerminal))
+        let terminals = model.layout(of: chat).contents.filter(\.isTerminal)
+        let terminal = try #require(terminals.first)
         // The user moved it, and that place has to survive.
         let moved = try #require(model.layout(of: chat).moving(terminal, toward: .up))
         model.preferences.setLayout(moved, for: chat.id)
