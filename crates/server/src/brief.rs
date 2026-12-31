@@ -36,7 +36,7 @@ fn name(agent: &AgentId) -> String {
 }
 
 /// Leaves out the middle of a long text.
-fn shorten(text: &str, limit: usize) -> String {
+pub(crate) fn shorten(text: &str, limit: usize) -> String {
     let text = text.trim();
     let length = text.chars().count();
     if length <= limit {

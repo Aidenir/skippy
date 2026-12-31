@@ -181,10 +181,11 @@ impl Tx<'_> {
         Ok(Some(found))
     }
 
+    /// A file that is passed on to another chat stays with the message it came with.
     pub(crate) fn attach(&self, item: &ItemId, attachments: &[Attachment]) -> Result<()> {
         for attachment in attachments {
             self.run(
-                "UPDATE attachments SET item_id = ?2 WHERE id = ?1",
+                "UPDATE attachments SET item_id = ?2 WHERE id = ?1 AND item_id IS NULL",
                 [&attachment.id.0, &item.0],
             )?;
         }

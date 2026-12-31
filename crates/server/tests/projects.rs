@@ -439,6 +439,8 @@ async fn a_key_only_opens_its_own_project() {
     assert_eq!(list.text, "There are no tasks yet.");
     for (tool, arguments) in [
         ("start_task", json!({ "task": task.0 })),
+        ("message_task", json!({ "task": task.0, "text": "x" })),
+        ("read_task", json!({ "task": task.0 })),
         (
             "create_task",
             json!({ "title": "x", "description": "", "parent": task.0 }),
@@ -690,6 +692,13 @@ async fn what_the_user_allows_is_remembered() {
         .await;
     let answer = set.client.app.standing_answers[0].clone();
     assert_eq!(answer.place, AnswerPlace::Project(set.project.clone()));
+    // Both names mean the same place.
+    for place in ["trip", "project"] {
+        let mut same = merging(true, WORDS);
+        same["where"] = place.into();
+        let told = set.tool(&key, set_answer, same).await;
+        assert!(!told.is_error, "{}", told.text);
+    }
     assert_eq!(answer.words.as_ref().unwrap().text, WORDS);
     let noted = |item: &Item| {
         item.chat_id == chat
@@ -847,7 +856,7 @@ async fn an_unclear_permission_becomes_a_question() {
     let decision = only(&set.client.app.decisions);
     assert_eq!(
         decision.text,
-        "Stop asking you before merging pull requests that are ready, in this project?"
+        "Stop asking you before merging pull requests that are ready, in this trip?"
     );
     let answer = |option: &str| {
         Command::AnswerDecision(AnswerDecision {
@@ -958,7 +967,7 @@ async fn what_is_allowed_for_good_needs_no_question() {
     set.client.say(&chat, "push").await;
     set.client.until(|app| app.open_request().is_some()).await;
     let lasting = options(&set.client.app)[2].clone();
-    assert_eq!(lasting.label, "Allow from now on in this project");
+    assert_eq!(lasting.label, "Allow from now on in this trip");
     let from_now_on = Answer::Permission(PermissionAnswer {
         option_id: lasting.id,
         note: None,
@@ -1619,4 +1628,101 @@ async fn going_past_the_limit_counts_only_where_it_is_allowed() {
         })
         .await;
     assert!(waits(set.tool(&other_key, "create_task", new("H")).await));
+}
+
+fn passed_on(client: &Client, chat: &ChatId) -> Vec<UserMessage> {
+    let items = client.app.items.values();
+    let mut items: Vec<_> = items.filter(|item| item.chat_id == *chat).collect();
+    items.sort_by_key(|item| item.position);
+    let messages = items.into_iter().filter_map(|item| match &item.content {
+        ItemContent::UserMessage(message) if message.text.starts_with("From the trip's") => {
+            Some(message.clone())
+        }
+        _ => None,
+    });
+    messages.collect()
+}
+
+#[tokio::test]
+async fn the_project_chat_passes_work_on_to_tasks() {
+    let mut set = begin(&[]).await;
+    let project_chat = set.chat.clone();
+    let picture = Attachment {
+        id: AttachmentId("0b0e5a3c-6d0f-4c55-9c8e-1f2a3b4c5d6e".into()),
+        name: "broken.png".into(),
+        mime_type: "image/png".into(),
+        size_bytes: 1,
+    };
+    let upload = Command::UploadAttachment(UploadAttachment {
+        attachment: picture.clone(),
+        offset: 0,
+        data: "eA==".into(),
+    });
+    assert_eq!(set.client.command(upload).await, CommandOutcome::Done);
+    let send = Command::SendMessage(SendMessage {
+        chat_id: project_chat.clone(),
+        text: "The form looks like this".into(),
+        attachments: vec![picture.id.clone()],
+    });
+    set.client.command(send).await;
+    set.client.until_idle(&project_chat).await;
+    let key = set.key(&project_chat);
+
+    // One that is finished goes on, with the file, and the user sees that it does.
+    let (task, chat) = set.worked_on("Fix the form").await;
+    set.close(&task, Some(TaskClosure::Done)).await;
+    let message = json!({ "task": task.0, "text": "Also on phones", "files": ["broken.png"] });
+    let told = set.tool(&key, "message_task", message).await;
+    assert!(told.text.contains("works on it again"), "{}", told.text);
+    set.client
+        .until(|app| {
+            let answered = app.turns.values().filter(|turn| turn.chat_id == chat);
+            answered.count() == 2 && app.tasks[&task].status == TaskStatus::Paused
+        })
+        .await;
+    assert_eq!(set.client.app.tasks[&task].closed, None);
+    assert!(!set.client.app.chats[&chat].archived);
+    let passed = passed_on(&set.client, &chat);
+    assert_eq!(passed.len(), 1);
+    assert!(passed[0].text.contains("Also on phones"));
+    assert!(passed[0].text.contains("create_worktree"));
+    assert_eq!(passed[0].sender, Sender::Skipper);
+    assert_eq!(passed[0].attachments, std::slice::from_ref(&picture));
+    let read = set.tool(&key, "read_task", json!({ "task": task.0 })).await;
+    assert!(read.text.contains("Also on phones"), "{}", read.text);
+
+    // One that nobody works on starts with it.
+    let unstarted = set.add_task("Write the manual").await;
+    let message = json!({ "task": unstarted.0, "text": "In Swedish", "files": ["broken.png"] });
+    let told = set.tool(&key, "message_task", message).await;
+    assert!(told.text.contains("has started"), "{}", told.text);
+    set.client
+        .until(|app| app.tasks[&unstarted].status == TaskStatus::Paused)
+        .await;
+    let description = &set.client.app.tasks[&unstarted].description;
+    assert_eq!(description, "What to do\n\nIn Swedish");
+    let first = set.client.app.items.values().find_map(|item| {
+        let theirs = set.client.app.chats[&item.chat_id].task_id.as_ref() == Some(&unstarted);
+        match &item.content {
+            ItemContent::UserMessage(message) if theirs => Some(message.clone()),
+            _ => None,
+        }
+    });
+    let first = first.unwrap();
+    assert!(first.text.contains("In Swedish"));
+    assert_eq!(first.attachments, [picture]);
+
+    // Nothing is made or sent when a file is not there, the user stopped the task, or
+    // another task asks.
+    let count = set.client.app.tasks.len();
+    let new = json!({ "title": "x", "description": "x", "files": ["other.png"] });
+    assert!(set.tool(&key, "create_task", new).await.is_error);
+    assert_eq!(set.client.app.tasks.len(), count);
+    let message = json!({ "task": task.0, "text": "More" });
+    let from_task = set.key(&chat);
+    let refused = set.tool(&from_task, "message_task", message.clone()).await;
+    assert!(refused.is_error);
+    set.close(&task, Some(TaskClosure::Canceled)).await;
+    assert!(set.tool(&key, "message_task", message).await.is_error);
+    assert_eq!(passed_on(&set.client, &chat).len(), 1);
 }

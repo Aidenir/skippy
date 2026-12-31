@@ -21,7 +21,7 @@ use crate::start_folders::clean;
 use crate::store::{Tx, new_id, to_json};
 
 pub(crate) fn no_project() -> CommandOutcome {
-    failed(FailureReason::NotFound, "That project does not exist.")
+    failed(FailureReason::NotFound, "That trip does not exist.")
 }
 
 fn no_repository() -> CommandOutcome {

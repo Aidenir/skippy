@@ -185,7 +185,7 @@ impl Tx<'_> {
         self.add_user_message(
             chat.clone(),
             &self.assignment(&task)?,
-            Vec::new(),
+            self.task_files(&task.id)?,
             Sender::Skipper,
         )?;
         self.stop_waiting(&task.id)?;

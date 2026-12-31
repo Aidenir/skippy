@@ -244,7 +244,7 @@ impl Tx<'_> {
             let Some(task) = task else {
                 return Ok(failed(
                     FailureReason::NotFound,
-                    "That task does not exist in the project.",
+                    "That task does not exist in the trip.",
                 ));
             };
             let path = dir.task(&task.project_id, &task.id);
@@ -253,7 +253,7 @@ impl Tx<'_> {
         } else if create.project_id.is_some() {
             return Ok(failed(
                 FailureReason::Invalid,
-                "A project has one chat of its own. Other chats belong to a task.",
+                "A trip has one chat of its own. Other chats belong to a task.",
             ));
         } else if let Some(given) = &create.folder {
             folder = clean(given);
