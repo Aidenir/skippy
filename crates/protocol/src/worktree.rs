@@ -59,6 +59,9 @@ pub enum WorktreeState {
 pub struct KeptWorktree {
     /// What is not pushed, in words for the user.
     pub message: String,
+    /// Stands for exactly what would get lost, for `RemoveWorktree.discard`. Missing if the
+    /// worktree cannot be removed that way.
+    pub snapshot: Option<String>,
 }
 
 #[typeshare]

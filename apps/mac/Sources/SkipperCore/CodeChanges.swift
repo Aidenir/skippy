@@ -44,6 +44,17 @@ public struct DiffLine: Identifiable, Equatable, Sendable {
     public let oldNumber: Int?
     public let newNumber: Int?
 
+    public init(
+        id: Int, hunk: Int, kind: LineKind, text: String, oldNumber: Int?, newNumber: Int?
+    ) {
+        self.id = id
+        self.hunk = hunk
+        self.kind = kind
+        self.text = text
+        self.oldNumber = oldNumber
+        self.newNumber = newNumber
+    }
+
     /// Changes above it do not make it another line, but other numbers do.
     fileprivate func isSame(as other: DiffLine) -> Bool {
         kind == other.kind && text == other.text && oldNumber == other.oldNumber
@@ -156,6 +167,8 @@ public final class CodeChanges {
     public private(set) var comments: [LineComment] = []
     /// The one that is being written.
     public var draft: LineComment?
+    /// The comment that the draft changes, as it was before.
+    @ObservationIgnored private var original: LineComment?
 
     /// An answer to an older question does not replace a newer one.
     @ObservationIgnored private var round = 0
@@ -254,27 +267,42 @@ public final class CodeChanges {
     /// Adds what was written to the comments. Without text, there is nothing to add.
     public func finishDraft() {
         guard var done = draft else { return }
-        draft = nil
         done.text = done.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !done.text.isEmpty { comments.append(done) }
+        guard !done.text.isEmpty else { return cancelDraft() }
+        (draft, original) = (nil, nil)
+        comments.append(done)
+    }
+
+    /// A comment that was there before stays as it was.
+    public func cancelDraft() {
+        if let original { comments.append(original) }
+        (draft, original) = (nil, nil)
     }
 
     public func edit(_ comment: LineComment) {
         finishDraft()
         comments.removeAll { $0.id == comment.id }
-        draft = comment
+        (draft, original) = (comment, comment)
     }
 
     public func remove(_ comment: LineComment) {
         comments.removeAll { $0.id == comment.id }
     }
 
-    /// The line that a comment is shown below, if that line is on screen and still the same.
+    /// The line that a comment is shown below, if all its lines are on screen and still the same.
     public func line(for comment: LineComment) -> DiffLine? {
         guard let last = comment.lines.last, open.contains(comment.path),
             case .parts(let parts) = content(of: comment.path)
         else { return nil }
-        return parts.lazy.flatMap(\.lines).first { $0.isSame(as: last) }
+        for part in parts {
+            guard let end = part.lines.firstIndex(where: { $0.isSame(as: last) }) else { continue }
+            let now = part.lines[...end].suffix(comment.lines.count)
+            let isUnchanged =
+                now.count == comment.lines.count
+                && zip(now, comment.lines).allSatisfy { $0.isSame(as: $1) }
+            return isUnchanged ? part.lines[end] : nil
+        }
+        return nil
     }
 
     /// Sends all comments as one message.

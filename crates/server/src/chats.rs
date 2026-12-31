@@ -175,7 +175,9 @@ impl Tx<'_> {
                 self.continue_automatic_work(&command.agent_id, drivers, dir)
             }
             // Handled where the server can wait for the agent.
-            Command::EditMessage(_) | Command::RemoveMessage(_) => Ok((not_yet(), Vec::new())),
+            Command::CloneRepository(_) | Command::EditMessage(_) | Command::RemoveMessage(_) => {
+                Ok((not_yet(), Vec::new()))
+            }
             Command::RemoveDevice(remove) => {
                 let outcome = if self.remove_device(&remove.device_id)? {
                     CommandOutcome::Done

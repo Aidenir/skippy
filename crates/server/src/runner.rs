@@ -13,6 +13,7 @@ use tracing::{error, info};
 
 use crate::agent_events::Session;
 use crate::changes::ReadChanges;
+use crate::cloning::Cloning;
 use crate::driver::{Driver, Drivers, Phase};
 use crate::github;
 use crate::holder::{FromHolder, HolderFiles, ToHolder};
@@ -23,6 +24,7 @@ use crate::options::KnownOptions;
 use crate::paths::{DataDir, create_private_dir};
 use crate::store::Store;
 use crate::updater::Updater;
+use crate::versions::AgentVersions;
 
 /// Output that arrives within this time becomes one event per text.
 const GATHER: Duration = Duration::from_millis(30);
@@ -33,6 +35,8 @@ pub struct Server {
     pub store: Arc<Store>,
     pub dir: DataDir,
     pub drivers: Drivers,
+    pub versions: Arc<AgentVersions>,
+    pub cloning: Cloning,
     pub holders: Holders,
     pub runners: Runners,
     pub options: KnownOptions,

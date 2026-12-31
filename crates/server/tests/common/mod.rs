@@ -235,6 +235,40 @@ impl TestServer {
         server
     }
 
+    fn home(&self) -> std::path::PathBuf {
+        if self.github.as_ref().is_some_and(|github| github.is_real) {
+            return std::env::home_dir().unwrap();
+        }
+        self.folder.path().join("home")
+    }
+
+    /// A Mac keeps the Linear key in the Keychain, which it looks for in the home folder.
+    /// Without one it asks the user, and waits.
+    fn create_keychain(&self) {
+        let folder = self.home().join("Library/Keychains");
+        if folder.exists() {
+            return;
+        }
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(self.home().join("Library/Preferences")).unwrap();
+        // One with the name `login` does not open with its own password.
+        let keychain = folder.join("test.keychain-db");
+        for options in [
+            &["create-keychain", "-p", "test"][..],
+            &["default-keychain", "-s"],
+            &["unlock-keychain", "-p", "test"],
+            // Otherwise it locks again after a while.
+            &["set-keychain-settings"],
+        ] {
+            let status = Program::new("security")
+                .args(options)
+                .arg(&keychain)
+                .env("HOME", self.home())
+                .status();
+            assert!(status.unwrap().success(), "{options:?}");
+        }
+    }
+
     pub fn data_dir(&self) -> std::path::PathBuf {
         self.folder.path().join("data")
     }
@@ -272,12 +306,12 @@ impl TestServer {
         self.keep_logins_apart(&mut program);
         if let Some(url) = &self.linear_url {
             program.args(["--linear-url", url]);
+            if cfg!(target_os = "macos") {
+                self.create_keychain();
+            }
         }
         if let Some(github) = &self.github {
             program.args(github.options);
-        }
-        if self.github.as_ref().is_none_or(|github| !github.is_real) {
-            program.env("HOME", self.folder.path().join("home"));
         }
         let process = program
             .arg("--data-dir")
@@ -285,6 +319,7 @@ impl TestServer {
             .args(["--listen", "127.0.0.1:0", "--name", "Test server"])
             .args(["--fake-agent", env!("CARGO_BIN_EXE_skipper-fake-agent")])
             .env("SKIPPER_FAKE_DELAY_MS", self.delay_ms.to_string())
+            .env("HOME", self.home())
             .env("TMPDIR", self.folder.path())
             .env("RUST_LOG", "warn")
             .stderr(Stdio::inherit())

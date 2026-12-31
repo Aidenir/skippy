@@ -66,11 +66,35 @@ private struct TimedOut: Error {}
         #expect(changes.comments.count == 1)
         #expect(changes.draft == nil)
 
+        // Neither a cancelled change nor an emptied one loses the comment.
+        for text in ["Something else", " "] {
+            changes.edit(try #require(changes.comments.first))
+            #expect(changes.comments.isEmpty)
+            changes.draft?.text = text
+            if text == " " { changes.finishDraft() } else { changes.cancelDraft() }
+            #expect(changes.comments.map(\.text) == ["Why?"])
+        }
+        changes.edit(try #require(changes.comments.first))
+        changes.draft?.text = "Why this?"
+        changes.finishDraft()
+        #expect(changes.comments.map(\.text) == ["Why this?"])
+
         // A closed file has no line to show the comment at, but the comment is still there.
         let comment = try #require(changes.comments.first)
         #expect(changes.line(for: comment) == lines[4])
         await changes.toggle(path)
         #expect(changes.line(for: comment) == nil)
+    }
+
+    @Test func aCommentLeavesLinesThatHaveChanged() async throws {
+        let changes = try await open()
+        defer { changes.session.stop() }
+        let lines = lines(of: changes)
+        #expect(changes.line(for: LineComment(path: path, lines: Array(lines[2...4]))) == lines[4])
+        // The last line is still the same, but one before it is not.
+        let old = DiffLine(
+            id: 3, hunk: 0, kind: .added, text: "something else", oldNumber: nil, newNumber: 11)
+        #expect(changes.line(for: LineComment(path: path, lines: [lines[2], old, lines[4]])) == nil)
     }
 
     @Test func commentsGoToTheAgentAsOneMessage() async throws {

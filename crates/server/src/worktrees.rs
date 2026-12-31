@@ -146,19 +146,44 @@ impl Tx<'_> {
     }
 
     pub(crate) fn remove_worktree(&self, command: &RemoveWorktree) -> Result<CommandOutcome> {
-        let known = self.run(
-            "UPDATE worktrees SET unwanted = 1 WHERE id = ?1",
-            [&command.worktree_id.0],
-        )?;
-        if known == 0 {
+        let Some(worktree) = self.worktree(&command.worktree_id)? else {
             let message = "That worktree does not exist.";
             return Ok(failed(FailureReason::NotFound, message));
+        };
+        if let Some(seen) = &command.discard {
+            let is_same = matches!(&worktree.state, WorktreeState::Kept(kept)
+                if kept.snapshot.as_ref() == Some(seen));
+            if !is_same {
+                let message = "The worktree has changed since. Look at it again.";
+                return Ok(failed(FailureReason::WrongState, message));
+            }
         }
+        self.run(
+            "UPDATE worktrees SET unwanted = 1, look_now = 1, discard = ?2 WHERE id = ?1",
+            params![worktree.id.0, command.discard],
+        )?;
         // The change wakes the one who removes worktrees.
-        if let Some(worktree) = self.worktree(&command.worktree_id)? {
-            self.put_worktree(&worktree)?;
-        }
+        self.put_worktree(&worktree)?;
         Ok(CommandOutcome::Done)
+    }
+
+    /// What the user agreed to lose, and whether to look at the worktree right away.
+    fn wish_for(&self, worktree: &WorktreeId) -> Result<(Option<String>, bool)> {
+        let wish = self.sql.query_row(
+            "SELECT discard, look_now FROM worktrees WHERE id = ?1",
+            [&worktree.0],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        Ok(wish)
+    }
+
+    /// The wish counts once, for what was there when the user had it.
+    fn forget_wish(&self, worktree: &WorktreeId) -> Result<()> {
+        self.run(
+            "UPDATE worktrees SET discard = NULL, look_now = 0 WHERE id = ?1",
+            [&worktree.0],
+        )?;
+        Ok(())
     }
 
     /// Whether nobody needs the worktree any more.
@@ -244,9 +269,11 @@ async fn look_once(server: &Server, looked: &mut HashMap<WorktreeId, Instant>) -
                     }
                     continue;
                 }
-                let waits = looked
-                    .get(&worktree.id)
-                    .is_some_and(|last| last.elapsed() < LOOK_AGAIN);
+                let (discard, look_now) = server.store.read(|tx| tx.wish_for(&worktree.id))?;
+                let waits = !look_now
+                    && looked
+                        .get(&worktree.id)
+                        .is_some_and(|last| last.elapsed() < LOOK_AGAIN);
                 if waits {
                     continue;
                 }
@@ -255,7 +282,10 @@ async fn look_once(server: &Server, looked: &mut HashMap<WorktreeId, Instant>) -
                     continue;
                 }
                 looked.insert(worktree.id.clone(), Instant::now());
-                clean_up(main, folder).await
+                if look_now {
+                    server.store.write(|tx| tx.forget_wish(&worktree.id))?;
+                }
+                clean_up(main, folder, discard.as_deref()).await
             }
             WorktreeState::Failed(_) if server.store.read(|tx| tx.is_over(&worktree))? => {
                 WorktreeState::Removed
@@ -269,16 +299,26 @@ async fn look_once(server: &Server, looked: &mut HashMap<WorktreeId, Instant>) -
     Ok(())
 }
 
-async fn clean_up(main: &Path, folder: &Path) -> WorktreeState {
-    let kept = |message| WorktreeState::Kept(KeptWorktree { message });
+/// Keeps whatever would get lost, unless it is exactly what the user agreed to lose.
+async fn clean_up(main: &Path, folder: &Path, discard: Option<&str>) -> WorktreeState {
+    let kept = |message| {
+        WorktreeState::Kept(KeptWorktree {
+            message,
+            snapshot: None,
+        })
+    };
+    let mut force = false;
     if folder.exists() {
         match git::unpushed(main, folder).await {
             Ok(None) => {}
-            Ok(Some(message)) => return kept(message),
+            Ok(Some(lost)) if discard.is_some() && lost.snapshot.as_deref() == discard => {
+                force = true;
+            }
+            Ok(Some(lost)) => return WorktreeState::Kept(lost),
             Err(error) => return kept(format!("It could not be checked: {error:#}")),
         }
     }
-    match git::remove_worktree(main, folder).await {
+    match git::remove_worktree(main, folder, force).await {
         Ok(()) => WorktreeState::Removed,
         Err(error) => kept(format!("It could not be removed: {error:#}")),
     }

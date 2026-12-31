@@ -523,7 +523,10 @@ async fn shows_the_web_pages_that_run_in_a_terminal() {
     let terminal = open(&mut client, place, size).await;
     let view = View::new(&terminal, 1, size);
     view.attach(&mut client).await;
-    let start = "python3 -m http.server --bind 127.0.0.1 0\r";
+    // `python3 -m http.server` first asks for the machine's name, which can be slow
+    // on a Mac.
+    let start = "python3 -c 'import http.server as h, socketserver as s; \
+                 s.TCPServer((\"127.0.0.1\", 0), h.SimpleHTTPRequestHandler).serve_forever()'\r";
     view.write(&mut client, start).await;
     client.until(|app| !app.web_pages.is_empty()).await;
     let page = client.app.web_pages.values().next().unwrap().clone();
