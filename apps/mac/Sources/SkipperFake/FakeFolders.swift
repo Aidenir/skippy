@@ -10,12 +10,16 @@ extension FakeServer {
     ]
 
     func editSettings(_ edit: EditSettings) -> CommandOutcome {
-        if let folder = edit.startFolder, !(Self.repositories + Self.folders).contains(folder) {
+        let added = [edit.addStartFolder, edit.startFolder].compactMap(\.self)
+        if let folder = added.first(where: { !(Self.repositories + Self.folders).contains($0) }) {
             return .failed(
                 Failure(reason: .invalid, message: "\(folder) is not a folder on the server."))
         }
+        var folders = (settings.startFolders ?? []).filter { $0 != edit.removeStartFolder }
+        for folder in added where !folders.contains(folder) { folders.append(folder) }
+        let usual = settings.startFolder.flatMap { folders.contains($0) ? $0 : nil }
         settings = ServerSettings(
-            startFolder: edit.startFolder ?? settings.startFolder,
+            startFolder: edit.startFolder ?? usual ?? folders.first, startFolders: folders,
             defaultAgentId: edit.defaultAgentId ?? settings.defaultAgentId,
             agentDefaults: settings.agentDefaults.filter {
                 $0.agentId != edit.agentDefaults?.agentId

@@ -429,6 +429,9 @@ impl SignedIn {
         };
         if !matches!(outcome, CommandOutcome::Failed(_)) {
             server.after_terminal_command(&call.command, &outcome).await;
+            if let Command::EditSettings(edit) = &call.command {
+                server.describe_start_folders(edit);
+            }
         }
         // The client sees what a command changed before it sees the result.
         if self.seen.is_some() && !self.send_new_events().await? {
@@ -616,7 +619,7 @@ fn look_on_disk(server: &Server, query: &Query) -> Result<QueryOutcome> {
     Ok(match query {
         Query::FindFolders(query) => {
             let settings = server.store.read(|tx| tx.settings())?;
-            let folders = folders::find(query, settings.start_folder.as_deref());
+            let folders = folders::find(query, &settings);
             QueryOutcome::Folders(Folders { folders })
         }
         Query::FindFiles(query) => {

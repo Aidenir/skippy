@@ -17,7 +17,7 @@ private func task(
 private func project(archived: Bool = false, updatedAt: Timestamp = 0) -> Project {
     Project(
         id: "project", title: "", chatId: "chat", agentId: "claude",
-        repositoryIds: ["repository"], ticketId: nil, pinned: false, archived: archived,
+        repositoryIds: ["repository"], startFolder: nil, ticketId: nil, pinned: false, archived: archived,
         automaticFixes: false, createdAt: 0, updatedAt: updatedAt)
 }
 

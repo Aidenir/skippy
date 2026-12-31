@@ -68,7 +68,7 @@ impl Tx<'_> {
             self.ask_about_later_task(task)?;
         }
         Ok(Some(
-            "This ticket was added after the user chose the project's ticket, so Skipper has \
+            "This ticket was added after the user chose the trip's ticket, so Skipper has \
              asked the user about it. An agent starts on it by itself if the user says yes. \
              Go on with the rest until then."
                 .into(),
@@ -93,7 +93,7 @@ impl Tx<'_> {
             kind: DecisionKind::RelatedTicket,
             text: format!("Start on {name}, which was added later?"),
             details: Some(
-                "It was added in Linear after you chose this project's ticket, and an agent \
+                "It was added in Linear after you chose this trip's ticket, and an agent \
                  wants to start on it."
                     .into(),
             ),

@@ -60,7 +60,8 @@ public actor FakeServer {
     var files = FakeFiles()
     var terminals: [TerminalId: FakeTerminal] = [:]
     var webPages: [WebPageId: WebPage] = [:]
-    var settings = ServerSettings(startFolder: nil, defaultAgentId: nil, agentDefaults: [])
+    var settings = ServerSettings(
+        startFolder: nil, startFolders: [], defaultAgentId: nil, agentDefaults: [])
     var standingAnswers: [StandingAnswerId: StandingAnswer] = [:]
     var uploads: [AttachmentId: (attachment: Attachment, data: Data)] = [:]
     /// What the fake Linear has. A ticket moves to `tickets` when a project uses it.

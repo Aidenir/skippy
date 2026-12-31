@@ -292,7 +292,7 @@ async fn a_task_in_a_project_uses_skippers_tools() {
 async fn a_project_is_known_after_its_agent_was_killed() {
     let (model, server, mut client, _) = begin(0).await;
     let (_, chat) = client.create_project("codex", Vec::new()).await;
-    let knows = || model.seen.lock().unwrap().contains("The project is called");
+    let knows = || model.seen.lock().unwrap().contains("The trip is called");
     client.say(&chat, "hello").await;
     client.until(|app| app.said().len() == 1).await;
     client.until_idle(&chat).await;

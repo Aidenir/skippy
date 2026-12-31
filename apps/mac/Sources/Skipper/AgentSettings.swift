@@ -15,27 +15,21 @@ struct AgentSettings: View {
         ServerForm(session: session) {
             Group {
                 Section {
-                    LabeledContent("Start folder") {
-                        if let saved = settings.startFolder {
-                            Text(saved).textSelection(.enabled).lineLimit(1).truncationMode(.head)
-                        } else {
-                            Text("None yet")
-                        }
-                    }
+                    ForEach(settings.foldersToStartIn, id: \.self) { row($0) }
                     HStack(alignment: .top) {
                         FolderField(
-                            session: session, text: $folder, prompt: "Type another folder",
-                            isNative: true, choose: start)
+                            session: session, text: $folder, prompt: "Add a folder",
+                            isNative: true, choose: add)
                         if session.server.isLocal {
                             Button("Choose…") { isChoosingFolder = true }
                         }
                     }
                 } header: {
-                    Text("New Chats")
+                    Text("Start Folders")
                 } footer: {
                     note(
                         failure
-                            ?? "New chats start in this folder on \(session.server.name). Agents can work outside it too.",
+                            ?? "You pick one of these for each new chat or trip. Skipper keeps a file named SKIPPER.md in each, which tells agents what the folder is about.",
                         isBad: failure != nil)
                 }
                 Section("Agents") {
@@ -44,7 +38,7 @@ struct AgentSettings: View {
                         selection: Binding {
                             session.defaultAgentId ?? ""
                         } set: { id in
-                            save(EditSettings(startFolder: nil, defaultAgentId: id, agentDefaults: nil))
+                            save(.defaultAgent(id))
                         }
                     ) {
                         ForEach(session.agents, id: \.id) { Text($0.name).tag($0.id) }
@@ -67,7 +61,25 @@ struct AgentSettings: View {
             .disabled(session.status != .online)
         }
         .fileImporter(isPresented: $isChoosingFolder, allowedContentTypes: [.folder]) { result in
-            if case .success(let url) = result { start(in: url.path(percentEncoded: false)) }
+            if case .success(let url) = result { add(url.path(percentEncoded: false)) }
+        }
+    }
+
+    private func row(_ path: String) -> some View {
+        LabeledContent {
+            if path == settings.startFolder {
+                Text("Default")
+            } else {
+                Button("Make Default") { save(.startFolder(path)) }
+            }
+            // An older server knows only one folder, and always needs it.
+            if settings.startFolders != nil {
+                Button("Remove") { save(.removeStartFolder(path)) }
+                    .help("Takes it off this list. Nothing in the folder changes.")
+            }
+        } label: {
+            Text(Folder(path: path, isRepository: false).name)
+            Text(path).textSelection(.enabled).lineLimit(1).truncationMode(.head)
         }
     }
 
@@ -76,11 +88,11 @@ struct AgentSettings: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func start(in path: String) {
+    private func add(_ path: String) {
         // Folders that macOS names end with a slash.
         let path = path.count > 1 && path.hasSuffix("/") ? String(path.dropLast()) : path
         folder = ""
-        save(EditSettings(startFolder: path, defaultAgentId: nil, agentDefaults: nil))
+        save(settings.adding(startFolder: path))
     }
 
     private func save(_ edit: EditSettings) { perform(.editSettings(edit)) }
@@ -111,7 +123,7 @@ private struct AgentDefaultsRow: View {
                     agentId: agent.id, options: options, settings: session.defaults(for: agent.id)
                 ) { settings in
                     let defaults = AgentDefaults(agentId: agent.id, settings: settings)
-                    save(EditSettings(startFolder: nil, defaultAgentId: nil, agentDefaults: defaults))
+                    save(.agentDefaults(defaults))
                 }
             }
         } label: {
