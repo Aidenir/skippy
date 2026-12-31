@@ -499,13 +499,22 @@ fn a_yes_counts_only_for_the_text_the_user_saw() {
     let decision = world.decision(DecisionKind::OutsideComment);
     assert_eq!(decision.quote.as_ref().unwrap().text, "Fourth text");
 
-    // Several at once, where the question only has links.
+    // Several at once are all in the question.
     world.github(now(&[(1, "Fourth text"), (2, "Me too")]));
     let old = world.decision(DecisionKind::OutsideComment);
-    assert_eq!(old.quote, None);
+    let texts = |decision: &Decision| -> Vec<String> {
+        assert_eq!(decision.quote, None);
+        // For apps that do not know `quotes`.
+        let links = decision.details.as_ref().unwrap().lines();
+        assert_eq!(links.count(), decision.quotes.len());
+        let quotes = decision.quotes.iter();
+        quotes.map(|quote| quote.text.clone()).collect()
+    };
+    assert_eq!(texts(&old), ["Fourth text", "Me too"]);
     world.github(now(&[(1, "Fourth text"), (2, "Fifth text")]));
     let decision = world.decision(DecisionKind::OutsideComment);
     assert_ne!(decision.id, old.id);
+    assert_eq!(texts(&decision), ["Fourth text", "Fifth text"]);
     assert_eq!(world.answer(&decision, "yes"), CommandOutcome::Done);
     let [message] = &world.messages()[..] else {
         panic!("expected one message");
@@ -522,6 +531,26 @@ fn the_question_shows_what_the_agent_gets() {
     world.github(now);
     let decision = world.decision(DecisionKind::OutsideComment);
     assert_eq!(decision.quote.as_ref().unwrap().text, "Hidden below");
+}
+
+#[test]
+fn a_question_has_no_more_comments_than_one_can_read() {
+    let world = World::new();
+    let mut now = details("1", &[("test", PASSED)]);
+    now.open_comments = (1..=12)
+        .map(|n| comment(n, false, &format!("[{n}]")))
+        .collect();
+    world.github(now);
+    let first = world.decision(DecisionKind::OutsideComment);
+    assert_eq!(first.quotes.len(), 10);
+    assert_eq!(world.answer(&first, "no"), CommandOutcome::Done);
+    let second = world.decision(DecisionKind::OutsideComment);
+    assert_eq!(second.quotes[1].text, "[12]");
+    assert_eq!(world.answer(&second, "yes"), CommandOutcome::Done);
+    let [message] = &world.messages()[..] else {
+        panic!("expected one message");
+    };
+    assert!(message.contains("[11]") && !message.contains("[10]"));
 }
 
 #[test]

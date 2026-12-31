@@ -296,6 +296,7 @@ impl Tx<'_> {
                 text: claim.text.clone(),
                 url: None,
             }),
+            quotes: Vec::new(),
             options: vec![
                 option(NO, "Keep asking me", "Nothing changes."),
                 option(

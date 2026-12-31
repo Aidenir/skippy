@@ -178,6 +178,7 @@
             "text": "Why two?",
             "url": "https://github.com/example/website/pull/12#discussion_r1"
           },
+          "quotes": [],
           "options": [
             {
               "id": "again",
@@ -1799,6 +1800,7 @@
             "text": "Why two?",
             "url": "https://github.com/example/website/pull/12#discussion_r1"
           },
+          "quotes": [],
           "options": [
             {
               "id": "again",
@@ -1842,6 +1844,7 @@
             "text": "Why two?",
             "url": "https://github.com/example/website/pull/12#discussion_r1"
           },
+          "quotes": [],
           "options": [
             {
               "id": "again",
@@ -1871,6 +1874,54 @@
       "seq": 87,
       "at": 1800000000000,
       "change": {
+        "type": "decision",
+        "data": {
+          "id": "decision-1",
+          "kind": "fixesFailed",
+          "text": "Try to fix Build again?",
+          "details": "Three attempts did not help.",
+          "quote": null,
+          "quotes": [
+            {
+              "author": "example",
+              "text": "Why two?",
+              "url": null
+            },
+            {
+              "author": "another",
+              "text": "Why two?",
+              "url": null
+            }
+          ],
+          "options": [
+            {
+              "id": "again",
+              "label": "Try again",
+              "description": "Three more attempts"
+            },
+            {
+              "id": "stop",
+              "label": "Leave it",
+              "description": null
+            }
+          ],
+          "projectId": "project-1",
+          "taskId": "task-1",
+          "pullRequestId": "pull-request-1",
+          "createdAt": 1800000000000,
+          "state": {
+            "type": "open"
+          }
+        }
+      }
+    }
+  },
+  {
+    "type": "event",
+    "data": {
+      "seq": 88,
+      "at": 1800000000000,
+      "change": {
         "type": "settings",
         "data": {
           "startFolder": "/work",
@@ -1897,7 +1948,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 88,
+      "seq": 89,
       "at": 1800000000000,
       "change": {
         "type": "service",
@@ -1914,7 +1965,7 @@
   {
     "type": "event",
     "data": {
-      "seq": 89,
+      "seq": 90,
       "at": 1800000000000,
       "change": {
         "type": "service",

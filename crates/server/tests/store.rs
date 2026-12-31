@@ -456,6 +456,7 @@ fn a_project_and_all_that_belongs_to_it_is_saved_and_announced() {
         text: "Try again?".into(),
         details: None,
         quote: None,
+        quotes: Vec::new(),
         options: vec![],
         project_id: Some(project_id.clone()),
         task_id: Some(task_id.clone()),
