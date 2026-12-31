@@ -23,6 +23,7 @@ struct NewWorkView: View {
     @State private var message = ""
     @State private var failure: String?
     @State private var isCreating = false
+    @State private var isCloning = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -99,10 +100,14 @@ struct NewWorkView: View {
                 FieldLabel(text: "Repositories it works in")
                 HStack(alignment: .top) {
                     folderField { add($0) }
-                    Button("Add") { add(folder) }
-                        .buttonStyle(SecondaryButton())
-                        .disabled(cleaned(folder).isEmpty)
+                    Button(isRepositoryAddress(folder) ? "Copy to server" : "Add") {
+                        Task { failure = await addTyped() }
+                    }
+                    .buttonStyle(SecondaryButton())
+                    .disabled(cleaned(folder).isEmpty)
                 }
+                .disabled(isCloning)
+                if isCloning { CloningNote() }
             }
             ForEach(folders, id: \.self) { path in
                 HStack(spacing: 8) {
@@ -119,7 +124,10 @@ struct NewWorkView: View {
     @ViewBuilder private func folderField(choose: @escaping (String) -> Void) -> some View {
         if let session = model.session {
             FolderField(
-                session: session, text: $folder, repositoriesOnly: kind == .project,
+                session: session, text: $folder,
+                prompt: kind == .project
+                    ? "Search, type a path, or paste an address" : "Search, or type a path",
+                repositoriesOnly: kind == .project,
                 isChoosing: $isChoosingFolder, choose: choose)
         }
     }
@@ -130,12 +138,29 @@ struct NewWorkView: View {
         folder = ""
     }
 
+    /// Adds what is in the field. An address is copied to the server first.
+    /// Returns what went wrong, if anything.
+    private func addTyped() async -> String? {
+        guard isRepositoryAddress(folder), let session = model.session else {
+            add(folder)
+            return nil
+        }
+        isCloning = true
+        defer { isCloning = false }
+        switch await session.clone(folder) {
+        case .success(let path):
+            add(path)
+            return nil
+        case .failure(let problem): return problem.message
+        }
+    }
+
     private func cleaned(_ text: String) -> String {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var canCreate: Bool {
-        guard !isCreating, !isChoosingFolder, !agentId.isEmpty else { return false }
+        guard !isCreating, !isCloning, !isChoosingFolder, !agentId.isEmpty else { return false }
         return kind == .project
             ? ticket != nil || !cleaned(message).isEmpty
             : !asksForFolder || !cleaned(folder).isEmpty
@@ -165,23 +190,26 @@ struct NewWorkView: View {
     }
 
     private func create() {
-        // A folder that was typed but not added is meant as well.
-        if kind == .project { add(folder) }
         isCreating = true
         Task {
             failure =
                 switch kind {
-                case .project:
-                    await model.createProject(
-                        CreateProject(
-                            title: nil, agentId: agentId, ticketId: ticket?.id,
-                            repositoryFolders: folders), message: firstMessage)
-                case .chat:
-                    await createChat()
+                case .project: await createProject()
+                case .chat: await createChat()
                 }
             isCreating = false
             if failure == nil { dismiss() }
         }
+    }
+
+    /// Returns what went wrong, if anything.
+    private func createProject() async -> String? {
+        // A folder that was typed but not added is meant as well.
+        if let problem = await addTyped() { return problem }
+        return await model.createProject(
+            CreateProject(
+                title: nil, agentId: agentId, ticketId: ticket?.id, repositoryFolders: folders),
+            message: firstMessage)
     }
 
     /// A ticket alone would leave the project's agent with nothing to do.
@@ -189,6 +217,17 @@ struct NewWorkView: View {
         let text = cleaned(message)
         guard let ticket, text.isEmpty else { return text }
         return "Start on \(ticket.key)."
+    }
+}
+
+struct CloningNote: View {
+    var body: some View {
+        HStack(spacing: 8) {
+            ProgressView().controlSize(.small)
+            Text("Copying it to the server. This can take a few minutes.")
+                .foregroundStyle(Theme.muted)
+        }
+        .font(.system(size: 13))
     }
 }
 

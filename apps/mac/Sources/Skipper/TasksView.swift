@@ -8,6 +8,7 @@ struct TasksView: View {
     let project: Project
     @Environment(AppModel.self) private var model
     @State private var folder = ""
+    @State private var isCloning = false
 
     private var overview: Overview { session.overview }
 
@@ -123,14 +124,18 @@ struct TasksView: View {
             }
             HStack(alignment: .top, spacing: 8) {
                 FolderField(
-                    session: session, text: $folder, prompt: "Add a repository",
+                    session: session, text: $folder, prompt: "Add a repository, or paste an address",
                     repositoriesOnly: true
                 ) { _ in addRepository() }
-                Button("Add", action: addRepository)
-                    .buttonStyle(SecondaryButton())
-                    .disabled(folder.isEmpty)
+                Button(
+                    isRepositoryAddress(folder) ? "Copy to server" : "Add", action: addRepository
+                )
+                .buttonStyle(SecondaryButton())
+                .disabled(folder.isEmpty)
             }
+            .disabled(isCloning)
             .frame(maxWidth: 560)
+            if isCloning { CloningNote() }
         }
     }
 
@@ -162,8 +167,24 @@ struct TasksView: View {
     private func addRepository() {
         let path = folder.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !path.isEmpty else { return }
-        model.perform(.addRepository(AddRepository(projectId: project.id, folder: path)))
-        folder = ""
+        guard isRepositoryAddress(path) else {
+            model.perform(.addRepository(AddRepository(projectId: project.id, folder: path)))
+            folder = ""
+            return
+        }
+        // By the time it is there, another project or server can be on screen.
+        let (session, projectId) = (session, project.id)
+        isCloning = true
+        Task {
+            defer { isCloning = false }
+            switch await session.clone(path) {
+            case .success(let new):
+                model.perform(
+                    .addRepository(AddRepository(projectId: projectId, folder: new)), on: session)
+                folder = ""
+            case .failure(let problem): model.alert = problem.message
+            }
+        }
     }
 }
 

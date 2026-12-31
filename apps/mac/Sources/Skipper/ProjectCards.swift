@@ -62,15 +62,38 @@ struct KeptWorkCard: View {
             Text(worktree.folder)
                 .font(.system(size: 12, design: .monospaced)).foregroundStyle(Theme.muted)
                 .textSelection(.enabled)
-            Text("Skipper looks again every few minutes, and removes the folder once it is pushed.")
+            Text("Skipper removes the folder by itself once everything in it is pushed.")
                 .font(.system(size: 12)).foregroundStyle(Theme.muted)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 12) {
                 if let task {
                     Button("Open the task") { model.open(task) }.buttonStyle(PrimaryButton())
                 }
-                ShowChangesButton(source: .worktree(worktree.id), task: task)
+                Button("Check again") {
+                    model.perform(
+                        .removeWorktree(RemoveWorktree(worktreeId: worktree.id, discard: nil)))
+                }
+                .buttonStyle(SecondaryButton())
+                Button("Delete it anyway…") { model.confirmDiscard(worktree, kept) }
+                    .buttonStyle(SecondaryButton())
             }
+            ShowChangesButton(source: .worktree(worktree.id), task: task)
+        }
+    }
+}
+
+extension AppModel {
+    /// The server only deletes what the user saw here. If more has changed, it asks again.
+    func confirmDiscard(_ worktree: Worktree, _ kept: KeptWorktree) {
+        confirmation = Confirmation(
+            title: "Delete this folder and what is only in it?",
+            message:
+                "\(kept.message) Changes that are not committed are lost. Commits stay in the repository, on the branch \(worktree.branch).",
+            button: "Delete"
+        ) { [weak self] in
+            self?.perform(
+                .removeWorktree(
+                    RemoveWorktree(worktreeId: worktree.id, discard: kept.message)))
         }
     }
 }

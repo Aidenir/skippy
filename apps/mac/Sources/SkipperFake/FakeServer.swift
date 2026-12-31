@@ -71,12 +71,14 @@ public actor FakeServer {
             id: "claude", name: "Claude",
             abilities: AgentAbilities(
                 interrupt: true, steer: false, resume: true, attachments: true,
-                editWaiting: true, planFirst: true)),
+                editWaiting: true, planFirst: true),
+            version: AgentVersion(installed: "2.1.4", tested: "2.1.4")),
         Agent(
             id: "codex", name: "Codex",
             abilities: AgentAbilities(
                 interrupt: true, steer: false, resume: true, attachments: true,
-                editWaiting: true, planFirst: true)),
+                editWaiting: true, planFirst: true),
+            version: AgentVersion(installed: "0.52.0", tested: "0.50.0")),
     ]
 
     public init(name: String, fingerprint: String, pace: Duration = .milliseconds(60)) {
@@ -294,6 +296,7 @@ public actor FakeServer {
         case .createProject(let create): return createProject(create)
         case .editProject(let edit): return editProject(edit)
         case .addRepository(let add): return addRepository(add)
+        case .cloneRepository(let clone): return cloneRepository(clone)
         case .removeRepository(let remove): return removeRepository(remove)
         case .trustRepository(let trust): return decide(trust)
         case .createTask(let create): return createTask(create)
