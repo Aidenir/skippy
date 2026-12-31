@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use skipper_protocol::{
     AnswerPlace, AskedFirst, AutomaticFix, Chat, ChatStatus, CheckStatus, Decision, DecisionId,
     DecisionKind, DecisionState, Delivery, FailedCheck, FixProblem, FixState, FixedComment,
@@ -19,6 +20,7 @@ use skipper_protocol::{
 use tracing::error;
 
 use crate::chats::Affected;
+use crate::identity::hex;
 use crate::runner::Server;
 use crate::store::{Tx, new_id, to_json};
 
@@ -53,8 +55,8 @@ struct Work {
     stopped: bool,
     /// Addresses of the comments that an agent was given, or that the user said to leave.
     settled: Vec<String>,
-    /// Those by people who cannot push that the user said to look at.
-    approved: Vec<String>,
+    /// Those by people who cannot push that the user said to look at, as they were then.
+    approved_comments: Vec<SeenComment>,
     conflicts: Option<bool>,
     asked_checks: Option<DecisionId>,
     asked_comments: Option<AskedComments>,
@@ -73,7 +75,27 @@ struct Attempt {
 #[serde(rename_all = "camelCase")]
 struct AskedComments {
     decision_id: DecisionId,
-    urls: Vec<String>,
+    /// Without any, it is from before they were remembered, and the user is asked again.
+    #[serde(default)]
+    comments: Vec<SeenComment>,
+}
+
+/// The author can edit a comment at any time, so a yes only counts for the text it was
+/// given for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SeenComment {
+    url: String,
+    text_hash: String,
+}
+
+impl SeenComment {
+    fn of(comment: &ReviewComment) -> Self {
+        Self {
+            url: comment.url.clone(),
+            text_hash: hex(&Sha256::digest(comment.text.as_bytes())),
+        }
+    }
 }
 
 impl Default for Work {
@@ -87,7 +109,7 @@ impl Default for Work {
             stuck: false,
             stopped: false,
             settled: Vec::new(),
-            approved: Vec::new(),
+            approved_comments: Vec::new(),
             conflicts: None,
             asked_checks: None,
             asked_comments: None,
@@ -166,7 +188,7 @@ impl Tx<'_> {
                 // What was settled stays settled if the user turns fixes on again.
                 work = Work {
                     settled: work.settled,
-                    approved: work.approved,
+                    approved_comments: work.approved_comments,
                     ..Work::default()
                 };
                 None
@@ -238,13 +260,14 @@ impl Tx<'_> {
             work.asked_conflicts = None;
             work.conflicts = Some(yes);
         } else if work.asked_comments.as_ref().map(|asked| &asked.decision_id) == asked {
-            let urls = work.asked_comments.take().map(|asked| asked.urls);
-            let list = if yes {
-                &mut work.approved
+            let asked = work.asked_comments.take().map(|asked| asked.comments);
+            let comments = asked.unwrap_or_default();
+            if yes {
+                work.approved_comments.extend(comments);
             } else {
-                &mut work.settled
-            };
-            list.extend(urls.unwrap_or_default());
+                let urls = comments.into_iter().map(|comment| comment.url);
+                work.settled.extend(urls);
+            }
         } else {
             return Ok(None);
         }
@@ -328,9 +351,7 @@ impl Fixing<'_> {
                 .open_comments
                 .iter()
                 .filter(|comment| !self.work.settled.contains(&comment.url))
-                .filter(|comment| {
-                    comment.author_can_push || self.work.approved.contains(&comment.url)
-                })
+                .filter(|comment| comment.author_can_push || self.is_approved(comment))
                 .collect(),
             conflicts: has_conflicts && self.work.conflicts == Some(true),
         };
@@ -437,16 +458,25 @@ impl Fixing<'_> {
         Ok(failed.iter().cloned().map(FixProblem::Check).collect())
     }
 
+    /// Whether the user said yes to exactly this text.
+    fn is_approved(&self, comment: &ReviewComment) -> bool {
+        let seen = SeenComment::of(comment);
+        self.work.approved_comments.contains(&seen)
+    }
+
     fn ask_about_comments(&mut self) -> Result<Vec<FixProblem>> {
         let comments = self.details.open_comments.iter();
         let outside: Vec<_> = comments
             .filter(|comment| !comment.author_can_push)
             .filter(|comment| !self.work.settled.contains(&comment.url))
-            .filter(|comment| !self.work.approved.contains(&comment.url))
+            .filter(|comment| !self.is_approved(comment))
             .collect();
-        let urls: Vec<_> = outside.iter().map(|comment| comment.url.clone()).collect();
+        let seen: Vec<_> = outside
+            .iter()
+            .map(|comment| SeenComment::of(comment))
+            .collect();
         let asked = self.work.asked_comments.as_ref();
-        if asked.is_some_and(|asked| asked.urls != urls) {
+        if asked.is_some_and(|asked| asked.comments != seen) {
             let old = self.work.asked_comments.take();
             self.tx
                 .withdraw_decision(&old.expect("just seen").decision_id)?;
@@ -459,7 +489,8 @@ impl Fixing<'_> {
             let (text, details, quote) = if outside.len() == 1 {
                 let quote = Quote {
                     author: first.author.clone(),
-                    text: shortened(&first.text),
+                    // Just as the agent gets it.
+                    text: shortened(first.text.trim()),
                     url: Some(first.url.clone()),
                 };
                 let text = format!(
@@ -492,7 +523,10 @@ impl Fixing<'_> {
                     ("Leave it", None),
                 ],
             )?;
-            self.work.asked_comments = Some(AskedComments { decision_id, urls });
+            self.work.asked_comments = Some(AskedComments {
+                decision_id,
+                comments: seen,
+            });
         }
         Ok(outside.into_iter().map(problem).collect())
     }
@@ -577,7 +611,8 @@ impl Fixing<'_> {
             .add_user_message(chat, &text, Vec::new(), Sender::Skipper)?;
         self.work.problems = todo.problems();
         for comment in &todo.comments {
-            self.work.approved.retain(|url| *url != comment.url);
+            let approved = &mut self.work.approved_comments;
+            approved.retain(|one| one.url != comment.url);
             self.work.settled.push(comment.url.clone());
         }
         if todo.conflicts {
