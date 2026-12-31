@@ -30,7 +30,7 @@ extension FakeServer {
         let folder = "/work/shop"
 
         addChat(
-            title: "Rename the image cache", agentId: "codex", folder: "/work/images",
+            title: "Rename the image cache", agentId: "opencode", folder: "/work/images",
             updatedAt: now - 40 * day)
         addLinear()
         addOtherProjects(day: day)

@@ -16,6 +16,8 @@ pub fn find_program(name: &str, given: Option<&Path>) -> PathBuf {
     let home = std::env::home_dir().unwrap_or_default();
     let usual = [
         home.join(".local/bin"),
+        // Where OpenCode's own installer puts it.
+        home.join(".opencode/bin"),
         "/opt/homebrew/bin".into(),
         "/usr/local/bin".into(),
     ];
