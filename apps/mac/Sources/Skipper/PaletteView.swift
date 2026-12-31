@@ -209,6 +209,7 @@ private struct PaletteRow: View {
         case .chat: "bubble.left"
         case .pullRequest: "arrow.triangle.pull"
         case .merge: "arrow.triangle.merge"
+        case .webPage: "globe"
         case .message: "text.bubble"
         case .send: "paperplane"
         case .newTask: "plus.circle"

@@ -14,6 +14,7 @@ public struct PaletteEntry: Sendable, Equatable, Identifiable {
         case chat(ChatId)
         case pullRequest(PullRequestId)
         case merge(PullRequestId)
+        case webPage(WebPageId)
         case message(ChatId, ItemId, position: UInt64)
         /// Sends the text to the project's chat.
         case send(String, to: ChatId)
@@ -254,7 +255,7 @@ public final class Palette {
         self.session = session
         self.project = project
         self.pause = pause
-        things = session?.overview.paletteEntries ?? []
+        things = session.map { $0.overview.paletteEntries + $0.webPageEntries } ?? []
         index = PaletteIndex(commands + things)
         search()
     }
