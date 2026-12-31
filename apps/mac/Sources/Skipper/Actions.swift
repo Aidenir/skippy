@@ -7,7 +7,7 @@ import SwiftUI
 /// Menus, shortcuts and the command palette read this list.
 enum AppAction: String, CaseIterable, Identifiable {
     case newProject, newChat, newTask, rename, pin, archive, stopAgent
-    case newTerminal, showFiles, saveFile
+    case newTerminal, showFiles, showChanges, saveFile
     case nextTab, nextPanel, movePanelLeft, movePanelRight, movePanelUp, movePanelDown
     case widenPanel, narrowPanel, raisePanel, lowerPanel, closePanel, reopenPanel, resetPanels
     case openPalette, showNeedsYou, toggleTasks, showAllProjects, showAllChats
@@ -31,7 +31,7 @@ enum AppAction: String, CaseIterable, Identifiable {
         switch self {
         case .newProject, .newChat, .newTask, .rename, .pin, .archive, .stopAgent, .saveFile:
             .work
-        case .newTerminal, .showFiles, .nextTab, .nextPanel, .movePanelLeft, .movePanelRight,
+        case .newTerminal, .showFiles, .showChanges, .nextTab, .nextPanel, .movePanelLeft, .movePanelRight,
             .movePanelUp, .movePanelDown, .widenPanel, .narrowPanel, .raisePanel, .lowerPanel,
             .closePanel, .reopenPanel, .resetPanels:
             .panel
@@ -63,6 +63,7 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .closePanel: KeyboardShortcut("w", modifiers: [.command, .shift])
         case .reopenPanel: KeyboardShortcut("r", modifiers: [.command, .shift])
         case .showFiles: KeyboardShortcut("e", modifiers: [.command, .shift])
+        case .showChanges: KeyboardShortcut("g", modifiers: [.command, .shift])
         case .saveFile: KeyboardShortcut("s")
         case .openPalette: KeyboardShortcut("k")
         case .showNeedsYou: KeyboardShortcut("0")
@@ -102,6 +103,7 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .reopenPanel: "Reopen Closed Tab"
         case .resetPanels: "Put Panels Back in Order"
         case .showFiles: "Show Files"
+        case .showChanges: "Show Code Changes"
         case .saveFile: "Save File"
         case .openPalette: "Search and Commands…"
         case .showNeedsYou: "Show Needs You"
@@ -147,6 +149,7 @@ enum AppAction: String, CaseIterable, Identifiable {
             .resetPanels:
             model.canArrange(self)
         case .showFiles: model.chat != nil
+        case .showChanges: !model.changesOnScreen.isEmpty
         case .saveFile: isOnline && model.frontDocument?.isEdited == true
         case .openPalette: model.sheet == nil && model.confirmation == nil
         case .nextServer: model.sessions.count > 1
@@ -183,6 +186,8 @@ enum AppAction: String, CaseIterable, Identifiable {
             .resetPanels:
             model.arrange(self)
         case .showFiles: if let chat = model.chat { model.show(.files, in: chat) }
+        case .showChanges:
+            if let source = model.changesOnScreen.first { model.showChanges(source, of: nil) }
         case .saveFile: if let document = model.frontDocument { model.saveFile(document) }
         case .openPalette: model.togglePalette()
         case .showNeedsYou: model.destination = .needsYou
@@ -207,6 +212,11 @@ enum AppAction: String, CaseIterable, Identifiable {
 extension AppModel {
     var showsTasks: Bool {
         if case .tasks = destination { true } else { false }
+    }
+
+    /// What the chat on screen has changed.
+    var changesOnScreen: [ChangesSource] {
+        chat.flatMap { session?.overview.changes(for: $0) } ?? []
     }
 
     func togglePin(_ project: Project) {

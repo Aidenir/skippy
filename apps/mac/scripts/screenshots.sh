@@ -25,6 +25,7 @@ shoot terminal --example --run=newTerminal
 shoot file-list --example --run=showFiles
 shoot file --example --run=showFiles --file=src/gift-cards/balance.ts:9
 shoot file-conflict --example --file=src/gift-cards/balance.ts --conflict
+shoot changes --example --changes
 shoot panels --example --run=newTerminal --run=showFiles --run=movePanelLeft --run=movePanelDown --run=widenPanel
 shoot palette --example --run=openPalette
 shoot palette-search --example --run=openPalette "--type=blance acount"

@@ -72,6 +72,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Macros of SwiftUI need all of Xcode, and Skipper also has to build with only the
+      # command line tools. This finds the usual ones.
+      - run: |
+          if grep -rnE '^[^/]*(@Entry|#Preview|@Previewable)' apps/mac/Sources; then
+            echo "::error::These only build with Xcode, and not with the command line tools."
+            exit 1
+          fi
       - run: swift test --package-path swift/SkipperProtocol
       # The logic of the Mac app. Its views only build on a Mac.
       - run: swift test --package-path apps/mac -Xswiftc -warnings-as-errors
