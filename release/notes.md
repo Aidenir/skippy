@@ -1,7 +1,2 @@
-- Open the web pages that agents and terminals run, also those on a server.
-- Copy a repository from an address, straight into a new project.
-- Choose the model when you start a project or a chat.
-- A light look, a list of shortcuts, and a choice for what Return does.
-- Show files in Finder.
-- Update a server on another computer from the settings.
-- See which versions of Claude Code and Codex a server has.
+- The buttons for tasks, files, terminals and details stay in place, show what is open, and hide it again.
+- Settings look and work like those of other Mac apps.
