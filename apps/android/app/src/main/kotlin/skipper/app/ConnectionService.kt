@@ -1,7 +1,5 @@
 package skipper.app
 
-import android.Manifest
-import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -9,7 +7,6 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import androidx.compose.runtime.snapshotFlow
@@ -88,14 +85,10 @@ class Notifier(private val app: SkipperApplication, private val model: AppModel)
     private fun tag(session: ServerSession, channel: String, chatId: String) =
         "${session.server.id}/$channel/$chatId"
 
-    // Checked just before, but the check does not see through the function.
-    @SuppressLint("MissingPermission")
     private fun show(news: News, session: ServerSession) {
         if (app.isVisible) return
         if (news.kind == News.Kind.Finished && !model.saved.tellsFinished) return
-        val isAllowed = ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED || Build.VERSION.SDK_INT < 33
-        if (!isAllowed) return
+        if (!manager.areNotificationsEnabled()) return
         val channel = if (news.kind == News.Kind.Finished) FINISHED else NEEDS_YOU
         val open = Intent(app, MainActivity::class.java).apply {
             // Makes each one different, because Android compares nothing else that changes.

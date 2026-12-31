@@ -4,6 +4,7 @@ import android.app.Application
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
@@ -56,8 +57,15 @@ class ScreensTest {
         app.runOnUiThread { model.start() }
     }
 
-    private fun waitFor(text: String) = app.waitUntil(20_000) {
+    private fun waitFor(text: String) = waitUntil {
         app.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
+    }
+
+    private fun waitUntil(isTrue: () -> Boolean) = try {
+        app.waitUntil(20_000, isTrue)
+    } catch (error: ComposeTimeoutException) {
+        picture("failed")
+        throw AssertionError("Waited in vain. The app sent ${example.commands} and says ${model.alert}", error)
     }
 
     private fun tap(text: String) {
@@ -78,7 +86,7 @@ class ScreensTest {
         waitFor("npm install qrcode")
         picture("needs-you")
         tap("Allow")
-        app.waitUntil(10_000) { app.onAllNodesWithText("npm install qrcode").fetchSemanticsNodes().isEmpty() }
+        waitUntil { app.onAllNodesWithText("npm install qrcode").fetchSemanticsNodes().isEmpty() }
         val answer = example.commands.filterIsInstance<Command.AnswerRequest>().single().data
         assertEquals(Answer.Permission(PermissionAnswer("yes")), answer.answer)
     }
@@ -89,7 +97,7 @@ class ScreensTest {
         app.onNodeWithText("Answer").performScrollTo().assertIsNotEnabled()
         tap("Price")
         app.onNodeWithText("Answer").performScrollTo().performClick()
-        app.waitUntil(10_000) { example.commands.isNotEmpty() }
+        waitUntil { example.commands.isNotEmpty() }
         val answer = assertIs<Command.AnswerRequest>(example.commands.single()).data.answer
         assertEquals(Answer.Questions(QuestionsAnswer(listOf(QuestionAnswer("order", listOf("price"))))), answer)
     }
@@ -110,7 +118,7 @@ class ScreensTest {
         waitFor("Start it")
         picture("task-not-started")
         tap("Start it")
-        app.waitUntil(10_000) { example.commands.any { it is Command.StartTask } }
+        waitUntil { example.commands.any { it is Command.StartTask } }
     }
 
     @Test fun mergingAsksFirst() {
@@ -129,7 +137,7 @@ class ScreensTest {
         assertTrue(example.commands.none { it is Command.MergePullRequest })
         picture("merge")
         app.onAllNodesWithText("Merge").onLast().performClick()
-        app.waitUntil(10_000) { example.commands.isNotEmpty() }
+        waitUntil { example.commands.isNotEmpty() }
         assertEquals("abc", assertIs<Command.MergePullRequest>(example.commands.single()).data.commit)
     }
 
@@ -144,7 +152,7 @@ class ScreensTest {
         app.onNodeWithContentDescription("Send").performClick()
         waitFor("Look at the cache")
         assertEquals("Look at the cache", example.commands.filterIsInstance<Command.SendMessage>().single().data.text)
-        app.waitUntil(10_000) { model.session?.state?.value?.outgoing?.isEmpty() == true }
+        waitUntil { model.session?.state?.value?.outgoing?.isEmpty() == true }
         assertTrue(model.drafts.isEmpty())
     }
 
@@ -155,8 +163,10 @@ class ScreensTest {
         waitFor("Let people follow a product")
         picture("new-project")
         app.onNodeWithText("Let people follow a product").performScrollTo().performClick()
+        waitFor("SHOP-60  Let people")
+        picture("new-project-ticket")
         app.onNodeWithText("Start").performClick()
-        app.waitUntil(10_000) { example.commands.any { it is Command.SendMessage } }
+        waitUntil { example.commands.any { it is Command.SendMessage } }
         assertEquals("ticket-60", example.commands.filterIsInstance<Command.CreateProject>().single().data.ticketId)
         assertEquals("Start on SHOP-60.", example.commands.filterIsInstance<Command.SendMessage>().single().data.text)
         waitFor("Ask, or give it new work")
