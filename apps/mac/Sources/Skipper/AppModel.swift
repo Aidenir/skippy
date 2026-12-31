@@ -88,6 +88,8 @@ final class AppModel {
     var drafts: [ChatId: Draft] = [:]
     /// Takes the keyboard as soon as it is on screen.
     var newTerminal: TerminalId?
+    /// The chats that wait for the server to open a terminal.
+    var openingTerminals: Set<ChatId> = []
     /// Kept while the app runs, so that nothing is lost when another chat is on screen.
     @ObservationIgnored var files: [ChatId: ChatFiles] = [:]
     /// Also kept, because of the comments that are not sent yet.

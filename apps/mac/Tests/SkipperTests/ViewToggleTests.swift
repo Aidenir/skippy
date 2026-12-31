@@ -57,6 +57,25 @@ import Testing
         #expect(model.destination == .chat(project.chatId))
     }
 
+    @Test func theTerminalButtonOpensOnlyOne() async throws {
+        let (model, project) = try await example()
+        let chat = try #require(model.session?.overview.chats[project.chatId])
+        func terminals() -> Int {
+            model.session?.overview.terminals(beside: chat).count ?? 0
+        }
+        let before = terminals()
+        for _ in 0..<3 { AppAction.toggleTerminals.run(in: model) }
+        for _ in 0..<200 where !model.showsTerminals {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        for _ in 0..<4 {
+            AppAction.toggleTerminals.run(in: model)
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(model.showsTerminals)
+        #expect(terminals() == max(before, 1))
+    }
+
     @Test func hiddenTerminalsKeepRunning() async throws {
         let (model, project) = try await example()
         func wait(until isDone: () -> Bool) async throws {
