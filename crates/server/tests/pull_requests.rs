@@ -657,8 +657,26 @@ async fn follows_and_merges_a_real_pull_request() {
         created_at: 0,
     };
     store.write(|tx| tx.put_worktree(&worktree)).unwrap();
+    if merges == "itself" {
+        // With an agent, so that automatic fixes have someone to turn to. It is a fake one,
+        // so whoever runs this has to push what it is asked for.
+        for repository_id in client.app.repositories.keys().cloned().collect::<Vec<_>>() {
+            let trust = Command::TrustRepository(TrustRepository {
+                repository_id,
+                trusted: true,
+            });
+            assert_eq!(client.command(trust).await, CommandOutcome::Done);
+        }
+        let start = Command::StartTask(StartTask {
+            task_id: task_id.clone(),
+            agent_id: None,
+        });
+        let started = client.command(start).await;
+        assert!(matches!(started, CommandOutcome::ChatCreated(_)));
+    }
 
     let start = std::time::Instant::now();
+    let mut told = std::collections::HashSet::new();
     let mut last = String::new();
     let mut asked = false;
     while client.app.tasks[&task_id].status != TaskStatus::Done {
@@ -666,19 +684,32 @@ async fn follows_and_merges_a_real_pull_request() {
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         // The answer brings the news with it.
         client.stored(&chat).await;
+        // The fake agent takes some words in a message as an order to ask for something.
+        if client.app.open_request().is_some() {
+            client.answer(common::allow()).await;
+        }
+        for item in client.app.items.values() {
+            if let ItemContent::UserMessage(message) = &item.content
+                && told.insert(item.id.clone())
+            {
+                let at = start.elapsed().as_secs();
+                println!("{at:4} s: an agent was told: {}", message.text);
+            }
+        }
         let status = client.app.tasks[&task_id].status;
         let Some(pull) = client.app.pull_requests.values().next().cloned() else {
             continue;
         };
         let details = pull.details.as_ref();
         let seen = format!(
-            "{status:?}, {:?} {:?}, blockers {:?}, merge {:?}, problem {:?}, outside {:?}",
+            "{status:?}, {:?} {:?}, blockers {:?}, merge {:?}, problem {:?}, outside {:?}, fix {:?}",
             details.map(|details| details.commit.get(..7)),
             details.map(|details| details.state),
             details.map(|details| &details.blockers),
             pull.merge,
             pull.problem,
             pull.outside_merge,
+            pull.fix,
         );
         if details.is_some() && last.is_empty() {
             let place = ChangesPlace::PullRequest(pull.id.clone());
