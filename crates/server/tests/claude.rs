@@ -269,6 +269,36 @@ async fn nothing_runs_unchecked_while_the_server_is_away() {
 
 #[tokio::test]
 #[ignore = "needs Claude Code"]
+async fn claude_hears_when_it_goes_to_a_folder_twice() {
+    let (model, server, mut client, chat) = begin(0).await;
+    let repo = unpushed(&PathBuf::from(server.folder()));
+    let run = |command: &str| tool("Bash", json!({ "command": command }));
+    let message = calls(&[
+        run("cd repo && git status"),
+        run("cd repo && git push -q origin main"),
+    ]);
+    client.say(&chat, &message).await;
+    client
+        .until(|app| app.open_request().is_some() || !app.said().is_empty())
+        .await;
+    assert!(client.app.open_request().is_none());
+    client.until_idle(&chat).await;
+    let seen = model.seen.lock().unwrap().clone();
+    assert!(seen.contains("there is no folder `repo` here"), "{seen}");
+    assert!(!is_pushed(&repo, "main"));
+
+    // From the right folder, it is a real question.
+    client
+        .say(&chat, &calls(&[run("git push -q origin main")]))
+        .await;
+    client.until(|app| app.open_request().is_some()).await;
+    client.answer(pick("deny")).await;
+    client.until_idle(&chat).await;
+    assert!(!is_pushed(&repo, "main"));
+}
+
+#[tokio::test]
+#[ignore = "needs Claude Code"]
 async fn questions_reach_the_user() {
     let (model, _server, mut client, chat) = begin(0).await;
     let option = |label: &str| json!({ "label": label, "description": "" });
