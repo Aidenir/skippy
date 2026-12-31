@@ -24,6 +24,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -75,11 +76,13 @@ fun Composer(chat: Chat, prompt: String, onSend: () -> Unit) {
     val options = agentOptions(chat.agentId, chat.id)
     var showsChoices by rememberSaveable { mutableStateOf(false) }
     val pick = rememberFilePicker(chat.id)
+    val field = remember { TextFieldState(draft.text) }
     Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 4.dp)) {
         Column(
             Modifier.fillMaxWidth().background(palette.card, RoundedCornerShape(24.dp))
                 .border(1.dp, palette.strongLine, RoundedCornerShape(24.dp)),
         ) {
+            CompletionList(chat.id, field, options)
             if (draft.files.isNotEmpty()) DraftFiles(chat.id, draft.files)
             Row(verticalAlignment = Alignment.Bottom) {
                 if (abilities?.attachments == true) IconAction(Icons.clip, "Attach files", palette.muted, onClick = pick)
@@ -88,7 +91,7 @@ fun Composer(chat: Chat, prompt: String, onSend: () -> Unit) {
                     Modifier.weight(1f).padding(
                         start = if (abilities?.attachments == true) 0.dp else 18.dp, top = 13.dp, bottom = 13.dp),
                     maxLines = 6, boxed = false,
-                    options = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
+                    options = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences), state = field)
                 if (here.overview.isWorking(chat.id) && abilities?.interrupt == true) {
                     RoundButton(Icons.stop, "Stop the agent", isMain = false) {
                         model.perform(Command.Interrupt(Interrupt(chat.id)))

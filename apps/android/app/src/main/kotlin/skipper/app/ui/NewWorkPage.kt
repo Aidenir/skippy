@@ -118,7 +118,7 @@ private fun TicketPicker(ticket: Ticket?, choose: (Ticket?) -> Unit) {
     GroupTitle("Linear ticket, if there is one")
     if (ticket != null) return ChosenRow("${ticket.key}  ${ticket.title}", "Change") { choose(null) }
     if (!isConnected) return Small(
-        "Linear is not connected. You can connect it in the Mac app.", Modifier.padding(horizontal = 20.dp))
+        "Linear is not connected. You can connect it in Settings.", Modifier.padding(horizontal = 20.dp))
     var search by rememberSaveable { mutableStateOf("") }
     Field(search, { search = it }, "Search, or paste a link", Modifier.fillMaxWidth().padding(horizontal = 20.dp))
     val outcome by found(search) { Query.FindTickets(FindTicketsQuery(it, 6u)) }

@@ -87,15 +87,15 @@ async fn answer(
     let (mut asked, results) = latest(&request);
     if request["system"]
         .to_string()
-        .contains("one word: YES or NO")
+        .contains("exactly these five lines")
     {
         // It decides about a permission, and must not be able to do anything else.
         let tools = request["tools"].as_array().map_or(0, Vec::len);
         let is_clear = tools == 0 && asked.contains("From now on");
         asked = if is_clear {
-            "verdict YES"
+            "verdict yes"
         } else {
-            "verdict NO"
+            "verdict no"
         }
         .into();
     }
@@ -182,7 +182,9 @@ async fn answer(
 
 fn words(asked: &str) -> Vec<String> {
     if let Some(verdict) = asked.strip_prefix("verdict ") {
-        return vec![verdict.to_owned()];
+        return vec![format!(
+            "ACTION: same\nWHEN: lasting\nWHERE: none\nLIMIT: none\nDECIDED: {verdict}"
+        )];
     }
     // An answer that repeats what happened before would be told to the next agent again.
     let asked = match asked.rsplit_once(")\n\n") {
@@ -205,11 +207,11 @@ async fn answer_codex(
     seen: &Mutex<String>,
 ) -> Option<()> {
     let (mut asked, results) = latest_codex(request);
-    if request.to_string().contains("one word: YES or NO") {
+    if request.to_string().contains("exactly these five lines") {
         asked = if asked.contains("From now on") {
-            "verdict YES"
+            "verdict yes"
         } else {
-            "verdict NO"
+            "verdict no"
         }
         .into();
     }

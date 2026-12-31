@@ -88,6 +88,18 @@ class ServerSession(
     private val commands = mutableListOf<PendingCommand>()
     private val pages = mutableMapOf<QueryId, ChatItemsQuery>()
     private val questions = mutableMapOf<QueryId, CompletableDeferred<QueryOutcome>>()
+    private val terminals = TerminalChannels(object : TerminalChannels.Link {
+        override val isOnline get() = state.value.status == Status.Online
+        override fun terminal(id: TerminalId) = state.value.overview.terminals[id]
+        override fun send(message: ClientMessage) {
+            transport?.send(message)
+        }
+        override fun send(frame: TerminalFrame) {
+            transport?.send(frame.encoded())
+        }
+        override fun enqueue(command: Command, finish: (CommandOutcome) -> Unit) =
+            enqueue(CommandCall(newId(), command), finish)
+    })
 
     // Connection
 
@@ -160,7 +172,12 @@ class ServerSession(
             transport.send(ClientMessage.Subscribe(Subscribe(cursor)))
             // The server ignores the ones it already did, because they keep their ids.
             for (command in commands) transport.send(ClientMessage.Command(command.call))
-            while (true) handle(transport.receiveMessage())
+            while (true) {
+                when (val next = transport.receive()) {
+                    is Incoming.Text -> handle(next.message())
+                    is Incoming.Bytes -> (TerminalFrame.parse(next.bytes) as? TerminalFrame.Output)?.let(terminals::show)
+                }
+            }
         } finally {
             transport.close()
             disconnected()
@@ -169,6 +186,7 @@ class ServerSession(
 
     private fun disconnected() {
         transport = null
+        terminals.disconnected()
         pages.clear()
         val waiting = questions.values.toList()
         questions.clear()
@@ -187,6 +205,7 @@ class ServerSession(
             is ServerMessage.CaughtUp -> {
                 mutableState.update { it.copy(status = Status.Online) }
                 for (chatId in openChats) loadIfNeeded(chatId)
+                terminals.connected()
             }
             is ServerMessage.CommandResult -> {
                 val index = commands.indexOfFirst { it.call.id == message.data.id }
@@ -194,8 +213,7 @@ class ServerSession(
             }
             is ServerMessage.QueryResult -> finish(message.data)
             is ServerMessage.Refused -> throw ConnectError.Refused(message.data.reason)
-            // The app never attaches to one.
-            is ServerMessage.TerminalDetached -> Unit
+            is ServerMessage.TerminalDetached -> terminals.detached(message.data.channel)
             is ServerMessage.Hello, is ServerMessage.Paired, is ServerMessage.Welcome ->
                 throw ConnectError.Unexpected()
         }
@@ -304,6 +322,12 @@ class ServerSession(
             questions.remove(id)
         }
     }
+
+    // Terminals
+
+    /** Shows a terminal's output until it is detached. */
+    fun attach(terminalId: TerminalId, show: (TerminalFrame.Output) -> Unit): TerminalAttachment =
+        terminals.attach(terminalId, show)
 
     // Commands
 

@@ -143,6 +143,97 @@ class ScreensTest {
         assertEquals("abc", assertIs<Command.MergePullRequest>(example.commands.single()).data.commit)
     }
 
+    @Test fun filesAndCommandsCompleteWhileWriting() {
+        start()
+        tap("Chats")
+        tap("Why is the build slow?")
+        val field = { app.onNodeWithContentDescription("Give it some work") }
+        waitFor("Give it some work")
+        field().performTextInput("/rev")
+        waitFor("Looks for mistakes")
+        app.onNodeWithText("/review [file]").performClick()
+        field().performTextInput("@tot")
+        waitFor("src/orders/total.ts")
+        picture("completion")
+        app.onNodeWithText("src/orders/total.ts").performClick()
+        app.onNodeWithContentDescription("Send").performClick()
+        waitUntil { example.commands.any { it is Command.SendMessage } }
+        val sent = example.commands.filterIsInstance<Command.SendMessage>().single().data.text
+        assertEquals("/review @src/orders/total.ts", sent)
+    }
+
+    // What a terminal shows needs a phone, so scripts/try-on-phone.py tries that.
+    @Test fun aTerminalStartsWhereTheChatWorks() {
+        start()
+        tap("Trips")
+        tap("Gift cards")
+        waitFor("I split the work")
+        app.onNodeWithContentDescription("More").performClick()
+        tap("Terminals")
+        waitFor("pnpm dev")
+        waitFor("The shell ended with code 1.")
+        picture("terminals")
+        tap("New terminal")
+        waitUntil { example.commands.any { it is Command.OpenTerminal } }
+        val opened = example.commands.filterIsInstance<Command.OpenTerminal>().single().data
+        assertEquals(TerminalPlace.Project("gift"), opened.place)
+    }
+
+    @Test fun aFileCanBeEdited() {
+        start()
+        tap("Trips")
+        tap("Gift cards")
+        waitFor("I split the work")
+        app.onNodeWithContentDescription("More").performClick()
+        tap("Files")
+        waitFor("README.md")
+        picture("files")
+        tap("src")
+        tap("total.ts")
+        waitFor("export function total")
+        picture("file")
+        tap("Edit")
+        app.onNodeWithContentDescription("Text of the file").performTextInput("// Later\n")
+        // Leaving keeps what was typed.
+        waitFor("Save")
+        app.runOnUiThread { model.back() }
+        waitFor("Not saved yet")
+        tap("total.ts")
+        waitFor("Later")
+        picture("file-edited")
+        tap("Save")
+        waitUntil { example.commands.any { it is Command.SaveFile } }
+        val saved = example.commands.filterIsInstance<Command.SaveFile>().single().data
+        assertEquals("src/total.ts", saved.path)
+        assertEquals("1", saved.version)
+        assertTrue("// Later" in saved.text && "sum(order.lines)" in saved.text)
+        waitFor("Done")
+    }
+
+    @Test fun whatWasAllowedCanBeTakenBack() {
+        start()
+        tap("Trips")
+        tap("Gift cards")
+        tap("Tasks")
+        waitFor("What you allowed")
+        app.onNodeWithText("Take back").performScrollTo()
+        picture("allowed")
+        app.onNodeWithText("Take back").performClick()
+        waitUntil { example.commands.any { it is Command.RemoveStandingAnswer } }
+    }
+
+    @Test fun aTripWithoutTasksShowsWhatWasAllowed() {
+        start()
+        tap("Trips")
+        tap("Size guide")
+        waitFor("Ask, or give it new work")
+        app.onNodeWithText("Details").assertDoesNotExist()
+        example.change(Change.StandingAnswer(
+            StandingAnswer("sizes", AskedFirst.Merge, AnswerPlace.Project("sizes"), true, null, 1u)))
+        tap("Details")
+        waitFor("What you allowed")
+    }
+
     /** Android can have ended the app since, so that nothing is known about the chat yet. */
     @Test fun aNotificationThatStartsTheAppOpensTheTask() {
         model = AppModel(scope, storage, TestKeys(), example::connect)

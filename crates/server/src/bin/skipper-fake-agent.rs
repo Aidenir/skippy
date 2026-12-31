@@ -100,7 +100,8 @@ fn main() {
     if arguments.judge.is_some() {
         let message = std::io::read_to_string(std::io::stdin()).unwrap_or_default();
         let is_clear = message.to_lowercase().contains("from now on");
-        println!("{}", if is_clear { "YES" } else { "NO" });
+        let decided = if is_clear { "yes" } else { "no" };
+        println!("ACTION: same\nWHEN: lasting\nWHERE: everywhere\nLIMIT: none\nDECIDED: {decided}");
         return;
     }
     let delay = std::env::var("SKIPPER_FAKE_DELAY_MS")

@@ -15,6 +15,14 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import okio.ByteString
+import okio.ByteString.Companion.toByteString
+
+/** What a server sent. */
+sealed interface Incoming {
+    class Text(val text: String) : Incoming
+    class Bytes(val bytes: ByteArray) : Incoming
+}
 
 /** One connection to a server. */
 interface Transport {
@@ -23,8 +31,10 @@ interface Transport {
 
     fun send(text: String)
 
-    /** The next text message. Fails when the connection ends. */
-    suspend fun receive(): String
+    fun send(bytes: ByteArray)
+
+    /** The next message. Fails when the connection ends. */
+    suspend fun receive(): Incoming
 
     fun close()
 }
@@ -47,7 +57,7 @@ class WebSocketTransport(address: String, private val fingerprint: String) : Tra
         throw TransportError.BadAddress()
     }
     private val opened = Channel<Unit>(1)
-    private val incoming = Channel<String>(Channel.UNLIMITED)
+    private val incoming = Channel<Incoming>(Channel.UNLIMITED)
     private var socket: WebSocket? = null
 
     override suspend fun open(): String {
@@ -67,7 +77,11 @@ class WebSocketTransport(address: String, private val fingerprint: String) : Tra
         socket?.send(text)
     }
 
-    override suspend fun receive(): String = incoming.receive()
+    override fun send(bytes: ByteArray) {
+        socket?.send(bytes.toByteString())
+    }
+
+    override suspend fun receive(): Incoming = incoming.receive()
 
     override fun close() {
         // Nobody waits for the server to say goodbye.
@@ -86,7 +100,11 @@ class WebSocketTransport(address: String, private val fingerprint: String) : Tra
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            incoming.trySend(text)
+            incoming.trySend(Incoming.Text(text))
+        }
+
+        override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+            incoming.trySend(Incoming.Bytes(bytes.toByteArray()))
         }
 
         override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {

@@ -98,7 +98,7 @@ pub trait Driver: Send + Sync {
         None
     }
 
-    /// How to ask a small, fast model about one message. It gets no tools and nothing else to
+    /// How to ask a fast model about one message. It gets no tools and nothing else to
     /// see, and writes its answer as plain text. Without this, Skipper asks the user.
     fn judge(&self, _instructions: &str, _message: &str) -> Option<Judge> {
         None
