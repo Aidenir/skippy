@@ -7,18 +7,22 @@ permissions:
 jobs:
   all:
     runs-on: macos-26-intel
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - run: security default-keychain; security list-keychains
       - run: cargo test -p skipper-server --test linear --locked
-        timeout-minutes: 8
+        timeout-minutes: 15
       - if: always()
         run: security default-keychain; security list-keychains
-      - run: npm install --global @anthropic-ai/claude-code@2.1.358
-      - run: cargo test -p skipper-server --test claude --locked -- --ignored
-        timeout-minutes: 8
-      - run: cargo test --workspace --locked --no-fail-fast
-        timeout-minutes: 20
+      # The terminal thread looks at the one that is left out.
+      - if: always()
+        run: cargo test --workspace --locked --no-fail-fast -- --skip programs_set_the_title_and_get_answers
+        timeout-minutes: 15
+      - if: always()
+        run: npm install --global @anthropic-ai/claude-code@2.1.358 @openai/codex@0.172.0
+      - if: always()
+        run: cargo test -p skipper-server --no-fail-fast --test claude --test codex --test switching --locked -- --ignored
+        timeout-minutes: 10

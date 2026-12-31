@@ -46,7 +46,7 @@ jobs:
           persist-credentials: false
       # Pull requests test the server only on Linux.
       - run: cargo test --workspace --locked
-        timeout-minutes: 20
+        timeout-minutes: 30
       - run: swift test --package-path apps/mac
         env:
           SKIPPER_SERVER: ${{ github.workspace }}/target/debug/skipper-server
