@@ -52,7 +52,7 @@ Agents do not ask for permission, with these exceptions, which count for every c
 
 Skipper reads each command for these, also inside longer commands and `sh -c`, and in `curl` to GitHub. When it cannot tell what a command does, such as one with an unknown variable, or one that hands text to another program, it asks if the command mentions a merge or a push. So a question can be unneeded. This keeps an agent from merging by mistake. It is no protection against a program that hides what it does, such as a script file. For that, protect the branch on GitHub.
 
-Skipper refuses deletions that are almost certainly a mistake, such as `rm -rf /` or `rm -rf "$X"/*`, and tells Claude why. An agent's own questions and plans always reach the user.
+Skipper refuses deletions that are almost certainly a mistake, such as `rm -rf /` or `rm -rf "$X"/*`, and tells the agent why. An agent's own questions and plans always reach the user.
 
 ## Drivers
 
@@ -92,6 +92,27 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 - **Versions.** The same as for Claude. The version is in `codex_driver.rs`.
 
 `codex` is looked for in the same places as `claude`. `run --codex <path>` picks another one.
+
+### OpenCode
+
+`opencode` runs the OpenCode that is installed on the machine, as `opencode acp`. It has to be version 2 or later, and an older one is told how to update. OpenCode uses its own logins and settings. Skipper never sees the logins: run `opencode auth login` once in a terminal to choose a service. Without one, OpenCode offers its own free models. The keys `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` in the server's environment are not passed on, but a key that the user gave to OpenCode is billed as usual.
+
+- **Permissions.** OpenCode asks Skipper before everything it does, also if the user's own settings allow it. See "What waits for the user". It can call the tools of connected servers from a short script, and then it only shows the script. So Skipper reads the script, and asks if it could merge or push, or if it puts the name of a tool together.
+- **A no** ends OpenCode's turn without telling the model why. Skipper then continues the turn with the reason.
+- **Model and effort** go with the next message. What it offers comes from OpenCode itself, which means picking every model once in a conversation that is deleted again. There is no fast mode and no planning first.
+- **Files.** OpenCode sees pictures right away, and gets the path of every file.
+- **Projects.** Skipper's tools and the project's instructions are given to that one process, beside the user's own, so nothing in the user's OpenCode settings changes.
+- **Messages during a turn** join it, and cannot be changed or taken back.
+- **Commands and subagents** can go on after their turn. OpenCode does not say when it is done with their results, so that turn ends after a short silence. An interrupt does not stop a subagent, but it gets no more permissions.
+- **Being cut off.** Skipper sends OpenCode a short message that tells it to continue, as with Claude.
+- **Not supported yet.** OpenCode has no plan limits to show, and no second model that checks what the user said. The user gets the question instead.
+- **Versions.** The same as for Claude. The version is in `opencode.rs`.
+
+`opencode` is looked for in the same places as `claude`, and in `~/.opencode/bin`. `run --opencode <path>` picks another one.
+
+### More agents
+
+OpenCode speaks the [Agent Client Protocol](https://agentclientprotocol.com), as many other agents do. `acp_driver.rs` has everything that comes from the protocol. To add another agent, implement `AcpAgent` as `opencode.rs` does, with how to start it, how to sign in and what its tools do, and add it to the list in `main.rs`.
 
 ### Plan limits
 
@@ -246,7 +267,7 @@ cargo run -p skipper-server --example follow-pull-request -- OWNER/NAME NUMBER
 `fixes.rs` looks at each open pull request of a task, and gives its problems to the task's agent. It works out what to do from the database alone, and saves a message together with the note that it was sent. So a killed server neither forgets an attempt nor makes it twice.
 
 - **Failing checks** go to the agent once no check is running any more, and only while its chat is quiet. After three attempts, or one that pushed nothing, Skipper asks. The count starts again when every check that had failed has passed.
-- **Review comments** go to the agent once, if their author can push to the repository. About all others, bots included, Skipper asks first. The agent does not answer reviewers unless the user has allowed it.
+- **Review comments** go to the agent once, if their author can push to the repository. About all others, bots included, Skipper asks first, and the answer counts for the comment as it was then. The agent does not answer reviewers unless the user has allowed it.
 - **Conflicts** are only solved when the user says so.
 - **When the plan is used up,** nothing new starts.
 

@@ -83,12 +83,14 @@ enum Theme {
         switch id {
         case "claude": claude
         case "codex": codex
+        case "opencode": openCode
         default: otherAgent
         }
     }
 
     private static let claude = Color(light: 0xb84f22, dark: 0xf0885a)
     private static let codex = Color(light: 0x1f62cc, dark: 0x6ea8fe)
+    private static let openCode = Color(light: 0xa3218e, dark: 0xf0a3e0)
     private static let otherAgent = Color(light: 0x6b46c1, dark: 0xc4b5fd)
 }
 

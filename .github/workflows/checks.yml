@@ -42,7 +42,10 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: cargo test -p skipper-server --test codex --locked -- --ignored
-      # Both in one chat.
+      # The same for opencode.rs.
+      - run: npm install --global @opencode/cli@2.7.0
+      - run: cargo test -p skipper-server --test opencode --locked -- --ignored
+      # Claude and Codex in one chat.
       - run: cargo test -p skipper-server --test switching --locked -- --ignored
 
   generated:
