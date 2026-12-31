@@ -196,7 +196,9 @@ extension AppModel {
             OpenTerminal(
                 place: session.overview.terminalPlace(for: chat), columns: size.columns,
                 rows: size.rows))
+        openingTerminals.insert(chat.id)
         Task {
+            defer { openingTerminals.remove(chat.id) }
             switch await session.perform(command) {
             case .terminalOpened(let opened):
                 newTerminal = opened.terminalId

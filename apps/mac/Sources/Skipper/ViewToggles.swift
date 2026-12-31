@@ -62,7 +62,8 @@ extension AppModel {
         preferences.setLayout(before, for: chat.id)
     }
 
-    /// Hiding leaves what runs in the terminals alone. The next click brings them back.
+    /// Hiding leaves what runs in the terminals alone. The next click brings them back. Only a
+    /// chat without any gets a new one, and a second click while it opens does not add another.
     func toggleTerminals() {
         let isOpen = showsTerminals
         guard let chat = goToWorkChat() else { return }
@@ -74,7 +75,10 @@ extension AppModel {
             show(behind, in: chat)
         } else {
             let hidden = hiddenTerminals(of: chat)
-            if hidden.isEmpty { return openTerminal(beside: chat) }
+            if hidden.isEmpty {
+                if !openingTerminals.contains(chat.id) { openTerminal(beside: chat) }
+                return
+            }
             putBack(.toggleTerminals, in: chat, \.isTerminal)
             // Adds those that were not there before, and keeps the tabs that were in front.
             let known = self.layout(of: chat).contents
