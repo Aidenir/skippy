@@ -118,13 +118,48 @@ export SKIPPER_UPDATE_COMMAND="$PWD/scripts/test-update-mac.sh update"
 cargo test --test installed -- --ignored
 quit
 
-# One byte is different.
+# Adds one to the byte at $1 of the next version. Always changes it, unlike writing a
+# fixed one, which can be there already.
 archive=$releases/download/v0.9.3/Skipper-0.9.3.zip
-printf 'x' | dd of="$archive" bs=1 seek=100000 conv=notrunc 2>/dev/null
+cp "$archive" "$work/signed.zip"
+change_byte() {
+    python3 -c '
+import sys
+path, place = sys.argv[1], int(sys.argv[2])
+data = bytearray(open(path, "rb").read())
+data[place] = (data[place] + 1) % 256
+open(path, "wb").write(data)' "$archive" "$1"
+    if cmp "$work/signed.zip" "$archive"; then
+        echo "The download was not changed" >&2
+        exit 1
+    fi
+}
+refuse_change() {
+    change_byte "$1"
+    started=$(date '+%Y-%m-%d %H:%M:%S')
+    if update_app 0.9.3 1; then
+        echo "The app installed a download that was changed at $1" >&2
+        exit 1
+    fi
+    [ "$(version_of $installed)" = 0.9.2 ]
+    # For the right reason, and not because the download failed.
+    log show --start "$started" --info --style compact \
+        --predicate 'process == "Skipper" OR process == "Autoupdate"' >"$work/log"
+    if ! grep -m 1 "EdDSA signature does not match" "$work/log"; then
+        echo "The app did not say why it refused the change at $1" >&2
+        tail -100 "$work/log" >&2
+        exit 1
+    fi
+    cp "$work/signed.zip" "$archive"
+}
 ln -sfh download/v0.9.3 "$releases/latest"
-if update_app 0.9.3 2; then
-    echo "The app installed a download that was changed" >&2
+# In the middle of a file, and in the date of the first one. With the second, the app
+# inside is still complete, and its own signature is right.
+refuse_change 100000
+refuse_change 10
+# The same download without a change is fine, so the byte was all that was wrong.
+if ! update_app 0.9.3 2; then
+    echo "The app did not install the download that was not changed" >&2
     exit 1
 fi
-[ "$(version_of $installed)" = 0.9.2 ]
-echo "The update worked, and the changed download was refused"
+echo "The update worked, and changed downloads were refused"

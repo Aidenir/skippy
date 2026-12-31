@@ -17,6 +17,7 @@ struct TasksView: View {
                 heading
                 tasks
                 repositories
+                allowed
             }
             .padding(24)
             .frame(maxWidth: 1100)
@@ -63,7 +64,7 @@ struct TasksView: View {
                 } agent: {
                     Text("Who")
                 } now: {
-                    Text("Now")
+                    Text("")
                 }
                 .font(.system(size: 12)).foregroundStyle(Theme.muted)
                 ForEach(rows) { row in
@@ -73,6 +74,18 @@ struct TasksView: View {
             }
             .background(Theme.card, in: .rect(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Theme.line))
+        }
+    }
+
+    @ViewBuilder private var allowed: some View {
+        let answers = overview.standingAnswers(in: project.id)
+        if !answers.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("What you allowed").font(.system(size: 13, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                StandingAnswerList(answers: answers, overview: overview) { model.takeBack($0) }
+            }
+            .frame(maxWidth: 560)
         }
     }
 
@@ -148,7 +161,7 @@ private struct TaskColumns<A: View, B: View, C: View, D: View, E: View>: View {
             HStack(spacing: 0) { ticket }.frame(width: 80, alignment: .leading)
             HStack(spacing: 0) { state }.frame(width: 90, alignment: .leading)
             HStack(spacing: 0) { agent }.frame(width: 80, alignment: .leading)
-            HStack(spacing: 8) { now }.frame(width: 170, alignment: .leading)
+            HStack(spacing: 8) { now }.frame(width: 120, alignment: .leading)
         }
         .lineLimit(1)
         .padding(.horizontal, 14)
@@ -168,7 +181,15 @@ private struct TaskLine: View {
         let ticket = task.ticketId.flatMap { session.overview.tickets[$0] }
         TaskColumns {
             StatusIcon(mark: StatusMark(task.status))
-            Text(task.title).help(task.title)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(task.title).help(task.title)
+                if let activity = session.overview.activity(of: task) {
+                    Text(activity).font(.system(size: 12)).foregroundStyle(Theme.muted)
+                        .help(activity)
+                }
+                TaskPullRequests(task: task, session: session)
+            }
+            .padding(.vertical, 9)
         } ticket: {
             if let ticket {
                 TicketLink(ticket: ticket)
@@ -204,9 +225,6 @@ private struct TaskLine: View {
             Button("Answer") { model.open(task) }.buttonStyle(SecondaryButton())
         } else if canStart {
             Button("Start") { start() }.buttonStyle(SecondaryButton())
-        } else {
-            Text(session.overview.detail(of: task)).foregroundStyle(Theme.muted)
-                .help(session.overview.detail(of: task))
         }
     }
 

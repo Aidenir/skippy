@@ -93,31 +93,6 @@ extension MergeBlocker {
     }
 }
 
-extension Overview {
-    /// One line about where a task stands, such as "#12, ready to merge".
-    public func detail(of task: ProjectTask) -> String {
-        switch task.status {
-        case .needsYou: return "needs you"
-        case .notStarted: return "not started"
-        case .canceled: return "canceled"
-        case .working:
-            if let progress = task.progress, !progress.isEmpty { return progress }
-        case .paused, .inReview, .readyToMerge, .done: break
-        }
-        let all = pullRequests(of: task.id)
-        if let shown = all.last(where: \.isOpen) ?? all.last {
-            return "#\(shown.number), \(shown.summary)"
-        }
-        switch task.status {
-        case .working: return "working"
-        case .paused: return "paused"
-        case .inReview: return "in review"
-        case .readyToMerge: return "ready to merge"
-        default: return "done"
-        }
-    }
-}
-
 extension ServiceState {
     /// In words for the user.
     public var summary: String {

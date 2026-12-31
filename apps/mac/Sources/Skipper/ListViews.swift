@@ -13,6 +13,7 @@ struct NeedsYouView: View {
                 switch attention {
                 case .trust(let repository): TrustCard(repository: repository)
                 case .request(let request): RequestCard(request: request, showsChat: true)
+                case .decision(let decision): DecisionCard(decision: decision)
                 case .merge(let pullRequest):
                     PullRequestCard(pullRequest: pullRequest, showsTask: true)
                 }

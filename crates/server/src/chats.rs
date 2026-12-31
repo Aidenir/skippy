@@ -94,6 +94,14 @@ impl Tx<'_> {
         Ok(())
     }
 
+    pub(crate) fn forget_outcome(&self, device: &DeviceId, command: &CommandId) -> Result<()> {
+        self.run(
+            "DELETE FROM commands WHERE device_id = ?1 AND id = ?2",
+            params![device.0, command.0],
+        )?;
+        Ok(())
+    }
+
     /// Replaces an outcome that was saved before.
     pub(crate) fn save_outcome(
         &self,
@@ -205,9 +213,8 @@ impl Tx<'_> {
             Command::OpenTerminal(command) => Ok((self.open_terminal(command)?, Vec::new())),
             Command::ResizeTerminal(command) => Ok((self.resize_terminal(command)?, Vec::new())),
             Command::CloseTerminal(command) => Ok((self.close_terminal(command)?, Vec::new())),
-            Command::UpdateServer => Ok((not_yet(), Vec::new())),
-            // These wait for Linear, which a transaction must not.
-            Command::ConnectLinear(_) | Command::DisconnectLinear => {
+            // These wait for others on the internet, which a transaction must not.
+            Command::ConnectLinear(_) | Command::DisconnectLinear | Command::UpdateServer => {
                 bail!("this command does not run in a transaction")
             }
         }

@@ -67,16 +67,36 @@ private func pullRequest(
     #expect(pullRequest(5, merge: .failed(MergeFailure(message: "No"))).isReady)
 }
 
-@Test func aTaskSaysWhereItStands() {
+@Test func onlyTasksThatCannotGoOnNeedTheUser() {
     var overview = Overview()
-    #expect(overview.detail(of: task("a")) == "not started")
-    #expect(overview.detail(of: task("a", .working, progress: "writing tests")) == "writing tests")
-    #expect(overview.detail(of: task("a", .paused)) == "paused")
-    overview.apply(.pullRequest(pullRequest(1, state: .merged)))
-    #expect(overview.detail(of: task("a", .done)) == "#1, merged")
-    overview.apply(.pullRequest(pullRequest(2, [.checksRunning])))
-    overview.apply(.pullRequest(pullRequest(3, state: .closed)))
-    #expect(overview.detail(of: task("a", .inReview)) == "#2, checks running")
+    let tasks = [
+        task("a", .readyToMerge), task("b", .done), task("c", .working, progress: "writing tests"),
+        task("d", .needsYou),
+    ]
+    for task in tasks { overview.apply(.task(task)) }
+    overview.apply(.pullRequest(pullRequest(1)))
+    #expect(overview.grouped(tasks).map(\.group) == [.needsYou, .working, .done])
+    #expect(overview.grouped(tasks).first?.tasks.map(\.id) == ["a", "d"])
+    #expect(overview.activity(of: tasks[0]) == "Ready to merge")
+    #expect(overview.activity(of: tasks[2]) == "Writing tests")
+
+    // Once the user has asked for the merge, there is nothing left to do for them.
+    overview.apply(.pullRequest(pullRequest(1, merge: .requested)))
+    #expect(overview.group(of: tasks[0]) == .waiting)
+    #expect(overview.activity(of: tasks[0]) == "Merging")
+}
+
+@Test func aTaskInReviewSaysWhatItWaitsFor() {
+    var overview = Overview()
+    let task = task("a", .inReview)
+    #expect(overview.group(of: task) == .waiting)
+    overview.apply(.pullRequest(pullRequest(1)))
+    overview.apply(.pullRequest(pullRequest(2, [.checksRunning, .checksNotStarted])))
+    #expect(overview.activity(of: task) == "Waits for checks")
+    overview.apply(.pullRequest(pullRequest(2, [.reviewNeeded])))
+    #expect(overview.activity(of: task) == "Waits for a review on GitHub")
+    overview.apply(.pullRequest(pullRequest(2, [.checksRunning, .checksFailed], checks: [.failed])))
+    #expect(overview.activity(of: task) == "1 check failed")
 }
 
 @Test func needsYouCollectsEverythingThatWaits() {

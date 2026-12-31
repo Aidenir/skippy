@@ -28,6 +28,8 @@ public struct AgentUsage: Sendable, Equatable, Identifiable {
     public let session: Limit?
     /// The plan is used up, and the agent now costs extra.
     public let usesPaidExtra: Bool
+    /// The plan is used up, and nothing starts by itself until this ends.
+    public let pause: PausedWork?
 
     public var id: AgentId { agentId }
 
@@ -37,6 +39,7 @@ public struct AgentUsage: Sendable, Equatable, Identifiable {
         week = Self.limit(.weekly, of: plan)
         session = Self.limit(.session, of: plan)
         usesPaidExtra = plan.usesPaidExtra
+        if case .paused(let work) = plan.automaticWork { pause = work } else { pause = nil }
     }
 
     /// Limits for one model alone are left out, because the meter has no room to explain them.

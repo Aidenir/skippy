@@ -35,7 +35,7 @@ skipper-server update        # download the newest version and install that
 skipper-server uninstall     # stop for good, and keep the data
 ```
 
-On a Mac the app does this. The server gets the `PATH` of the user's own shell, so that agents find the same tools. Options for `run` go after `--`, and stay until they are given again.
+On a Mac the app does this. On Linux an app can ask for the update too, and then the server runs the same steps itself. The server gets the `PATH` of the user's own shell, so that agents find the same tools. Options for `run` go after `--`, and stay until they are given again.
 
 ## What waits for the user
 

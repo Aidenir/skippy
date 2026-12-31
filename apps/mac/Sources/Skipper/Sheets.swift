@@ -45,14 +45,13 @@ struct SheetButtons: View {
 
 struct RenameView: View {
     let heading: String
-    let command: (String) -> Command
-    @Environment(AppModel.self) private var model
+    let rename: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var title: String
 
-    init(heading: String, title: String, command: @escaping (String) -> Command) {
+    init(heading: String, title: String, rename: @escaping (String) -> Void) {
         self.heading = heading
-        self.command = command
+        self.rename = rename
         _title = State(initialValue: title)
     }
 
@@ -61,7 +60,7 @@ struct RenameView: View {
             Text(heading).font(.system(size: 16, weight: .semibold))
             TextField("Name", text: $title).modifier(FieldBox())
             SheetButtons(action: "Rename", isEnabled: !name.isEmpty) {
-                model.perform(command(name))
+                rename(name)
                 dismiss()
             }
         }
