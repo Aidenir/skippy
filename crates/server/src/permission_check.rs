@@ -71,7 +71,7 @@ fn instructions(action: AskedFirst) -> String {
          Answer with exactly these five lines, and choose one of the given words for each:\n\
          ACTION: same, other or unclear\n\
          WHEN: lasting, once or unclear\n\
-         WHERE: none, chat, task, trip, everywhere or part\n\
+         WHERE: none, chat, task, trip, everywhere, elsewhere or part\n\
          LIMIT: none or some\n\
          DECIDED: yes or no\n\n\
          ACTION is same if the message itself names the action in question, in whatever words. \
@@ -80,10 +80,13 @@ fn instructions(action: AskedFirst) -> String {
          WHEN is lasting if it is about every time from now on, for example with always, ever, \
          every time, from now on or never ask again. It is once if it is about this time, or \
          about things that are there now.\n\
-         WHERE is the place that the message names. A trip is also called a project, so this \
-         project is trip. All trips or projects is everywhere. It is part if the message allows \
-         it only for one repository, one pull request or the like. It is none if the message \
-         names no place, which is common. A place that is only in the reason does not count.\n\
+         WHERE is the place that the message names. It is chat, task or trip only for the one \
+         that the person writes in, such as this task. A trip is also called a project, so this \
+         project is trip. All trips or projects is everywhere. It is elsewhere if the message \
+         is about another chat, task or trip, or calls one by its name. It is part if the \
+         message allows it only for one repository, one pull request or the like. It is none if \
+         the message names no place, which is common. A place that is only in the reason does \
+         not count.\n\
          LIMIT is some if the message sets a condition, an exception, a time limit or allows \
          only some cases. Words that only repeat the action in question are no limit.\n\
          DECIDED is yes if the person lets agents do it without asking. It is no if the message \
@@ -454,6 +457,7 @@ mod tests {
             ("task", [true, true, false, false]),
             ("trip", [true, true, true, false]),
             ("everywhere", [true, true, true, true]),
+            ("elsewhere", [false; 4]),
             ("part", [false; 4]),
             ("", [false; 4]),
         ] {
