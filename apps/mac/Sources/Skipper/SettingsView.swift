@@ -63,8 +63,9 @@ struct SettingsView: View {
         @ViewBuilder _ page: (ServerSession) -> some View
     ) -> some View {
         if let session = model.session {
-            // Nothing typed for one server stays for another.
-            page(session).id(session.server.id)
+            // Nothing typed for one server stays for another. The stack keeps that identity from
+            // the tabs, which would all take the title of one page.
+            VStack(spacing: 0) { page(session).id(session.server.id) }
         } else {
             ContentUnavailableView(
                 "No Server", systemImage: "server.rack",

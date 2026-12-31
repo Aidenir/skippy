@@ -198,6 +198,7 @@ final class AppModel {
             guard argument.hasPrefix("--run=") else { continue }
             let name = String(argument.dropFirst("--run=".count))
             AppAction(rawValue: name)?.run(in: self)
+            try? await Task.sleep(for: .milliseconds(300))
             if let page = SettingsPage(rawValue: name) { openSettings(page) }
         }
         for argument in arguments where argument.hasPrefix("--type=") {

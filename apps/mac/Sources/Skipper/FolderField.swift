@@ -62,7 +62,9 @@ struct FolderField: View {
 
     private var isOpen: Bool {
         // A list with only what is already in the field helps nobody.
-        isFocused && !found.isEmpty && text != chosen && found.map(\.path) != [text]
+        // The settings window focuses its first field by itself, which asks for no list yet.
+        if isNative, text.isEmpty { return false }
+        return isFocused && !found.isEmpty && text != chosen && found.map(\.path) != [text]
     }
 
     private var list: some View {
