@@ -67,6 +67,14 @@ struct ChatView: View {
     }
 }
 
+private struct ScrollPlace: Equatable {
+    let size: CGSize
+    /// How much there is below what is on screen.
+    let below: Double
+
+    var isAtEnd: Bool { below < 4 }
+}
+
 private struct MessagesView: View {
     let session: ServerSession
     let chat: Chat
@@ -75,9 +83,22 @@ private struct MessagesView: View {
     @Environment(AppModel.self) private var model
     @State private var openFolds: Set<ItemId> = []
 
+    private static let contentId = "messages"
+
     var body: some View {
         ScrollViewReader { scroll in
-            messages.environment(\.openFolds, openFolds).task(id: model.revealed) {
+            messages.environment(\.openFolds, openFolds)
+                .onScrollGeometryChange(for: ScrollPlace.self) {
+                    ScrollPlace(
+                        size: $0.containerSize, below: $0.contentSize.height - $0.visibleRect.maxY)
+                } action: { old, new in
+                    // The last message can hold a question, whose buttons have to stay on screen
+                    // when a panel opens beside it.
+                    if old.size != new.size, old.isAtEnd, !new.isAtEnd {
+                        scroll.scrollTo(Self.contentId, anchor: .bottom)
+                    }
+                }
+                .task(id: model.revealed) {
                 guard let revealed = model.revealed, revealed.chatId == chat.id else { return }
                 let isLoaded = await session.load(back: revealed.position, in: chat.id)
                 openFolds = Set(holder.timeline?.parents(of: revealed.itemId) ?? [])
@@ -111,6 +132,7 @@ private struct MessagesView: View {
             .padding(.vertical, 20)
             .frame(maxWidth: 860)
             .frame(maxWidth: .infinity)
+            .id(Self.contentId)
         }
         .defaultScrollAnchor(.bottom)
         .defaultScrollAnchor(.top, for: .alignment)

@@ -50,7 +50,7 @@ struct NewWorkView: View {
             VStack(alignment: .leading, spacing: 6) {
                 FieldLabel(
                     text: kind == .project
-                        ? "What should the \(ProjectWord.one) do?" : "What should the agent do?")
+                        ? "What should be done?" : "What should the agent do?")
                 TextField(
                     ticket == nil || kind == .chat ? "Give it some work" : "Anything to add to the ticket?",
                     text: $message, axis: .vertical
