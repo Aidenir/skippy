@@ -11,12 +11,12 @@ struct ChangesPanel: View {
     private var name: String { session.overview.name(of: changes.source) }
 
     /// Those whose lines are not on screen, because the file is closed or has changed since.
-    private var elsewhere: [ReviewComment] {
+    private var elsewhere: [LineComment] {
         changes.comments.filter { changes.line(for: $0) == nil }
     }
 
     /// The same for the one that is being written.
-    private var draftElsewhere: ReviewComment? {
+    private var draftElsewhere: LineComment? {
         changes.draft.flatMap { changes.line(for: $0) == nil ? $0 : nil }
     }
 
@@ -149,9 +149,13 @@ private struct FileHeader: View {
 
     private var isOpen: Bool { changes.open.contains(file.path) }
 
-    /// Only a folder on the server has files to open, and not those that are gone.
-    private var canBeOpened: Bool {
-        if case .worktree = changes.source { file.kind != .deleted } else { false }
+    /// The file in the chat's folder. Another worktree of the task can have a file with the same
+    /// name, so this one's folder counts. Only a folder has files to open, not a pull request.
+    private var openable: String? {
+        guard case .worktree(let id) = changes.source, file.kind != .deleted,
+            let folder = model.session?.overview.worktrees[id]?.folder
+        else { return nil }
+        return FileMention("\(folder)/\(file.path)", in: chat.folder)?.path
     }
 
     var body: some View {
@@ -186,9 +190,9 @@ private struct FileHeader: View {
             .buttonStyle(.plain)
             .accessibilityValue(isOpen ? "Open" : "Closed")
             .help(file.oldPath.map { "\(file.path), before \($0)" } ?? file.path)
-            if canBeOpened {
+            if let openable {
                 Button("Open \(fileName(file.path))", systemImage: "square.and.pencil") {
-                    model.openFile(named: file.path)
+                    model.openFile(openable, in: chat)
                 }
                 .labelStyle(.iconOnly)
                 .buttonStyle(.plain)
@@ -302,7 +306,7 @@ private struct LineRow: View {
 
 private struct CommentCard: View {
     let changes: CodeChanges
-    let comment: ReviewComment
+    let comment: LineComment
     let showsPath: Bool
 
     var body: some View {
@@ -321,7 +325,7 @@ private struct CommentCard: View {
 }
 
 private struct CommentPlace: View {
-    let comment: ReviewComment
+    let comment: LineComment
     let showsPath: Bool
 
     var body: some View {
@@ -333,7 +337,7 @@ private struct CommentPlace: View {
 
 private struct CommentEditor: View {
     let changes: CodeChanges
-    let draft: ReviewComment
+    let draft: LineComment
     let showsPath: Bool
     @FocusState private var isFocused: Bool
 

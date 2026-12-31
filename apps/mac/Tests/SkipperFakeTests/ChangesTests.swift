@@ -106,8 +106,8 @@ private struct TimedOut: Error {}
                     oldStart: 1, newStart: 1, heading: nil,
                     lines: [ChangedLine(kind: .added, text: "```sh")])
             ]))[0].lines[0]
-        let message = ReviewComment.message(
-            [ReviewComment(path: "README.md", lines: [line], text: "No")], about: "docs")
+        let message = LineComment.message(
+            [LineComment(path: "README.md", lines: [line], text: "No")], about: "docs")
         #expect(message.contains("````diff\n+```sh\n````\nNo"))
     }
 
