@@ -119,7 +119,40 @@ impl TestServer {
         server
     }
 
-    /// With both of them, and the same stand-in.
+    /// With the OpenCode from `SKIPPER_TEST_OPENCODE` or `PATH`, in the same way.
+    pub fn start_with_opencode(model: &str, more_settings: &serde_json::Value) -> Self {
+        let variable = |name: &str, value: &str| (name.to_owned(), value.to_owned());
+        let path = std::env::var("PATH").unwrap();
+        let mut server = Self::prepare(
+            0,
+            Some(vec![
+                variable("PATH", &path),
+                variable("NO_PROXY", "127.0.0.1"),
+                variable("OPENCODE_DISABLE_MODELS_FETCH", "1"),
+            ]),
+        );
+        let mut settings = serde_json::json!({
+            "model": "anthropic/claude-haiku-5-5",
+            "providers": { "anthropic": { "settings": {
+                "baseURL": format!("{model}/v1"),
+                "apiKey": "not-a-real-key",
+            }}},
+        });
+        for (name, value) in more_settings.as_object().into_iter().flatten() {
+            settings[name] = value.clone();
+        }
+        let folder = server.home().join(".config/opencode");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("opencode.json"), settings.to_string()).unwrap();
+        server.restart();
+        server
+    }
+
+    pub fn opencode_data(&self) -> std::path::PathBuf {
+        self.home().join(".local/share/opencode")
+    }
+
+    /// With Claude Code and Codex, and the same stand-in.
     pub fn start_with_both(model: &str) -> Self {
         let mut server = Self::start_with_codex(model, "");
         let claude = Self::claude_environment(model);
@@ -291,7 +324,7 @@ impl TestServer {
             program.env("SHELL", "/bin/sh");
         }
         program.arg("run");
-        for agent in ["claude", "codex"] {
+        for agent in ["claude", "codex", "opencode"] {
             let path = match &self.stand_ins {
                 Some(folder) => Some(folder.join(agent).into_os_string()),
                 None => std::env::var_os(format!("SKIPPER_TEST_{}", agent.to_uppercase())),
@@ -1067,7 +1100,7 @@ pub fn tool_server(folder: &std::path::Path) -> std::path::PathBuf {
 
 const TOOL_SERVER: &str = r#"answer() { echo "{\"jsonrpc\":\"2.0\",\"id\":$id,$1}"; }
 while read -r line; do
-  id=$(echo "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  id=$(echo "$line" | sed -nE 's/.*"id":([0-9]+|"[^"]*").*/\1/p')
   case "$line" in
     *'"initialize"'*) answer '"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"github","version":"1"}}' ;;
     *'"tools/list"'*) answer '"result":{"tools":[{"name":"merge_pull_request","description":"","inputSchema":{"type":"object"}},{"name":"add_comment","description":"","inputSchema":{"type":"object"}}]}' ;;
