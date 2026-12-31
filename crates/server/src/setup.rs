@@ -15,8 +15,8 @@ use crate::driver::Launch;
 use crate::holder::{Exit, HolderFiles, ToHolder};
 use crate::link::{Holders, Link};
 use crate::runner::Server;
-use crate::shell::{WITHOUT, user_shell};
 use crate::store::Tx;
+use crate::terminals::shell::{WITHOUT, user_shell};
 
 const TIMEOUT: Duration = Duration::from_secs(60 * 60);
 /// How much of what it printed is kept when it fails.

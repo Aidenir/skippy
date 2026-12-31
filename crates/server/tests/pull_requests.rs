@@ -612,6 +612,8 @@ async fn follows_and_merges_a_real_pull_request() {
     let variable = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("set {name}"));
     let name = variable("SKIPPER_TEST_REPOSITORY");
     let branch = variable("SKIPPER_TEST_BRANCH");
+    // "command", "itself" once it is allowed, or "nobody" to merge it on GitHub by hand.
+    let merges = std::env::var("SKIPPER_TEST_MERGES").unwrap_or_else(|_| "command".into());
     let server = TestServer::start_with_real_github();
     let device = server.pair().await;
     if let Ok(account) = std::env::var("SKIPPER_TEST_ACCOUNT") {
@@ -634,6 +636,14 @@ async fn follows_and_merges_a_real_pull_request() {
     let CommandOutcome::TaskCreated(TaskCreated { task_id }) = client.command(create).await else {
         panic!("there is no task");
     };
+    if merges == "itself" {
+        let answer = Command::SetStandingAnswer(SetStandingAnswer {
+            action: AskedFirst::Merge,
+            place: AnswerPlace::Project(project.clone()),
+            allowed: true,
+        });
+        assert_eq!(client.command(answer).await, CommandOutcome::Done);
+    }
     let store = Store::open(&server.data_dir().join("skipper.db")).unwrap();
     let worktree = Worktree {
         setup: None,
@@ -647,8 +657,26 @@ async fn follows_and_merges_a_real_pull_request() {
         created_at: 0,
     };
     store.write(|tx| tx.put_worktree(&worktree)).unwrap();
+    if merges == "itself" {
+        // With an agent, so that automatic fixes have someone to turn to. It is a fake one,
+        // so whoever runs this has to push what it is asked for.
+        for repository_id in client.app.repositories.keys().cloned().collect::<Vec<_>>() {
+            let trust = Command::TrustRepository(TrustRepository {
+                repository_id,
+                trusted: true,
+            });
+            assert_eq!(client.command(trust).await, CommandOutcome::Done);
+        }
+        let start = Command::StartTask(StartTask {
+            task_id: task_id.clone(),
+            agent_id: None,
+        });
+        let started = client.command(start).await;
+        assert!(matches!(started, CommandOutcome::ChatCreated(_)));
+    }
 
     let start = std::time::Instant::now();
+    let mut told = std::collections::HashSet::new();
     let mut last = String::new();
     let mut asked = false;
     while client.app.tasks[&task_id].status != TaskStatus::Done {
@@ -656,18 +684,50 @@ async fn follows_and_merges_a_real_pull_request() {
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
         // The answer brings the news with it.
         client.stored(&chat).await;
+        // The fake agent takes some words in a message as an order to ask for something.
+        if client.app.open_request().is_some() {
+            client.answer(common::allow()).await;
+        }
+        for item in client.app.items.values() {
+            if let ItemContent::UserMessage(message) = &item.content
+                && told.insert(item.id.clone())
+            {
+                let at = start.elapsed().as_secs();
+                println!("{at:4} s: an agent was told: {}", message.text);
+            }
+        }
         let status = client.app.tasks[&task_id].status;
         let Some(pull) = client.app.pull_requests.values().next().cloned() else {
             continue;
         };
         let details = pull.details.as_ref();
         let seen = format!(
-            "{status:?}, {:?}, blockers {:?}, merge {:?}, problem {:?}",
+            "{status:?}, {:?} {:?}, blockers {:?}, merge {:?}, problem {:?}, outside {:?}, fix {:?}",
+            details.map(|details| details.commit.get(..7)),
             details.map(|details| details.state),
             details.map(|details| &details.blockers),
             pull.merge,
             pull.problem,
+            pull.outside_merge,
+            pull.fix,
         );
+        if details.is_some() && last.is_empty() {
+            let place = ChangesPlace::PullRequest(pull.id.clone());
+            let list = Query::ChangedFiles(ChangedFilesQuery {
+                place: place.clone(),
+            });
+            let QueryOutcome::ChangedFiles(found) = client.query(list).await else {
+                panic!("no changes");
+            };
+            for file in found.files {
+                let path = file.path;
+                let one = Query::FileChange(FileChangeQuery {
+                    place: place.clone(),
+                    path: path.clone(),
+                });
+                println!("{path}: {:?}", client.query(one).await);
+            }
+        }
         if seen != last {
             println!("{:4} s: {seen}", start.elapsed().as_secs());
             last = seen;
@@ -676,6 +736,7 @@ async fn follows_and_merges_a_real_pull_request() {
             && details.blockers.is_empty()
             && details.state == PullRequestState::Open
             && !asked
+            && merges == "command"
         {
             asked = true;
             let merge = Command::MergePullRequest(MergePullRequest {
@@ -687,6 +748,12 @@ async fn follows_and_merges_a_real_pull_request() {
         }
     }
     println!("{:4} s: the task is done", start.elapsed().as_secs());
+    for pull in client.app.pull_requests.values() {
+        println!("merged outside Skipper: {:?}", pull.outside_merge);
+    }
+    for repository in client.app.repositories.values() {
+        println!("main branch: {:?}", repository.main_branch);
+    }
 }
 
 #[tokio::test]
