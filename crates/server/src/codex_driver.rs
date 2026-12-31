@@ -8,8 +8,8 @@ use anyhow::{Context, Result};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use skipper_protocol::{
-    Agent, AgentAbilities, AgentId, AgentOptions, Answer, PermissionKind, PlanLimit, PlanLimitKind,
-    Question, QuestionAnswer, RequestContent,
+    Agent, AgentAbilities, AgentId, AgentOptions, Answer, ChatSettings, PermissionKind, PlanLimit,
+    PlanLimitKind, Question, QuestionAnswer, RequestContent,
 };
 
 use crate::codex_options::Heard;
@@ -259,14 +259,14 @@ impl Driver for CodexDriver {
             .collect()
     }
 
-    fn recover(&self, state: &Value, text: &str) -> Option<String> {
-        let thread = State::load(state).thread;
+    fn recover(&self, state: &Value, text: &str, settings: &ChatSettings) -> Option<String> {
+        let state = State::load(state);
         Some(say(
             RECOVER,
-            &thread,
+            &state.thread,
             RECOVER,
             vec![words(text)],
-            Map::new(),
+            state.offers.turn(settings),
         ))
     }
 

@@ -167,7 +167,8 @@ impl Tx<'_> {
         // One that took over is told what to go on with as soon as it can listen.
         if recover
             && !self.has_pending_brief(&chat.id)?
-            && let Some(input) = driver.recover(&session.driver_state, RECOVERY_TEXT)
+            && let Some(input) =
+                driver.recover(&session.driver_state, RECOVERY_TEXT, &chat.settings)
         {
             self.add_input(&session.id, &input)?;
         }
@@ -201,19 +202,20 @@ impl Tx<'_> {
              WHERE chat_id = ?1 AND waiting AND session_id IS NOT ?2 ORDER BY position",
             [&session.chat_id.0, &session.id],
         )?;
+        let chat = self
+            .chat(&session.chat_id)?
+            .context("the chat is missing")?;
         if waiting.is_empty() {
             if let Some(brief) = self.brief_to_go_on(session)? {
                 let text = format!("{brief}\n\n{GO_ON_TEXT}");
-                if let Some(input) = driver.recover(&session.driver_state, &text) {
+                self.configure(session, driver, &chat.settings)?;
+                if let Some(input) = driver.recover(&session.driver_state, &text, &chat.settings) {
                     self.add_input(&session.id, &input)?;
                     self.briefed(session)?;
                 }
             }
             return Ok(());
         }
-        let chat = self
-            .chat(&session.chat_id)?
-            .context("the chat is missing")?;
         self.configure(session, driver, &chat.settings)?;
         for item in waiting {
             if let ItemContent::UserMessage(message) = &item.content {
