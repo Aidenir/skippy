@@ -104,7 +104,11 @@ private fun Screens(model: AppModel) {
     holder.SaveableStateProvider(screen?.toString() ?: model.tab.name) {
         when (screen) {
             null -> Tabs(model)
-            is Screen.ChatScreen -> ChatPage(screen.chatId)
+            is Screen.ChatScreen -> {
+                // A notification can open a chat before it is known that the chat belongs to a task.
+                val taskId = place.overview.chats[screen.chatId]?.taskId
+                if (taskId != null) TaskPage(taskId) else ChatPage(screen.chatId)
+            }
             is Screen.TaskScreen -> TaskPage(screen.taskId)
             is Screen.ChangesScreen -> ChangesPage(screen.pullRequestId)
             is Screen.NewWork -> NewWorkPage(screen.isProject)

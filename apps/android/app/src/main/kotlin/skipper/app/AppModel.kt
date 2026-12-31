@@ -153,7 +153,7 @@ class AppModel(
     }
 
     fun forget(server: SavedServer) {
-        sessions[server.id]?.stop()
+        sessions[server.id]?.end()
         sessions = sessions - server.id
         keys.remove(server.keyName)
         edit { saved ->

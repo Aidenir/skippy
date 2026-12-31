@@ -95,10 +95,20 @@ class ServerSession(
         if (job == null) job = scope.launch { run() }
     }
 
+    /**
+     * Disconnects until the next [start]. Commands without an answer wait for it. The server may
+     * have done them already, and only recognizes them by the ids they have now.
+     */
     fun stop() {
         job?.cancel()
         job = null
         transport?.close()
+        mutableState.update { it.copy(status = Status.Connecting) }
+    }
+
+    /** Disconnects for good. */
+    fun end() {
+        stop()
         failCommands(NOT_CONNECTED)
     }
 
