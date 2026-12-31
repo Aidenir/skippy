@@ -1,3 +1,4 @@
+- Fixed: when OpenCode started slowly, a chat could use one of OpenCode's free online models, so messages went to a service you did not choose. This could happen in 0.1.2 and 0.1.3. Skipper now only uses those models in a chat where you pick one. If an older OpenCode chat says that its model is unavailable, pick a model for it.
 - Use Pi as an agent beside Claude, Codex and OpenCode. It needs Pi 1.1.0 or later.
 - Plan first now also works with OpenCode and Pi.
 - The list of OpenCode models is complete, also when OpenCode starts slowly.
