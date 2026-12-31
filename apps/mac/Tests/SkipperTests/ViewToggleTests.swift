@@ -1,5 +1,7 @@
+import AppKit
 import SkipperCore
 import SkipperProtocol
+import SwiftUI
 import Testing
 
 @testable import Skipper
@@ -89,5 +91,38 @@ import Testing
         #expect(model.showsDetails)
         AppAction.toggleChatSidebar.run(in: model)
         #expect(!model.allowsDetails && model.openedDetails.isEmpty)
+    }
+
+    /// Draws the chat too narrow for the details to have a place of their own.
+    @Test func detailsOpenAndCloseInANarrowPanel() async throws {
+        let (model, project) = try await example()
+        let session = try #require(model.session)
+        let chat = try #require(session.overview.chats[project.chatId])
+        let host = NSHostingView(rootView: ChatView(session: session, chat: chat).environment(model))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 500, height: 600), styleMask: [.titled],
+            backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+
+        func wait(until isDone: () -> Bool) async throws {
+            for _ in 0..<100 where !isDone() {
+                host.layoutSubtreeIfNeeded()
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(isDone())
+        }
+        for _ in 0..<10 {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(!model.showsDetails)
+        AppAction.toggleChatSidebar.run(in: model)
+        try await wait { model.showsDetails }
+        AppAction.toggleChatSidebar.run(in: model)
+        try await wait { !model.showsDetails }
+        AppAction.toggleChatSidebar.run(in: model)
+        try await wait { model.showsDetails }
     }
 }

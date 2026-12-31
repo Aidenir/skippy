@@ -185,7 +185,7 @@ final class AppModel {
             }
         }
         // Buttons that hide something need it on screen first.
-        try? await Task.sleep(for: .milliseconds(500))
+        try? await Task.sleep(for: .milliseconds(1500))
         for argument in arguments {
             if argument.hasPrefix("--draft="), let chat {
                 var file = DraftAttachment(
