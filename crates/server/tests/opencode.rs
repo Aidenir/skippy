@@ -467,7 +467,8 @@ async fn it_continues_after_its_process_is_killed() {
         ends(&client.app),
         [TurnEndReason::AgentLost, TurnEndReason::Finished]
     );
-    assert!(client.app.said()[1].contains("You were interrupted"));
+    let said = &client.app.said()[1];
+    assert!(said.contains("You were interrupted"), "{said}");
     assert!(model.seen.lock().unwrap().contains("count 100000"));
 }
 

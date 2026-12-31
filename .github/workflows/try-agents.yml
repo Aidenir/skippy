@@ -1,0 +1,28 @@
+name: Try agents on a Mac
+on:
+  push:
+    branches: [claude/project-thread-q6uxea]
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: macos-26-intel
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo test -p skipper-server --test opencode --locked --no-run
+      # The tests come right after the installation, when everything is slowest.
+      - run: npm install --global @opencode/cli@2.7.0
+      - run: |
+          failed=0
+          for round in 1 2 3; do
+            echo "Round $round"
+            RUST_LOG=error cargo test -p skipper-server --test opencode --locked -- --ignored || failed=1
+          done
+          exit $failed

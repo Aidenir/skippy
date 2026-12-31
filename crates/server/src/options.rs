@@ -16,7 +16,8 @@ use tokio::process::Command;
 use crate::driver::Driver;
 use crate::runner::Server;
 
-const MAX_WAIT: Duration = Duration::from_secs(30);
+/// The first start after an agent was installed can take most of a minute.
+const MAX_WAIT: Duration = Duration::from_secs(90);
 /// Clients ask every time the user opens a list.
 const KEPT: Duration = Duration::from_secs(5 * 60);
 /// An agent that needed this long can have left something out.
