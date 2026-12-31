@@ -1,0 +1,24 @@
+name: Try
+on:
+  push:
+    branches: [claude/project-thread-1aotps]
+permissions:
+  contents: read
+jobs:
+  all:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: security default-keychain; security list-keychains
+      - run: cargo test -p skipper-server --test linear --locked
+        timeout-minutes: 8
+      - if: always()
+        run: security default-keychain; security list-keychains
+      - run: npm install --global @anthropic-ai/claude-code@2.1.358
+      - run: cargo test -p skipper-server --test claude --locked -- --ignored
+        timeout-minutes: 8
+      - run: cargo test --workspace --locked --no-fail-fast
+        timeout-minutes: 20
