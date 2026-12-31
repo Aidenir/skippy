@@ -86,6 +86,12 @@ extension AppModel {
         project ?? chat.flatMap { session?.overview.project(of: $0) }
     }
 
+    /// Also when a terminal or a file is in front of them.
+    private func openMessages(of chatId: ChatId) {
+        destination = .chat(chatId)
+        if let chat = session?.overview.chats[chatId] { show(.chat, in: chat) }
+    }
+
     /// What needs a second yes ends up in `confirmation`.
     func run(_ target: PaletteEntry.Target) {
         guard let overview = session?.overview else {
@@ -115,10 +121,10 @@ extension AppModel {
                 confirmMerge(pullRequest, with: method)
             }
         case .message(let chatId, let itemId, let position):
-            destination = .chat(chatId)
+            openMessages(of: chatId)
             revealed = RevealedMessage(chatId: chatId, itemId: itemId, position: position)
         case .send(let text, let chatId):
-            destination = .chat(chatId)
+            openMessages(of: chatId)
             session?.sendMessage(text, to: chatId)
         case .newTask(let title, let projectId):
             destination = .tasks(projectId)
