@@ -1,10 +1,6 @@
-- The buttons for tasks, files, terminals and details stay in place, show what is open, and hide it again.
-- Settings look and work like those of other Mac apps.
-- Use OpenCode beside Claude and Codex, with the logins and models you have set up in it. It needs OpenCode 2.
-- Open the web pages that agents and terminals run, also those on a server.
-- Copy a repository from an address, straight into a new project.
-- Choose the model when you start a project or a chat.
-- A light look, a list of shortcuts, and a choice for what Return does.
-- Show files in Finder.
-- Update a server on another computer from the settings, and see which versions of the agents it has.
-- Safer reviews: when a comment by someone who cannot push changes, Skipper asks again before an agent looks at it.
+- Projects are now called trips. Searching for "project" still finds them.
+- Tasks that are being worked on or need you stay in the sidebar, also when you open something else.
+- What you ask in a trip's chat goes to the task it belongs to, or to a new one. You see which, and one click opens it.
+- Keep several start folders and pick one for each new chat or trip. Skipper writes a SKIPPER.md in each, which tells agents what the folder is about.
+- OpenCode chats now always use the effort you chose, and show the list of models on slower machines too.
+- The last message stays on screen when a panel opens.
