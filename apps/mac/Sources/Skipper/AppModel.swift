@@ -199,8 +199,6 @@ final class AppModel {
             let name = String(argument.dropFirst("--run=".count))
             AppAction(rawValue: name)?.run(in: self)
             try? await Task.sleep(for: .milliseconds(300))
-            print("DIAG \(name) shows=\(showsDetails) allows=\(allowsDetails) opened=\(openedDetails.count) at=\(Date.now.timeIntervalSince1970)")
-            fflush(stdout)
             if let page = SettingsPage(rawValue: name) { openSettings(page) }
         }
         for argument in arguments where argument.hasPrefix("--type=") {
