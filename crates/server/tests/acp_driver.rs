@@ -528,7 +528,7 @@ fn a_conversation_is_asked_for_again_until_the_agent_knows_its_models() {
         "data": { "errorName": "CatalogNotReady" },
     }});
     for _ in 0..5 {
-        let events = read(&mut state, &[not_yet.clone()]);
+        let events = read(&mut state, std::slice::from_ref(&not_yet));
         assert!(
             matches!(&events[..], [AgentEvent::Send { input, .. }] if input.contains("session/new")),
             "{events:?}"
