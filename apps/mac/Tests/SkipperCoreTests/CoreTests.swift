@@ -125,3 +125,57 @@ import Testing
     let copy = try JSONDecoder().decode(PanelNode.self, from: JSONEncoder().encode(layout))
     #expect(copy == layout)
 }
+
+@Test func wordsWithAMarkCanBeCompleted() {
+    func find(_ text: String) -> Completion? { Completion(in: text, at: text.endIndex) }
+    #expect(find("Look at @src/or")?.query == "src/or")
+    #expect(find("Look at @src/or")?.kind == .file)
+    #expect(find("/rev")?.query == "rev")
+    #expect(find("/rev")?.kind == .command)
+    #expect(find("/usr/bin") == nil)
+    #expect(find("Then /rev") == nil)
+    #expect(find("me@example.com") == nil)
+    #expect(find("@done ") == nil)
+    #expect(find("") == nil)
+
+    let text = "See @or now"
+    let cursor = text.index(text.startIndex, offsetBy: 7)
+    let completion = Completion(in: text, at: cursor)
+    #expect(completion.map { String(text[$0.range]) } == "@or")
+}
+
+@Test func tablesAreFoundInText() {
+    let text = """
+        Before
+        | Name | Size |
+        | :--- | ---: |
+        | a \\| b | 1 |
+        | short |
+        After
+        """
+    #expect(
+        markdownBlocks(text) == [
+            .paragraph("Before"),
+            .table(header: ["Name", "Size"], rows: [["a | b", "1"], ["short", ""]]),
+            .paragraph("After"),
+        ])
+    #expect(markdownBlocks("a | b") == [.paragraph("a | b")])
+    #expect(markdownBlocks("```\na | b\n--- | ---\n```") == [.code(language: "", "a | b\n--- | ---")])
+}
+
+@Test func anotherModelKeepsOnlyWhatItCanDo() {
+    let large = Model(
+        id: "large", name: "Large", description: nil, effortLevels: ["low", "high"],
+        defaultEffort: "low", isDefault: true, supportsFast: true)
+    let small = Model(
+        id: "small", name: "Small", description: nil, effortLevels: [], defaultEffort: nil,
+        isDefault: false, supportsFast: nil)
+    let options = AgentOptions(models: [large, small], commands: [])
+    let settings = ChatSettings(model: nil, effort: "high", planFirst: true, fast: true)
+    #expect(options.summary(of: settings) == "Large, high, fast")
+    #expect(settings.with(large).effort == "high")
+    #expect(
+        settings.with(small)
+            == ChatSettings(model: "small", effort: nil, planFirst: true, fast: false))
+    #expect(options.summary(of: settings.with(small)) == "Small")
+}

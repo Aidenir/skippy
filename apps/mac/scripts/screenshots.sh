@@ -19,6 +19,8 @@ shoot() {
 }
 
 shoot chat --example
+shoot files --example "--draft=Put the button where @src"
+shoot commands --example --draft=/
 shoot tasks --example --run=toggleTasks
 shoot needs-you --example --run=showNeedsYou
 shoot new-project --example --run=newProject

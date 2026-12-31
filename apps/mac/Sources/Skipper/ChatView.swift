@@ -98,13 +98,15 @@ private struct OutgoingView: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 6) {
-            Bubble(text: message.text).opacity(0.6)
+            AttachmentsView(attachments: message.attachments)
+            if !message.text.isEmpty { Bubble(text: message.text).opacity(0.6) }
             if let failure = message.failure {
                 HStack(spacing: 10) {
                     Text("Not sent. \(failure)").foregroundStyle(Theme.red)
                     Button("Try again") {
                         session.discard(message)
-                        session.sendMessage(message.text, to: message.chatId)
+                        session.sendMessage(
+                            message.text, attachments: message.attachments, to: message.chatId)
                     }
                     Button("Discard") { session.discard(message) }
                 }

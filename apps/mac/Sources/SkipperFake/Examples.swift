@@ -112,6 +112,13 @@ extension FakeServer {
         let sizes = addProject(
             title: "Size guide", agentId: "claude", repositoryIds: [docs], updatedAt: now - day)
         addTask("Collect the sizes of every brand", in: sizes)
+        decide(
+            .relatedTicket, "Start on SHOP-61 as well?",
+            details: "It asks for the same sizes in the help, so one change could cover both.",
+            options: [
+                QuestionOption(id: "yes", label: "Start it", description: nil),
+                QuestionOption(id: "no", label: "Leave it", description: nil),
+            ], projectId: sizes)
         addProject(
             title: "Dependency updates", agentId: "codex",
             repositoryIds: [repository(at: "/work/shop", trust: .trusted)],
@@ -217,6 +224,12 @@ extension FakeServer {
                 BackgroundShell(
                     command: "npm run dev", status: .running,
                     output: "Ready on http://localhost:3000\n", exitCode: nil)))
+        let words = add(said("You can merge everything in this project."))
+        let answer = give(
+            .merge, .project(project), allowed: true,
+            words: UsersWords(
+                chatId: chat, itemId: words.id, text: "You can merge everything in this project."))
+        _ = add(.standingAnswer(StandingAnswerNote(answer: answer, removed: false)))
         ask(
             .permission(
                 Permission(
