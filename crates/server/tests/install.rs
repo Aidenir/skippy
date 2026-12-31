@@ -7,7 +7,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command as Program};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::{App, TestServer};
 use nix::sys::signal::{Signal, kill};
@@ -210,6 +210,12 @@ async fn only_newer_versions_are_installed() {
 
     // It starts again when something else stopped it.
     machine.service.stop().unwrap();
+    // On a Mac the lock can outlast the server for a moment. An installer waits for it too.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while machine.dir.is_locked().unwrap() {
+        assert!(Instant::now() < deadline, "something still holds the lock");
+        std::thread::sleep(Duration::from_millis(10));
+    }
     assert_eq!(machine.install(&first).unwrap(), installed("1.0.0"));
 
     let broken = machine.version("2.0.0", &format!("exec {SERVER} \"$@\" --listen 0.0.0.0:1"));
