@@ -966,7 +966,14 @@ fn only_adds(arguments: &[Word], remote: &str, place: &Place) -> bool {
     // These can turn a plain push into any other.
     let is_set = setting(&format!("remote.{remote}.push")).is_some()
         || setting(&format!("remote.{remote}.mirror")).is_some()
-        || setting("push.default").as_deref() == Some("matching");
+        || setting("push.default").as_deref() == Some("matching")
+        || ["push.recurseSubmodules", "submodule.recurse"]
+            .iter()
+            .any(|name| {
+                // These also push the repositories inside this one.
+                setting(name)
+                    .is_some_and(|value| !matches!(value.as_str(), "no" | "false" | "check"))
+            });
     let is_harmless = |word: &Word| {
         let text = word.text.as_str();
         let takes_away = text.starts_with(['+', ':']) || text.ends_with(':');
@@ -2208,6 +2215,14 @@ mod tests {
         );
         git(folder.path(), &["config", "--unset-all", elsewhere[1]]);
         check(false, &["git push origin main"]);
+        for (name, value) in [
+            ("push.recurseSubmodules", "on-demand"),
+            ("submodule.recurse", "true"),
+        ] {
+            git(folder.path(), &["config", name, value]);
+            check(true, &["git push origin main"]);
+            git(folder.path(), &["config", "--unset", name]);
+        }
         git(
             folder.path(),
             &["config", "remote.origin.push", "+feature:main"],

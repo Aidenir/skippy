@@ -485,8 +485,8 @@ fn a_project_and_all_that_belongs_to_it_is_saved_and_announced() {
         })
         .unwrap();
     let snapshot = store.read(|tx| tx.snapshot()).unwrap();
-    // An open pull request changes the task, and that is news in the project.
-    assert_eq!(snapshot.tasks[0].status, TaskStatus::InReview);
+    // An open question changes the task, and that is news in the project.
+    assert_eq!(snapshot.tasks[0].status, TaskStatus::NeedsYou);
     assert_eq!(snapshot.projects.len(), 1);
     assert_eq!(snapshot.repositories, [repository]);
     assert_eq!(snapshot.tickets, [ticket]);
