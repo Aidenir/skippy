@@ -267,7 +267,7 @@ class Example {
             webPages = listOf(WebPage("page", "gift", null, "gift-chat", null, 3000u, false, true)),
             services = listOf(Service(ServiceId.Linear, ServiceState.Connected, "you@example.com")),
             standingAnswers = emptyList(),
-            settings = ServerSettings("/work", null, emptyList()))
+            settings = ServerSettings("/work", listOf("/work", "/clients"), agentDefaults = emptyList()))
     }
 }
 

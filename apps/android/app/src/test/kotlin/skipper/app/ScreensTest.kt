@@ -167,11 +167,33 @@ class ScreensTest {
         app.onNodeWithText("Let people follow a product").performScrollTo().performClick()
         waitFor("SHOP-60  Let people")
         picture("new-trip-ticket")
+        app.onNodeWithText("Agents can use every repository", substring = true).performScrollTo()
+        app.onNodeWithText("/work").assertExists()
         app.onNodeWithText("Start").performClick()
         waitUntil { example.commands.any { it is Command.SendMessage } }
-        assertEquals("ticket-60", example.commands.filterIsInstance<Command.CreateProject>().single().data.ticketId)
+        val created = example.commands.filterIsInstance<Command.CreateProject>().single().data
+        assertEquals("ticket-60", created.ticketId)
+        assertEquals("/work", created.startFolder)
         assertEquals("Start on SHOP-60.", example.commands.filterIsInstance<Command.SendMessage>().single().data.text)
         waitFor("Ask, or give it new work")
+    }
+
+    @Test fun aQuickChatStartsInAnotherFolder() {
+        start()
+        waitFor("npm install qrcode")
+        app.runOnUiThread { model.open(Screen.NewWork(isProject = false)) }
+        waitFor("Start folder")
+        app.onNodeWithText("Change").performScrollTo().performClick()
+        waitFor("clients")
+        waitFor("shop")
+        picture("start-folder")
+        app.onNodeWithText("shop").performScrollTo().performClick()
+        waitFor("Keep it in the list of start folders")
+        app.onNodeWithText("Start").performClick()
+        waitUntil { example.commands.any { it is Command.CreateChat } }
+        assertEquals("/work/shop", example.commands.filterIsInstance<Command.CreateChat>().single().data.folder)
+        val edit = example.commands.filterIsInstance<Command.EditSettings>().single().data
+        assertEquals(EditSettings(addStartFolder = "/work/shop"), edit)
     }
 
     @Test fun settings() {

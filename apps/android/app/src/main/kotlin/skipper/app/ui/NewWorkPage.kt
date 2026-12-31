@@ -20,13 +20,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import skipper.core.ServerSession
 import skipper.core.Status
-import skipper.core.isRepositoryAddress
+import skipper.core.projectsHaveStartFolders
 import skipper.core.summary
 import skipper.protocol.*
 
@@ -45,23 +43,26 @@ fun NewWorkPage(startsWithProject: Boolean) {
     var settings by remember(agentId) { mutableStateOf<ChatSettings?>(null) }
     var ticket by remember { mutableStateOf<Ticket?>(null) }
     var folders by rememberSaveable { mutableStateOf(emptyList<String>()) }
-    val startFolder = here.overview.settings.startFolder
-    var folder by rememberSaveable { mutableStateOf<String?>(null) }
+    var pickedFolder by rememberSaveable { mutableStateOf<String?>(null) }
+    var keepsFolder by rememberSaveable { mutableStateOf(true) }
+    val startFolder = here.overview.settings.startFolderFor(isProject, pickedFolder)
     var failure by remember { mutableStateOf<String?>(null) }
     var isBusy by remember { mutableStateOf(false) }
 
-    val canStart = !isBusy && if (isProject) ticket != null || message.isNotBlank() else folder ?: startFolder != null
+    val canStart = !isBusy && if (isProject) ticket != null || message.isNotBlank() else startFolder != null
     fun start() {
         isBusy = true
         failure = null
         // In the scope of the app, so that turning the phone does not stop it halfway.
         model.scope.launch {
-            failure = if (isProject) {
+            failure = keepStartFolder(here, startFolder, isProject, keepsFolder) ?: if (isProject) {
                 // A ticket alone would leave the project's agent with nothing to do.
                 val text = message.trim().ifEmpty { "Start on ${ticket?.key}." }
                 model.createProject(
-                    CreateProject(agentId = agentId, ticketId = ticket?.id, repositoryFolders = folders), settings, text)
-            } else startChat(here, CreateChat(agentId = agentId, settings = settings), folder, message.trim())
+                    CreateProject(
+                        agentId = agentId, ticketId = ticket?.id, repositoryFolders = folders, startFolder = startFolder),
+                    settings, text)
+            } else model.createChat(CreateChat(agentId = agentId, settings = settings, folder = startFolder), message.trim())
             isBusy = false
         }
     }
@@ -77,10 +78,11 @@ fun NewWorkPage(startsWithProject: Boolean) {
                 message, { message = it }, if (isProject && ticket != null) "Anything to add to the ticket?" else "What should be done?",
                 inset.fillMaxWidth(), minLines = 3, maxLines = 8,
                 options = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences))
-            if (isProject) {
-                TicketPicker(ticket) { ticket = it }
-                RepositoryPicker(folders) { folders = it }
-            } else FolderPicker(startFolder, folder) { folder = it }
+            if (isProject) TicketPicker(ticket) { ticket = it }
+            if (!isProject || here.overview.settings.projectsHaveStartFolders) {
+                StartFolderPicker(isProject, startFolder, keepsFolder, { keepsFolder = it }) { pickedFolder = it }
+            }
+            if (isProject) RepositoryPicker(folders, isExtra = startFolder != null) { folders = it }
             GroupTitle("Agent")
             Row(inset.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 for (agent in here.state.agents) {
@@ -94,16 +96,6 @@ fun NewWorkPage(startsWithProject: Boolean) {
             MainButton(if (isBusy) "Starting…" else "Start", Modifier.fillMaxWidth(), canStart, ::start)
         }
     }
-}
-
-/** The first folder that is ever chosen becomes the one for all new chats. */
-private suspend fun startChat(here: Place, create: CreateChat, folder: String?, message: String): String? {
-    if (folder != null && here.overview.settings.startFolder == null) {
-        val outcome = here.session.perform(Command.EditSettings(EditSettings(startFolder = folder)))
-        if (outcome is CommandOutcome.Failed) return outcome.data.message
-        return here.model.createChat(create, message)
-    }
-    return here.model.createChat(create.copy(folder = folder), message)
 }
 
 @Composable
@@ -140,7 +132,7 @@ private fun TicketPicker(ticket: Ticket?, choose: (Ticket?) -> Unit) {
 
 /** Asks the server after a pause in the typing. */
 @Composable
-private fun found(search: String, query: (String) -> Query) = place.let { here ->
+internal fun found(search: String, query: (String) -> Query) = place.let { here ->
     produceState<QueryOutcome?>(null, search, here.state.status == Status.Online) {
         if (here.state.status != Status.Online) return@produceState
         if (search.isNotEmpty()) delay(300)
@@ -149,81 +141,9 @@ private fun found(search: String, query: (String) -> Query) = place.let { here -
 }
 
 @Composable
-private fun ChosenRow(title: String, action: String, onClick: () -> Unit) = Row(
+internal fun ChosenRow(title: String, action: String, onClick: () -> Unit) = Row(
     Modifier.fillMaxWidth().padding(horizontal = 20.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
 ) {
     Words(title, Modifier.weight(1f), maxLines = 2)
     LinkText(action, onClick = onClick)
-}
-
-@Composable
-private fun RepositoryPicker(folders: List<String>, change: (List<String>) -> Unit) {
-    val here = place
-    val model = here.model
-    var search by rememberSaveable { mutableStateOf("") }
-    var isCloning by remember { mutableStateOf(false) }
-    // Cloning takes minutes, and other folders can be added in the meantime.
-    val latest = androidx.compose.runtime.rememberUpdatedState(folders)
-    fun add(path: String) {
-        if (path !in latest.value) change(latest.value + path)
-        search = ""
-    }
-    GroupTitle("Repositories it works in")
-    for (path in folders) ChosenRow(path.substringAfterLast('/'), "Remove") { change(folders - path) }
-    Field(
-        search, { search = it }, "Search, or paste an address", Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-        options = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri))
-    if (isCloning) {
-        Small("Copying it to the server. This can take a few minutes.", Modifier.padding(horizontal = 20.dp))
-    } else if (isRepositoryAddress(search)) {
-        OtherButton("Copy it to the server", Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-            isCloning = true
-            model.scope.launch {
-                val outcome = clone(here.session, search.trim())
-                isCloning = false
-                outcome.fold(::add) { model.alert = it.message }
-            }
-        }
-    }
-    FolderResults(search, repositoriesOnly = true, folders, ::add)
-}
-
-private suspend fun clone(session: ServerSession, address: String): Result<String> =
-    when (val outcome = session.perform(Command.CloneRepository(CloneRepository(address)))) {
-        is CommandOutcome.RepositoryCloned -> Result.success(outcome.data.folder)
-        is CommandOutcome.Failed -> Result.failure(Exception(outcome.data.message))
-        else -> Result.failure(Exception("The server did not say where it is."))
-    }
-
-@Composable
-private fun FolderResults(search: String, repositoriesOnly: Boolean, without: List<String>, choose: (String) -> Unit) {
-    val outcome by found(search) { Query.FindFolders(FindFoldersQuery(it, repositoriesOnly, 8u)) }
-    (outcome as? QueryOutcome.Failed)?.let {
-        Small(it.data.message, Modifier.padding(horizontal = 20.dp), palette.red)
-    }
-    for (found in (outcome as? QueryOutcome.Folders)?.data?.folders.orEmpty().filter { it.path !in without }) {
-        ListRow(found.path.substringAfterLast('/').ifEmpty { "/" }, found.path, hasMarkColumn = false) {
-            choose(found.path)
-        }
-    }
-}
-
-/** Where a quick chat starts. It is asked for once, and then only on request. */
-@Composable
-private fun FolderPicker(startFolder: String?, folder: String?, choose: (String?) -> Unit) {
-    var isChoosing by rememberSaveable { mutableStateOf(false) }
-    var search by rememberSaveable { mutableStateOf("") }
-    GroupTitle("Folder on the server")
-    val current = folder ?: startFolder
-    if (current != null && !isChoosing) return ChosenRow(current, "Change") { isChoosing = true }
-    if (startFolder == null) {
-        Small("You choose it once, and new chats start there too.", Modifier.padding(horizontal = 20.dp))
-    }
-    Field(
-        search, { search = it }, "Search, or type a path", Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-        options = KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false, keyboardType = KeyboardType.Uri))
-    FolderResults(search, repositoriesOnly = false, emptyList()) {
-        choose(it)
-        isChoosing = false
-    }
 }

@@ -60,6 +60,15 @@ class CoreTest {
         assertEquals(listOf(MarkdownBlock.Code("unfinished")), markdownBlocks("```\nunfinished"))
     }
 
+    @Test fun olderServersHaveOneStartFolder() {
+        val old = ServerSettings("/a", agentDefaults = emptyList())
+        assertEquals(listOf("/a"), old.foldersToStartIn)
+        assertEquals(EditSettings(startFolder = "/b"), old.adding("/b"))
+        val new = old.copy(startFolders = listOf("/b", "/a"))
+        assertEquals(listOf("/a", "/b"), new.foldersToStartIn)
+        assertEquals(EditSettings(addStartFolder = "/c"), new.adding("/c"))
+    }
+
     @Test fun onlyWebLinksOpen() {
         assertEquals(
             listOf(

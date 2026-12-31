@@ -933,7 +933,10 @@ data class CreateProject (
 	/// Starts from this ticket, and makes a task of each of its subtickets.
 	val ticketId: TicketId? = null,
 	/// Folders on the server, each inside a git repository.
-	val repositoryFolders: List<String>
+	val repositoryFolders: List<String>,
+	/// A folder on the server that the work is about. If it is a repository, the project uses
+	/// it. Otherwise the project's agents get the repositories in it as they need them.
+	val startFolder: String? = null
 )
 
 @Serializable
@@ -1100,8 +1103,12 @@ data class EditProject (
 /// Changes only what is given.
 @Serializable
 data class EditSettings (
-	/// A path on the server.
+	/// A path on the server. It becomes the one that new chats start in, and joins the list.
 	val startFolder: String? = null,
+	/// A path on the server.
+	val addStartFolder: String? = null,
+	/// Only takes it off the list. If new chats started there, the first one left takes over.
+	val removeStartFolder: String? = null,
 	val defaultAgentId: AgentId? = null,
 	/// Replaces the defaults of this one agent.
 	val agentDefaults: AgentDefaults? = null
@@ -1737,6 +1744,8 @@ data class Project (
 	/// The agent that new tasks get.
 	val agentId: AgentId,
 	val repositoryIds: List<RepositoryId>,
+	/// The folder on the server that the user started it in.
+	val startFolder: String? = null,
 	/// The ticket the project was started from.
 	val ticketId: TicketId? = null,
 	val pinned: Boolean,
@@ -2264,6 +2273,9 @@ data class ServerSettings (
 	/// Where new chats start. Missing until the user picks one, because an agent changes
 	/// files in its chat's folder without asking.
 	val startFolder: String? = null,
+	/// All folders the user starts chats and projects in, with `start_folder` among them.
+	/// Each has a file `SKIPPER.md` that says what the folder is about.
+	val startFolders: List<String>? = null,
 	/// The agent that a client suggests for new chats and projects.
 	val defaultAgentId: AgentId? = null,
 	/// How new chats begin, for the agents where the user chose that.
