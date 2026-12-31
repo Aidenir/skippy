@@ -1726,3 +1726,48 @@ async fn the_project_chat_passes_work_on_to_tasks() {
     assert!(set.tool(&key, "message_task", message).await.is_error);
     assert_eq!(passed_on(&set.client, &chat).len(), 1);
 }
+
+#[tokio::test]
+async fn passing_work_on_past_the_limit_needs_a_yes_where_it_comes_from() {
+    let mut set = begin(&[]).await;
+    let (project, chat) = (set.project.clone(), set.chat.clone());
+    set.client.say(&chat, "count 1").await;
+    set.client.until_idle(&chat).await;
+    let (task, task_chat) = set.worked_on("Fix the form").await;
+    use_up_the_plan(&set, skipper_server::store::now() + 3_600_000);
+    let key = set.key(&chat);
+    let allow = |place: AnswerPlace, allowed: bool| {
+        Command::SetStandingAnswer(SetStandingAnswer {
+            action: AskedFirst::PaidUsage,
+            place,
+            allowed,
+        })
+    };
+    let here = AnswerPlace::Chat(chat);
+    let there = AnswerPlace::Chat(task_chat.clone());
+    let mut turns = 1;
+    for (answer, goes_on) in [
+        (None, false),
+        (Some(allow(here.clone(), true)), true),
+        (Some(allow(AnswerPlace::Project(project), true)), true),
+        // A no to the task itself counts too.
+        (Some(allow(there.clone(), false)), false),
+        (Some(allow(there, true)), true),
+        (Some(allow(here, false)), false),
+    ] {
+        if let Some(answer) = answer.clone() {
+            assert_eq!(set.client.command(answer).await, CommandOutcome::Done);
+        }
+        let message = json!({ "task": task.0, "text": "count 1" });
+        let told = set.tool(&key, "message_task", message).await;
+        assert_eq!(!told.is_error, goes_on, "{answer:?}: {}", told.text);
+        turns += usize::from(goes_on);
+        // One that is still at work gets messages whatever the limit is.
+        set.client
+            .until(|app| {
+                let theirs = app.turns.values().filter(|turn| turn.chat_id == task_chat);
+                theirs.count() == turns && app.status(&task_chat) == ChatStatus::Idle
+            })
+            .await;
+    }
+}

@@ -92,6 +92,16 @@ impl Tx<'_> {
         Ok(false)
     }
 
+    /// Whether the user said no here, and not just nothing.
+    pub(crate) fn is_refused_at(&self, action: AskedFirst, place: &AnswerPlace) -> Result<bool> {
+        for place in self.with_wider(place)? {
+            if let Some(answer) = self.answer_at(action, &place)? {
+                return Ok(!answer.allowed);
+            }
+        }
+        Ok(false)
+    }
+
     /// The place and all that contain it, the narrowest first.
     fn with_wider(&self, place: &AnswerPlace) -> Result<Vec<AnswerPlace>> {
         let mut places = vec![place.clone()];
