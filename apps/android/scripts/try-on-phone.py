@@ -21,7 +21,10 @@ pictures.mkdir(parents=True, exist_ok=True)
 
 
 def adb(*arguments: str) -> str:
-    return subprocess.run(["adb", *arguments], check=True, capture_output=True, text=True).stdout
+    result = subprocess.run(["adb", *arguments], capture_output=True, text=True)
+    if result.returncode != 0:
+        sys.exit(f"adb {' '.join(arguments)} failed: {result.stdout}{result.stderr}")
+    return result.stdout
 
 
 def shell(command: str) -> str:
@@ -131,7 +134,7 @@ def main() -> None:
         shell("cmd statusbar collapse")
 
         # A terminal. What is typed shows on the server's side, and Ctrl comes from the app's own key.
-        shell(f"am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER {APP}")
+        shell(f"am start -W -n {APP}/skipper.app.MainActivity")
         tap("More")
         tap("Terminals")
         tap("New terminal")
