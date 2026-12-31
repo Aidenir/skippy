@@ -10,72 +10,71 @@ struct ConnectionsView: View {
     @State private var confirmation: Confirmation?
 
     var body: some View {
-        ListPage(isEmpty: false, emptyText: "") {
-            Text("These belong to \(session.server.name). Your other servers have their own.")
-                .font(.system(size: 13)).foregroundStyle(Theme.muted)
-            linear
-            gitHub
+        ServerForm(session: session) {
+            Section {
+                state("Linear", .linear)
+                if let failure { Text(failure).foregroundStyle(.red) }
+                if service(.linear)?.state == .connected {
+                    HStack {
+                        Spacer()
+                        Button("Disconnect…") {
+                            confirmation = Confirmation(
+                                title: "Disconnect Linear?",
+                                message: "The server forgets the key. Projects keep their tasks.",
+                                button: "Disconnect"
+                            ) { perform(.disconnectLinear) }
+                        }
+                    }
+                } else {
+                    SecureField("API key", text: $key, prompt: Text("Paste it here"))
+                        .onSubmit(connect)
+                    HStack {
+                        Spacer()
+                        Button("Connect", action: connect)
+                            .disabled(key.isEmpty || session.status != .online)
+                    }
+                }
+            } footer: {
+                if service(.linear)?.state != .connected {
+                    note(
+                        "Skipper reads tickets and updates your own. Make a personal API key in Linear, under Settings, Security & access. The key stays on the server and is never sent back."
+                    )
+                }
+            }
+            Section {
+                state("GitHub", .gitHub)
+                if service(.gitHub)?.state != .connected {
+                    LabeledContent("Sign in on the server with") {
+                        Text("gh auth login").monospaced().textSelection(.enabled)
+                    }
+                }
+            } footer: {
+                if service(.gitHub)?.state != .connected {
+                    note("Skipper uses GitHub’s own program, gh. Install it on the server first.")
+                }
+            }
         }
         .confirming($confirmation)
     }
 
-    private var linear: some View {
-        CardBox {
-            heading("Linear", .linear)
-            if let failure {
-                Text(failure).font(.system(size: 13)).foregroundStyle(Theme.red)
-            }
-            if service(.linear)?.state == .connected {
-                Button("Disconnect…") {
-                    confirmation = Confirmation(
-                        title: "Disconnect Linear?",
-                        message: "The server forgets the key. Projects keep their tasks.",
-                        button: "Disconnect"
-                    ) { perform(.disconnectLinear) }
-                }
-                .buttonStyle(SecondaryButton())
-            } else {
-                Text(
-                    "Skipper reads tickets and updates your own. Make a personal API key in Linear, under Settings, Security & access. The key stays on the server and is never sent back."
-                )
-                .font(.system(size: 13)).foregroundStyle(Theme.muted)
-                .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 8) {
-                    SecureField("Linear API key", text: $key)
-                        .modifier(FieldBox())
-                        .onSubmit(connect)
-                    Button("Connect", action: connect)
-                        .buttonStyle(PrimaryButton())
-                        .disabled(key.isEmpty || session.status != .online)
-                }
-            }
-        }
+    private func note(_ text: String) -> some View {
+        Text(text).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var gitHub: some View {
-        CardBox {
-            heading("GitHub", .gitHub)
-            if service(.gitHub)?.state != .connected {
-                Text("Skipper uses GitHub’s own program on the server. Install it, and sign in there with:")
-                    .font(.system(size: 13)).foregroundStyle(Theme.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("gh auth login")
-                    .font(.system(size: 13, design: .monospaced))
-                    .textSelection(.enabled)
-            }
-        }
-    }
-
-    private func heading(_ name: String, _ id: ServiceId) -> some View {
+    private func state(_ name: String, _ id: ServiceId) -> some View {
         let service = service(id)
-        return HStack(spacing: 8) {
-            Text(name).font(.system(size: 14, weight: .semibold))
-            Spacer()
-            if let account = service?.account { Text(account).foregroundStyle(Theme.muted) }
-            Text((service?.state ?? .unknown).summary)
-                .foregroundStyle(service?.state == .connected ? Theme.green : Theme.muted)
+        return LabeledContent {
+            HStack(spacing: 6) {
+                if service?.state == .connected {
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        .accessibilityHidden(true)
+                }
+                Text((service?.state ?? .unknown).summary)
+            }
+        } label: {
+            Text(name)
+            if let account = service?.account { Text(account) }
         }
-        .font(.system(size: 13))
     }
 
     private func service(_ id: ServiceId) -> Service? { session.overview.services[id] }
