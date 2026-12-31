@@ -1,4 +1,4 @@
-//! A stand-in for the models behind Claude Code and Codex. What it does is in the user's message:
+//! A stand-in for the models behind Claude Code, Codex and OpenCode. What it does is in the user's message:
 //! a JSON list of tool calls to make one by one, `count <n>`, or anything else.
 
 use std::sync::{Arc, Mutex};
@@ -13,6 +13,8 @@ pub struct Model {
     pub delay: Duration,
     /// The texts of the last request, for checks on what the model got to see.
     pub seen: Arc<Mutex<String>>,
+    /// What the last request said beside the messages, for the same.
+    pub system: Arc<Mutex<String>>,
     /// Tool calls to make for messages with this text, which Skipper wrote itself.
     pub plans: Plans,
 }
@@ -26,19 +28,23 @@ impl Model {
         let seen = Arc::new(Mutex::new(String::new()));
         let delay = Duration::from_millis(delay_ms);
         let memory = seen.clone();
+        let system = Arc::new(Mutex::new(String::new()));
+        let rules = system.clone();
         let plans = Plans::default();
         let known = plans.clone();
         tokio::spawn(async move {
             let mut number = 0;
             while let Ok((stream, _)) = listener.accept().await {
                 number += 1;
-                tokio::spawn(answer(stream, number, delay, memory.clone(), known.clone()));
+                let memory = (memory.clone(), rules.clone());
+                tokio::spawn(answer(stream, number, delay, memory, known.clone()));
             }
         });
         Self {
             url,
             delay,
             seen,
+            system,
             plans,
         }
     }
@@ -49,7 +55,7 @@ async fn answer(
     stream: TcpStream,
     number: u32,
     delay: Duration,
-    seen: Arc<Mutex<String>>,
+    (memory, system): (Arc<Mutex<String>>, Arc<Mutex<String>>),
     plans: Plans,
 ) -> Option<()> {
     let mut stream = BufReader::new(stream);
@@ -71,7 +77,7 @@ async fn answer(
     stream.read_exact(&mut body).await.ok()?;
     if first.starts_with("POST /v1/responses") {
         let request: Value = serde_json::from_slice(&body).ok()?;
-        return answer_codex(stream, &request, number, delay, &seen).await;
+        return answer_codex(stream, &request, number, delay, &memory).await;
     }
     if !first.starts_with("POST /v1/messages") || first.contains("count_tokens") {
         let missing = b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
@@ -93,13 +99,20 @@ async fn answer(
         }
         .into();
     }
-    *seen.lock().unwrap() = json!({
+    let is_title = asked.ends_with("Reply with only the title.");
+    let seen = json!({
         "speed": request["speed"],
         "model": request["model"],
         "output_config": request["output_config"],
         "messages": request["messages"],
-    })
-    .to_string();
+    });
+    if !is_title {
+        *memory.lock().unwrap() = seen.to_string();
+        *system.lock().unwrap() = request["system"].to_string();
+    }
+    if asked == "fail" {
+        return fail(stream).await;
+    }
 
     let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
     stream.write_all(head.as_bytes()).await.ok()?;
@@ -202,13 +215,7 @@ async fn answer_codex(
     }
     *seen.lock().unwrap() = request.to_string();
     if asked == "fail" {
-        let error = json!({ "error": { "message": "The model said no", "type": "invalid" } });
-        let error = error.to_string();
-        let head = "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json";
-        let length = error.len();
-        let text =
-            format!("{head}\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{error}");
-        return stream.write_all(text.as_bytes()).await.ok();
+        return fail(stream).await;
     }
     let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
     stream.write_all(head.as_bytes()).await.ok()?;
@@ -277,6 +284,15 @@ async fn answer_codex(
             }}}),
         )
         .await
+}
+
+async fn fail(mut stream: BufReader<TcpStream>) -> Option<()> {
+    let error = json!({ "error": { "message": "The model said no", "type": "invalid" } });
+    let error = error.to_string();
+    let head = "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json";
+    let length = error.len();
+    let text = format!("{head}\r\ncontent-length: {length}\r\nconnection: close\r\n\r\n{error}");
+    stream.write_all(text.as_bytes()).await.ok()
 }
 
 fn running_shell(request: &Value) -> Option<String> {

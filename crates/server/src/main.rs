@@ -8,6 +8,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 use semver::Version;
 use skipper_protocol::{DeviceId, PairingLink};
+use skipper_server::acp_driver::AcpDriver;
 use skipper_server::agent_tools;
 use skipper_server::agent_tools::ToolsOf;
 use skipper_server::asks_first;
@@ -29,6 +30,7 @@ use skipper_server::linear::{ENDPOINT, Key, Keys, Linear};
 use skipper_server::linear_service::LinearService;
 use skipper_server::link::Holders;
 use skipper_server::listener::{check_address, listen};
+use skipper_server::opencode::{self, OpenCode};
 use skipper_server::options::KnownOptions;
 use skipper_server::paths::DataDir;
 use skipper_server::plan_limits;
@@ -74,6 +76,9 @@ enum Action {
         /// Where Codex is, if it is not in one of the usual places.
         #[arg(long)]
         codex: Option<PathBuf>,
+        /// Where OpenCode is, if it is not in one of the usual places.
+        #[arg(long)]
+        opencode: Option<PathBuf>,
         /// Offer fake agents, for development. Give the path of skipper-fake-agent.
         #[arg(long)]
         fake_agent: Option<PathBuf>,
@@ -212,6 +217,7 @@ fn main() -> Result<()> {
             name,
             claude,
             codex,
+            opencode,
             fake_agent,
             linear_url,
             releases,
@@ -231,6 +237,7 @@ fn main() -> Result<()> {
                 Agents {
                     claude: ClaudeDriver { program: claude },
                     codex: CodexDriver { program: codex },
+                    opencode: opencode::driver(opencode),
                     fake: fake_agent,
                     reads_plan_limits: !without_plan_limits,
                 },
@@ -346,6 +353,7 @@ fn update(dir: &DataDir, from: &str) -> Result<()> {
 struct Agents {
     claude: ClaudeDriver,
     codex: CodexDriver,
+    opencode: AcpDriver<OpenCode>,
     fake: Option<PathBuf>,
     reads_plan_limits: bool,
 }
@@ -448,11 +456,13 @@ async fn prepare(
     let Agents {
         claude,
         codex,
+        opencode,
         fake,
         ..
     } = agents;
     drivers.add(claude.clone());
     drivers.add(codex.clone());
+    drivers.add(opencode.clone());
     let versions = Arc::new(AgentVersions::default());
     let found = versions.clone();
     tokio::spawn(async move {
@@ -466,6 +476,8 @@ async fn prepare(
             );
             let version = codex.version().await;
             found.found("codex", "Codex", version, codex_driver::TESTED_VERSION);
+            let version = opencode.0.version().await;
+            found.found("opencode", "OpenCode", version, opencode::TESTED_VERSION);
             tokio::time::sleep(versions::LOOK_EVERY).await;
         }
     });

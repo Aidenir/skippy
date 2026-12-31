@@ -91,6 +91,7 @@ pub fn check_command(command: &str, folder: &Path) -> Verdict {
         text: command,
         whole: command,
         depth: 0,
+        given: None,
         is_carried: false,
     };
     let mut place = Place::new(folder);
@@ -249,6 +250,98 @@ pub fn check_tool(tool: &str, input: &Value, folder: &Path) -> Verdict {
     }
 }
 
+/// What to do with a script that calls the tools of tool servers as `tools.server.tool()`.
+/// What it passes to them is only known once it runs.
+pub fn check_script(code: &str) -> Verdict {
+    let mut kinds: Vec<ActKind> = script_tools(code)
+        .filter_map(|(_, tool)| kind_of(tool))
+        .collect();
+    if picks_tools_itself(code) {
+        let is_name = |letter: char| letter.is_alphanumeric() || "_-".contains(letter);
+        kinds.extend(code.split(|letter| !is_name(letter)).filter_map(kind_of));
+        // It may put the name together. All of these tools could be GitHub's.
+        kinds.extend(mentioned(&format!("gh {code}")));
+    }
+    let mut acts: Vec<Act> = Vec::new();
+    for act in kinds.into_iter().map(Act::unclear) {
+        if !acts.contains(&act) {
+            acts.push(act);
+        }
+    }
+    ask_about(acts)
+}
+
+/// What a tool with this name does in some repository.
+fn kind_of(tool: &str) -> Option<ActKind> {
+    let input = serde_json::json!({ "owner": "", "repo": "" });
+    Some(tool_act(tool, &input, Path::new(UNKNOWN))?.kind)
+}
+
+/// The servers and tools that a script names.
+pub fn script_tools(code: &str) -> impl Iterator<Item = (&str, &str)> {
+    let after = code.match_indices(TOOLS).map(|(at, _)| &code[at..]);
+    after.filter_map(|text| {
+        let mut names = text.strip_prefix(TOOLS)?.strip_prefix('.')?.splitn(2, '.');
+        let server = names.next().filter(|name| name.chars().all(is_letter))?;
+        let rest = names.next()?;
+        let tool = &rest[..rest.find(|next| !is_letter(next)).unwrap_or(rest.len())];
+        (!tool.is_empty() && !server.is_empty()).then_some((server, tool))
+    })
+}
+
+const TOOLS: &str = "tools";
+
+fn is_letter(letter: char) -> bool {
+    letter.is_alphanumeric() || letter == '_' || letter == '$'
+}
+
+/// Whether a script gets to a tool in any other way than by its full name. Text in quotes
+/// does not count, because that is often a task for another agent.
+fn picks_tools_itself(code: &str) -> bool {
+    let code = without_quoted(code);
+    code.match_indices(TOOLS).any(|(at, _)| {
+        let after = &code[at + TOOLS.len()..];
+        let is_word = !code[..at].ends_with(is_letter) && !after.starts_with(is_letter);
+        let is_called = || {
+            let mut rest = after;
+            for _ in 0..2 {
+                let Some(name) = rest.strip_prefix('.') else {
+                    return false;
+                };
+                let end = name.find(|next| !is_letter(next)).unwrap_or(name.len());
+                if end == 0 {
+                    return false;
+                }
+                rest = &name[end..];
+            }
+            rest.trim_start().starts_with('(')
+        };
+        is_word && !is_called()
+    })
+}
+
+/// A quote that does not end on its line is something else, such as an apostrophe.
+fn without_quoted(code: &str) -> String {
+    let mut kept = String::with_capacity(code.len());
+    let mut rest = code;
+    while let Some(at) = rest.find(['"', '\'']) {
+        let quote = rest.as_bytes()[at];
+        kept.push_str(&rest[..at]);
+        rest = &rest[at + 1..];
+        let mut is_escaped = false;
+        let end = rest.bytes().position(|next| {
+            let ends = !is_escaped && (next == quote || next == b'\n');
+            is_escaped = !is_escaped && next == b'\\';
+            ends
+        });
+        if let Some(end) = end.filter(|end| rest.as_bytes()[*end] == quote) {
+            rest = &rest[end + 1..];
+        }
+        kept.push(' ');
+    }
+    kept + rest
+}
+
 fn tool_act(tool: &str, input: &Value, folder: &Path) -> Option<Act> {
     let repository = match (input["owner"].as_str(), input["repo"].as_str()) {
         (Some(owner), Some(name)) => Some(format!("{owner}/{name}")),
@@ -339,6 +432,9 @@ struct Script<'a> {
     depth: u32,
     /// Whether something around this holds a merge or a push as text, which this could run.
     is_carried: bool,
+    /// What the values of its variables could do, for a command that has an unknown one in
+    /// place of what it does.
+    given: Option<ActKind>,
 }
 
 impl Script<'_> {
@@ -355,6 +451,10 @@ impl Script<'_> {
             .collect();
         let script = Script {
             is_carried: self.is_carried || carried,
+            given: found
+                .iter()
+                .find_map(|simple| vague_act(&simple.given))
+                .or(self.given),
             ..*self
         };
         let id = place.known.borrow_mut().next_script();
@@ -442,9 +542,17 @@ impl Script<'_> {
             let act = self.is_carried.then(|| mentioned(self.whole)).flatten();
             ask_about(act.map(Act::unclear))
         };
+        // The same for one that runs its arguments.
+        let could_run_arguments = || {
+            let is_unknown = arguments.iter().any(|word| word.unsure);
+            match could_run_text() {
+                Verdict::Go => ask_about(self.given.filter(|_| is_unknown).map(Act::unclear)),
+                verdict => verdict,
+            }
+        };
         match name {
             _ if first.unsure && deletes_too_much(arguments) => Verdict::Refuse(TOO_MUCH),
-            _ if first.unsure => ask_about(vague_act(words).map(Act::unclear)),
+            _ if first.unsure => ask_about(vague_act(words).or(self.given).map(Act::unclear)),
             name if SHELLS.contains(&name) || matches!(name, "." | "source") => {
                 let script = script_of(arguments).filter(|_| SHELLS.contains(&name));
                 if script.is_some_and(|script| script.unsure) || script.is_none() {
@@ -452,7 +560,7 @@ impl Script<'_> {
                         || simple.is_fed && simple.input.is_none()
                         || arguments.iter().any(|word| word.unsure || is_written(word));
                     let verdict = if is_open {
-                        could_run_text()
+                        could_run_arguments()
                     } else {
                         Verdict::Go
                     };
@@ -465,8 +573,8 @@ impl Script<'_> {
             }
             "eval" => {
                 let is_open = arguments.iter().any(|word| word.unsure);
-                if is_open && could_run_text() != Verdict::Go {
-                    return could_run_text();
+                if is_open && could_run_arguments() != Verdict::Go {
+                    return could_run_arguments();
                 }
                 let words: Vec<&str> = arguments.iter().map(|word| word.text.as_str()).collect();
                 self.inner(&words.join(" "), place)
@@ -476,8 +584,15 @@ impl Script<'_> {
                 Verdict::Go
             }
             "rm" if deletes_too_much(arguments) => Verdict::Refuse(TOO_MUCH),
-            "git" => ask_about(git_act(arguments, place)),
-            "gh" => ask_about(self.gh_act(arguments, simple, place)),
+            "git" | "gh" => {
+                let (act, count) = if name == "git" {
+                    (git_act(arguments, place), 1)
+                } else {
+                    (self.gh_act(arguments, simple, place), 2)
+                };
+                let given = self.given.filter(|_| has_unknown_action(arguments, count));
+                ask_about(act.or(given.map(Act::unclear)))
+            }
             "curl" | "wget" | "http" | "https" | "xh" | "xhs" => {
                 ask_about(self.web_act(arguments, simple, place))
             }
@@ -580,6 +695,19 @@ fn vague_act(words: &[Word]) -> Option<ActKind> {
     let push = has("push").then_some(ActKind::PushToDefaultBranch);
     let merge = has("merge").then_some(ActKind::Merge);
     merge.or(push).or(names_act(words))
+}
+
+/// Whether a variable says what git or `gh` does. That is in the first `count` names.
+fn has_unknown_action(arguments: &[Word], count: usize) -> bool {
+    let with_value = ["-C", "-c", "-R", "--repo", "--hostname"];
+    let mut is_value = false;
+    let mut names = arguments.iter().filter(|word| {
+        let text = word.text.as_str();
+        let is_name = !is_value && !text.starts_with('-');
+        is_value = with_value.contains(&text);
+        is_name
+    });
+    names.by_ref().take(count).any(|word| word.unsure)
 }
 
 /// Whether this pairs a device with Skipper, or changes the server.
@@ -1856,8 +1984,8 @@ mod tests {
     use tempfile::TempDir;
 
     use super::{
-        Act, ActKind, UNKNOWN, Verdict, check_command, check_file, check_tool, folder_after,
-        is_on_github, missing_folder, opens_shell,
+        Act, ActKind, UNKNOWN, Verdict, check_command, check_file, check_script, check_tool,
+        folder_after, is_on_github, missing_folder, opens_shell,
     };
 
     /// A clone whose default branch is `default`, with `feature` checked out.
@@ -2681,5 +2809,29 @@ mod tests {
         }
         assert_eq!(folder_after("cd a && ls", folder.path()), inner);
         assert_eq!(folder_after("cd a; ls && pwd", folder.path()), inner);
+    }
+
+    #[test]
+    fn a_script_waits_if_it_calls_such_a_tool() {
+        let merges = Verdict::Ask(vec![Act::unclear(ActKind::Merge)]);
+        for script in [
+            "return await tools.github.merge_pull_request({ pullNumber: 1 })",
+            "const github = tools.github; await github.merge_pull_request({})",
+            "await tools[\"github\"][\"merge_pull_request\"]({})",
+            "await tools.github[\"merge_\" + \"pull_request\"]({})",
+            "// don't\nconst all = tools\nall.github.merge_pull_request({})",
+        ] {
+            assert_eq!(check_script(script), merges, "{script}");
+        }
+        let pushes = Verdict::Ask(vec![Act::unclear(ActKind::PushToDefaultBranch)]);
+        assert_eq!(check_script("tools.github.push_files({ a })"), pushes);
+        for script in [
+            "return await tools.github.get_pull_request({})",
+            "return Object.keys(tools)",
+            // The task is for another agent, which gets asked itself.
+            r#"await tools.skipper.create_task({ "text": "git push, \"then\" gh pr merge" })"#,
+        ] {
+            assert_eq!(check_script(script), Verdict::Go, "{script}");
+        }
     }
 }
