@@ -10,6 +10,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - run: |
+          set +e
           limit() { perl -e 'alarm 8; exec @ARGV' "$@"; }
           REAL=$HOME
           try() {
