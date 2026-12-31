@@ -690,6 +690,13 @@ async fn what_the_user_allows_is_remembered() {
         .await;
     let answer = set.client.app.standing_answers[0].clone();
     assert_eq!(answer.place, AnswerPlace::Project(set.project.clone()));
+    // Both names mean the same place.
+    for place in ["trip", "project"] {
+        let mut same = merging(true, WORDS);
+        same["where"] = place.into();
+        let told = set.tool(&key, set_answer, same).await;
+        assert!(!told.is_error, "{}", told.text);
+    }
     assert_eq!(answer.words.as_ref().unwrap().text, WORDS);
     let noted = |item: &Item| {
         item.chat_id == chat
@@ -847,7 +854,7 @@ async fn an_unclear_permission_becomes_a_question() {
     let decision = only(&set.client.app.decisions);
     assert_eq!(
         decision.text,
-        "Stop asking you before merging pull requests that are ready, in this project?"
+        "Stop asking you before merging pull requests that are ready, in this trip?"
     );
     let answer = |option: &str| {
         Command::AnswerDecision(AnswerDecision {
@@ -958,7 +965,7 @@ async fn what_is_allowed_for_good_needs_no_question() {
     set.client.say(&chat, "push").await;
     set.client.until(|app| app.open_request().is_some()).await;
     let lasting = options(&set.client.app)[2].clone();
-    assert_eq!(lasting.label, "Allow from now on in this project");
+    assert_eq!(lasting.label, "Allow from now on in this trip");
     let from_now_on = Answer::Permission(PermissionAnswer {
         option_id: lasting.id,
         note: None,
@@ -1526,7 +1533,7 @@ fn passed_on(client: &Client, chat: &ChatId) -> Vec<UserMessage> {
     let mut items: Vec<_> = items.filter(|item| item.chat_id == *chat).collect();
     items.sort_by_key(|item| item.position);
     let messages = items.into_iter().filter_map(|item| match &item.content {
-        ItemContent::UserMessage(message) if message.text.starts_with("From the project's") => {
+        ItemContent::UserMessage(message) if message.text.starts_with("From the trip's") => {
             Some(message.clone())
         }
         _ => None,

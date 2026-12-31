@@ -12,7 +12,7 @@ use crate::store::{Tx, to_json};
 
 /// Goes before what the project's chat writes, so that nobody takes it for the user. The app
 /// looks for these words.
-const FROM_PROJECT: &str = "From the project's chat:";
+const FROM_PROJECT: &str = "From the trip's chat:";
 const MAX_READ_MESSAGE: usize = 2_000;
 const MAX_READ: usize = 10_000;
 const READ_AT_ONCE: u32 = 20;

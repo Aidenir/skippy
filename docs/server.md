@@ -161,6 +161,8 @@ A repository can suggest a command in the file `.skipper/setup`. Anyone who can 
 
 ### Tools for agents
 
+The app calls a project a trip, and so does everything that Skipper says to users and agents. The code and the connection format say project. Users may say both, so agents are told that they mean the same.
+
 Agents in a project get a few tools from Skipper, in `agent_tools.rs`: create, start and list tasks, get a worktree, report progress and register a pull request. The project's own chat does no work itself. It can pass what the user asks for on to a task that exists, also a finished one, with the files the user attached, and read a task's newest messages (`handing_over.rs`). Agents in every chat can also pass on a lasting answer of the user. The agent starts `skipper-server tools` for them, which speaks the Model Context Protocol and passes each call to the server through `tools.sock`.
 
 - Every agent process gets a new key. It opens only that agent's own project, and nothing once the agent has ended. The database only has its hash.

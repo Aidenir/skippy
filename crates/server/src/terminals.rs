@@ -147,10 +147,10 @@ impl Tx<'_> {
             },
             TerminalPlace::Project(id) => {
                 let Some(project) = self.project(id)? else {
-                    return missing("That project does not exist.");
+                    return missing("That trip does not exist.");
                 };
                 let Some(chat) = self.chat(&project.chat_id)? else {
-                    return missing("That project has no chat.");
+                    return missing("That trip has no chat.");
                 };
                 Place {
                     folder: chat.folder,

@@ -34,10 +34,7 @@ impl Tx<'_> {
         let folder = found.folder.to_string_lossy().into_owned();
         let known = self.project_repositories(project)?;
         if let Some(known) = known.iter().find(|known| known.folder == folder) {
-            return Ok(Ok(format!(
-                "The project already has it, as {}.",
-                known.name
-            )));
+            return Ok(Ok(format!("The trip already has it, as {}.", known.name)));
         }
         if self.is_allowed(AskedFirst::WiderScope, chat)? {
             let add = AddRepository {
@@ -63,7 +60,7 @@ impl Tx<'_> {
                 ));
             }
             Some(DecisionState::Answered(answer)) if answer.option_id == NO => {
-                let problem = "The user does not want that repository in this project.";
+                let problem = "The user does not want that repository in this trip.";
                 return Ok(Err(problem.into()));
             }
             // Added before and taken out again, or withdrawn.
@@ -127,11 +124,11 @@ impl Tx<'_> {
             };
             affected = self.trust_repository(&trust)?.1;
             format!(
-                "The user has added the repository {name} to this project. Ask for a worktree \
+                "The user has added the repository {name} to this trip. Ask for a worktree \
                  before you change anything in it."
             )
         } else {
-            format!("The user does not want the repository {name} in this project.")
+            format!("The user does not want the repository {name} in this trip.")
         };
         // A chat that is put away stays that way.
         if let Some(chat) = self.chat(&chat)?.filter(|chat| !chat.archived) {
@@ -160,9 +157,9 @@ fn question(
     Decision {
         id: DecisionId(new_id()),
         kind: DecisionKind::WiderScope,
-        text: format!("Add {} to this project?", name.to_string_lossy()),
+        text: format!("Add {} to this trip?", name.to_string_lossy()),
         details: Some(format!(
-            "An agent asks for the repository in {folder}. With a yes, this project's agents \
+            "An agent asks for the repository in {folder}. With a yes, this trip's agents \
              can work in it, and its own hooks and settings run on this machine."
         )),
         quote: (!reason.is_empty()).then(|| Quote {
