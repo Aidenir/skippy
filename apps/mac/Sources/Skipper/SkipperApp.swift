@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct SkipperApp: App {
     @State private var model = AppModel()
+    @NSApplicationDelegateAdaptor private var delegate: AppDelegate
 
     var body: some Scene {
         Window("Skipper", id: "main") {
@@ -11,6 +12,7 @@ struct SkipperApp: App {
                 .frame(minWidth: 760, minHeight: 480)
                 .preferredColorScheme(.dark)
                 .task {
+                    delegate.model = model
                     Updates.shared.start(arguments: CommandLine.arguments)
                     await model.start(arguments: CommandLine.arguments)
                     await BuiltInServer.start(in: model, arguments: CommandLine.arguments)

@@ -157,7 +157,28 @@ Merging, starting related tickets and a few other things wait for the user, unti
 
 The second model can be wrong too, for example about text that the user pasted into their message. That is why every answer is shown.
 
-Tickets, terminals, switching agents and search are still being built. Their commands fail with `unsupported`.
+## Terminals
+
+A terminal has a holder of its own too, started as `skipper-server hold-terminal`. The shell keeps running when the app or the server stops, and ends when the terminal is closed or the machine restarts.
+
+- **The screen.** The holder reads everything the shell writes with a terminal emulator, so it knows what the terminal shows, with the last 5,000 lines above it. An app that opens the terminal gets output that draws exactly that. This is how `vim` still looks right after the server was replaced.
+- **Coming back.** The holder also keeps the last megabyte of output as it was. An app that lost its connection only gets what it missed, unless that is more than this or was written for another size.
+- **Too much output.** An app that cannot keep up skips to what the terminal shows now. The shell never has to wait for it.
+- **Questions.** Programs can ask a terminal things, such as where the cursor is. The holder answers, also when no app is connected.
+- **Size.** A terminal has one size. The app that set it last decides.
+- **The shell** is the user's own, started as a login shell, so that it finds the user's programs. When it ends, the last screen stays until the user closes the terminal.
+- **Closing** ends everything that was started in the terminal. Programs get two seconds to end by themselves.
+- **Updates.** A holder keeps running the version it was started with, so its messages in `terminals/holder.rs` have to stay readable for older and newer servers.
+
+A worktree is not removed while a terminal is open in it.
+
+Tickets, switching agents and search are still being built. Their commands fail with `unsupported`.
+
+## Files
+
+`files.rs` lists, reads and saves files for the editor in the app. All paths go through `cap_std`, which opens a path one step at a time and refuses whatever leaves the folder. A check beforehand would not be enough, because an agent can put a link there right after it.
+
+The version of a file is a hash of its content. A save compares it, and then puts a complete new file in the place of the old one. A change that lands in the instant between those two steps is lost.
 
 ## Pull requests
 
@@ -215,6 +236,7 @@ Everything is in `~/.skipper`, which only the user can read. `--data-dir` picks 
 | `certificate.pem`, `private-key.pem` | What devices recognise the server by. Without them, every device has to pair again. |
 | `linear-account.json`, `linear-key` | The connection to [Linear](linear.md). On a Mac the key is in the Keychain instead. |
 | `agents/` | The files of running agents |
+| `terminals/` | The files of open terminals |
 | `work/` | The folders that the agents of projects work in, with their worktrees |
 | `tools.sock` | Where agents reach their tools |
 | `backups/` | A daily copy of the database, for the last seven days, and one from before the last update |

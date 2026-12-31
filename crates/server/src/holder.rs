@@ -40,6 +40,10 @@ impl HolderFiles {
     pub fn exit(&self) -> PathBuf {
         self.0.join("exit.json")
     }
+    /// Only for terminals.
+    pub fn last_screen(&self) -> PathBuf {
+        self.0.join("screen.json")
+    }
     pub fn socket(&self) -> PathBuf {
         self.0.join("socket")
     }

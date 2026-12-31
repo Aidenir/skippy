@@ -107,6 +107,11 @@ struct MainView: View {
                 }
             }
             if model.chat != nil {
+                ToolbarItem(placement: .primaryAction) { actionButton(.showFiles, "folder") }
+                ToolbarItem(placement: .primaryAction) {
+                    actionButton(.newTerminal, "terminal")
+                        .disabled(!AppAction.newTerminal.isEnabled(in: model))
+                }
                 ToolbarItem(placement: .primaryAction) {
                     actionButton(.toggleChatSidebar, "sidebar.trailing")
                 }
@@ -148,8 +153,7 @@ struct MainView: View {
             }
         case .chat, nil:
             if let chat = model.chat {
-                PanelView(node: model.preferences.layout(for: chat.id), session: session, chat: chat)
-                    .padding(8)
+                PanelView(layout: model.layout(of: chat), session: session, chat: chat)
                     .id(chat.id)
                     .onAppear { model.keepDestination() }
             } else {

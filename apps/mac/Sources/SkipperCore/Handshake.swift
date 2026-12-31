@@ -13,11 +13,14 @@ extension Transport {
     func send(_ message: ClientMessage) {
         // These types hold nothing that JSON cannot express.
         guard let data = try? JSONEncoder().encode(message) else { return }
-        send(data)
+        send(.text(data))
     }
 
     func receiveMessage() async throws -> ServerMessage {
-        try JSONDecoder().decode(ServerMessage.self, from: await receive())
+        guard case .text(let data) = try await receive() else {
+            throw ConnectError.unexpectedMessage
+        }
+        return try JSONDecoder().decode(ServerMessage.self, from: data)
     }
 
     func receiveHello() async throws -> Hello {

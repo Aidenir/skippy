@@ -3,14 +3,14 @@ import SkipperCore
 import SkipperProtocol
 import Testing
 
-private let program = ProcessInfo.processInfo.environment["SKIPPER_SERVER"]
+let program = ProcessInfo.processInfo.environment["SKIPPER_SERVER"]
 
-private struct ServerError: Error, CustomStringConvertible {
+struct ServerError: Error, CustomStringConvertible {
     let description: String
 }
 
 /// The server from crates/server, with its agent that acts without a model.
-private final class RealServer {
+final class RealServer {
     private let program: URL
     private let folder = FileManager.default.temporaryDirectory
         .appending(path: "skipper-\(UUID().uuidString.prefix(8))")
@@ -71,7 +71,7 @@ private final class RealServer {
 }
 
 @MainActor
-private func wait(for what: String, until condition: () -> Bool) async throws {
+func wait(for what: String, until condition: () -> Bool) async throws {
     for _ in 0..<2000 {
         if condition() { return }
         try await Task.sleep(for: .milliseconds(10))
