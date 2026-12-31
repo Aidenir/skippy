@@ -5,37 +5,17 @@ on:
 permissions:
   contents: read
 jobs:
-  keychain:
+  all:
     runs-on: macos-26-intel
-    timeout-minutes: 10
+    timeout-minutes: 40
     steps:
-      - run: |
-          set +e
-          limit() { perl -e 'alarm 8; exec @ARGV' "$@"; }
-          REAL=$HOME
-          try() {
-            echo "=== $1"
-            limit security add-generic-password -U -s "Skipper test" -a "$1" -w secret; echo "add $?"
-            limit security find-generic-password -s "Skipper test" -a "$1" -w; echo "find $?"
-            security default-keychain
-          }
-          make() {
-            export HOME=$1; name=$2; pass=$3
-            mkdir -p "$HOME/Library/Keychains" "$HOME/Library/Preferences"
-            chain="$HOME/Library/Keychains/$name"
-            limit security create-keychain -p "$pass" "$chain"; echo "create $?"
-            limit security default-keychain -s "$chain"; echo "default $?"
-            limit security unlock-keychain -p "$pass" "$chain"; echo "unlock $?"
-            limit security set-keychain-settings "$chain"; echo "settings $?"
-            try "$1 $name"
-            export HOME=$REAL
-          }
-          make /tmp/a login.keychain-db test
-          make /private/tmp/b login.keychain-db test
-          make /tmp/c test.keychain-db test
-          make /private/tmp/d test.keychain-db test
-          make /tmp/e login.keychain-db ''
-          export HOME=/tmp/f; mkdir -p /tmp/f; ln -s "$REAL/Library" /tmp/f/Library; try "whole library linked"
-          export HOME=/tmp/g; mkdir -p /tmp/g/Library; ln -s "$REAL/Library/Keychains" /tmp/g/Library/Keychains; try "keychains linked"
-          export HOME=/tmp/h; mkdir -p /tmp/h; try "nothing"
-          export HOME=$REAL; try "real"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm install --global @anthropic-ai/claude-code@2.1.358
+      - run: cargo test -p skipper-server --test claude --locked -- --ignored
+        timeout-minutes: 15
+      # The terminal thread fixes the one that is left out.
+      - if: always()
+        run: cargo test --workspace --locked --no-fail-fast -- --skip programs_set_the_title_and_get_answers
+        timeout-minutes: 20

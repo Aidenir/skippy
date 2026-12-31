@@ -251,7 +251,8 @@ impl TestServer {
         }
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::create_dir_all(self.home().join("Library/Preferences")).unwrap();
-        let keychain = folder.join("login.keychain-db");
+        // One with the name `login` does not open with its own password.
+        let keychain = folder.join("test.keychain-db");
         for options in [
             &["create-keychain", "-p", "test"][..],
             &["default-keychain", "-s"],
