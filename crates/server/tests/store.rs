@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use skipper_protocol::*;
-use skipper_server::driver::AgentEvent;
+use skipper_server::driver::{AgentEvent, Drivers};
 use skipper_server::fake_driver::FakeDriver;
 use skipper_server::paths::DataDir;
 use skipper_server::store::{Store, Tx, new_id};
@@ -171,15 +171,15 @@ fn a_recovery_that_never_starts_is_not_forgotten() {
                         by: TurnStart::Message,
                     },
                 ];
-                tx.apply(&first, working)?;
-                tx.session_ended(&first, "")?;
+                tx.apply(&first, working, &dir)?;
+                tx.session_ended(&first, "", &Drivers::default(), &dir)?;
                 assert!(tx.needs_agent(&chat.id)?);
 
                 // The server is killed before the new agent is up.
                 let (second, start) = tx.create_session(&chat, &driver, Path::new("/"), &dir)?;
                 assert_eq!(start.resume.as_deref(), Some("conversation"));
                 assert_eq!(tx.chat_status(&chat.id)?, ChatStatus::Working);
-                tx.session_ended(&second, "")?;
+                tx.session_ended(&second, "", &Drivers::default(), &dir)?;
                 tx.chat_status(&chat.id)
             })
             .unwrap();

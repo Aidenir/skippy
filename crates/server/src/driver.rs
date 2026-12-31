@@ -15,6 +15,8 @@ use skipper_protocol::{
 use crate::asks_first::Act;
 use crate::plan_limits::{LimitsAnswer, LimitsQuestion};
 
+/// What an agent is told that takes over while another one was working.
+pub const GO_ON_TEXT: &str = "Check what was finished, and continue where it left off.";
 /// What an agent is told after it was cut off, if it has to be told to go on.
 pub const RECOVERY_TEXT: &str = "You were interrupted because your process ended. Commands that \
     were running have stopped. Check what was finished, and continue where you left off.";
@@ -55,6 +57,12 @@ pub trait Driver: Send + Sync {
         String::new()
     }
 
+    /// Whether the model also reads what follows a command like this one. Then it can be told
+    /// what happened in the chat before it.
+    fn command_takes_notes(&self, _text: &str) -> bool {
+        false
+    }
+
     /// The input that asks for a message that the agent has not read yet. It answers with
     /// `MessageReturned` or `MessageKept`.
     fn take_back(&self, _state: &Value, _id: &ItemId) -> Option<String> {
@@ -66,8 +74,9 @@ pub trait Driver: Send + Sync {
         None
     }
 
-    /// Finds the answer to that in a line of output.
-    fn read_options(&self, _line: &str) -> Option<AgentOptions> {
+    /// Finds the answer to that in the output. `heard` is what the driver keeps between
+    /// lines, for agents that answer in parts.
+    fn read_options(&self, _heard: &mut Value, _line: &str) -> Option<AgentOptions> {
         None
     }
 
@@ -86,8 +95,8 @@ pub trait Driver: Send + Sync {
 
     /// The input that makes a resumed agent pick up the turn it was cut off in, for
     /// agents that do not do so by themselves. Either way a turn has to start, because
-    /// the chat counts as working until then.
-    fn recover(&self, state: &Value) -> Option<String>;
+    /// the chat counts as working until then. The settings are the chat's.
+    fn recover(&self, state: &Value, text: &str, settings: &ChatSettings) -> Option<String>;
 
     /// How to ask for the limits of the user's plan, for agents that have them. `folder`
     /// is one where nothing of the user's is.
@@ -108,6 +117,37 @@ pub struct Message<'a> {
     pub text: &'a str,
     pub files: Vec<SentFile>,
     pub settings: &'a ChatSettings,
+}
+
+/// An agent sees these pictures right away. It has to open other files itself.
+const PICTURES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+/// Larger ones do not fit in a request to a model.
+const MAX_PICTURE_BYTES: u64 = 3_750_000;
+
+impl Message<'_> {
+    pub fn pictures(&self) -> impl Iterator<Item = &SentFile> {
+        self.files.iter().filter(|file| {
+            PICTURES.contains(&file.attachment.mime_type.as_str())
+                && file.attachment.size_bytes <= MAX_PICTURE_BYTES
+        })
+    }
+
+    /// The text, and where the files are. Also for pictures, because an agent may want to
+    /// copy one.
+    pub fn text_with_files(&self) -> String {
+        if self.files.is_empty() {
+            return self.text.to_owned();
+        }
+        let mut text = format!("{}\n\nThe user attached these files:", self.text);
+        for file in &self.files {
+            text.push_str(&format!(
+                "\n- {}: {}",
+                file.attachment.name,
+                file.path.display()
+            ));
+        }
+        text.trim_start().to_owned()
+    }
 }
 
 #[derive(Debug, Clone)]

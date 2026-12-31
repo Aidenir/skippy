@@ -219,6 +219,21 @@ pub fn folder_after(command: &str, folder: &Path) -> PathBuf {
     }
 }
 
+/// The folder that a command goes to before anything else, if it does not exist. Agents do
+/// this when they forget that they are in it already.
+pub fn missing_folder(command: &str, folder: &Path) -> Option<String> {
+    let found = commands(command)?;
+    // Nothing comes before it that could make the folder.
+    let first = found.first()?;
+    let [name, target] = first.words.as_slice() else {
+        return None;
+    };
+    let is_plain =
+        !target.unsure && !target.text.is_empty() && !target.text.starts_with(['-', '~']);
+    let is_missing = name.text == "cd" && is_plain && !folder.join(&target.text).exists();
+    is_missing.then(|| target.text.clone())
+}
+
 /// There can be no such folder, so nothing is taken for granted in it.
 const UNKNOWN: &str = "/dev/null/unknown";
 
@@ -1101,7 +1116,7 @@ fn data_folders() -> impl Iterator<Item = PathBuf> {
     usual.into_iter().chain(DATA.get().cloned())
 }
 
-/// Inside Skipper's data, apart from where agents work.
+/// Inside Skipper's data, apart from where agents work and the files the user attached.
 fn is_data(path: &Path) -> bool {
     // Without looking at the disk, `a/../b` is `b`.
     let mut plain = PathBuf::new();
@@ -1116,8 +1131,12 @@ fn is_data(path: &Path) -> bool {
     }
     let real = path.canonicalize().ok();
     data_folders().any(|data| {
-        let is_inside =
-            |path: &Path| path.starts_with(&data) && !path.starts_with(data.join("work"));
+        let is_open = |path: &Path| {
+            ["work", "attachments"]
+                .iter()
+                .any(|open| path.starts_with(data.join(open)))
+        };
+        let is_inside = |path: &Path| path.starts_with(&data) && !is_open(path);
         is_inside(&plain) || real.as_deref().is_some_and(is_inside)
     })
 }
@@ -1838,7 +1857,7 @@ mod tests {
 
     use super::{
         Act, ActKind, UNKNOWN, Verdict, check_command, check_file, check_tool, folder_after,
-        is_on_github, opens_shell,
+        is_on_github, missing_folder, opens_shell,
     };
 
     /// A clone whose default branch is `default`, with `feature` checked out.
@@ -1880,6 +1899,26 @@ mod tests {
         for command in commands {
             let verdict = check_command(command, folder);
             assert_eq!(matches!(verdict, Verdict::Ask(_)), expected, "{command}");
+        }
+    }
+
+    #[test]
+    fn a_missing_folder_is_noticed_only_at_the_beginning() {
+        let place = tempfile::tempdir().unwrap();
+        std::fs::create_dir(place.path().join("there")).unwrap();
+        let missing = |command: &str| missing_folder(command, place.path());
+        assert_eq!(missing("cd app && git push"), Some("app".into()));
+        assert_eq!(missing("cd /no/such && git push"), Some("/no/such".into()));
+        for command in [
+            "cd there && git push",
+            "mkdir app && cd app && git push",
+            "cd $(git clone a) && git push",
+            "cd \"$DIR\" && git push",
+            "cd ~/app && git push",
+            "cd - && git push",
+            "git push",
+        ] {
+            assert_eq!(missing(command), None, "{command}");
         }
     }
 
