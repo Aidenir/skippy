@@ -123,6 +123,12 @@ async fn the_next_agent_takes_over_when_the_turn_ends() {
     let brief = briefs(&client.app).remove(0);
     assert!(!brief.contains("later"), "{brief}");
     assert!(!brief.contains("was stopped"), "{brief}");
+
+    // The first one never read those, so it hears about them when it comes back.
+    switch(&mut client, &chat, "fake", false).await;
+    client.until(|app| is_with(app, &chat, "fake")).await;
+    let brief = briefs(&client.app).remove(1);
+    assert!(brief.contains("- later\n- count 3"), "{brief}");
 }
 
 #[tokio::test]

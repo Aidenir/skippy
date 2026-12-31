@@ -51,6 +51,9 @@ const WRITES: &[&str] = &[
     "--ext-diff",
     "--textconv",
     "--pre",
+    "--hostname-bin",
+    "--compress-program",
+    "--filters",
     "-delete",
     "-exec",
     "-ok",
@@ -84,7 +87,10 @@ fn looks(simple: &Simple) -> bool {
     }
     let texts: Vec<&str> = arguments.iter().map(|word| word.text.as_str()).collect();
     if ONLY_LOOK.contains(&first.text.as_str()) {
-        return true;
+        // Bash runs what stands in an index, as in `[[ 'a[$(touch b)]' -eq 1 ]]`.
+        let evaluates = ["test", "[", "[[", "printf"].contains(&first.text.as_str());
+        let has_command = |text: &&str| text.contains("$(") || text.contains('`');
+        return !evaluates || !texts.iter().any(has_command);
     }
     if arguments.iter().any(|word| word.unsure) || texts.iter().any(|text| could_write(text)) {
         return false;
@@ -186,6 +192,11 @@ mod tests {
             "find . -delete",
             "find . -exec rm {} +",
             "sort -uo a b",
+            "sort --compress-program=./a b",
+            "rg --hostname-bin=./a b",
+            "rg --pre ./a b",
+            "git cat-file --filters HEAD:a",
+            "[[ 'a[$(touch b)]' -eq 1 ]]",
             "sed -i s/a/b/ c",
             "sed -n 'w b' a",
             "git commit -m a",
