@@ -151,8 +151,8 @@ impl Tx<'_> {
             return Ok(failed(FailureReason::NotFound, message));
         };
         if let Some(seen) = &command.discard {
-            let is_same =
-                matches!(&worktree.state, WorktreeState::Kept(kept) if kept.message == *seen);
+            let is_same = matches!(&worktree.state, WorktreeState::Kept(kept)
+                if kept.snapshot.as_ref() == Some(seen));
             if !is_same {
                 let message = "The worktree has changed since. Look at it again.";
                 return Ok(failed(FailureReason::WrongState, message));
@@ -301,13 +301,20 @@ async fn look_once(server: &Server, looked: &mut HashMap<WorktreeId, Instant>) -
 
 /// Keeps whatever would get lost, unless it is exactly what the user agreed to lose.
 async fn clean_up(main: &Path, folder: &Path, discard: Option<&str>) -> WorktreeState {
-    let kept = |message| WorktreeState::Kept(KeptWorktree { message });
+    let kept = |message| {
+        WorktreeState::Kept(KeptWorktree {
+            message,
+            snapshot: None,
+        })
+    };
     let mut force = false;
     if folder.exists() {
         match git::unpushed(main, folder).await {
             Ok(None) => {}
-            Ok(Some(message)) if discard == Some(&message) => force = true,
-            Ok(Some(message)) => return kept(message),
+            Ok(Some(lost)) if discard.is_some() && lost.snapshot.as_deref() == discard => {
+                force = true;
+            }
+            Ok(Some(lost)) => return WorktreeState::Kept(lost),
             Err(error) => return kept(format!("It could not be checked: {error:#}")),
         }
     }

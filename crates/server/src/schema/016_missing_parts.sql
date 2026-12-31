@@ -1,6 +1,6 @@
 -- The user asked for the worktree's removal, so it is looked at right away.
 ALTER TABLE worktrees ADD COLUMN look_now INTEGER NOT NULL DEFAULT 0;
--- What the user agreed to lose with the worktree, in the words of the message about it.
+-- What the user agreed to lose with the worktree, as the snapshot of it.
 ALTER TABLE worktrees ADD COLUMN discard TEXT;
 
 -- Repositories that an agent asked the user to add to a project.

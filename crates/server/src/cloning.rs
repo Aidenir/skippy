@@ -1,6 +1,8 @@
 //! Makes a copy of a repository from its address, with the user's own git and logins.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use anyhow::{Context, Result};
 use skipper_protocol::{
@@ -50,6 +52,26 @@ fn read_address(text: &str) -> Option<(String, String)> {
     is_plain(&name).then_some((address, name))
 }
 
+/// The commands that are being carried out. A repeated one waits for the first one's outcome.
+#[derive(Default)]
+pub struct Cloning(Mutex<HashMap<(DeviceId, CommandId), Weak<Turn>>>);
+
+type Turn = tokio::sync::Mutex<()>;
+
+impl Cloning {
+    fn of(&self, device: &DeviceId, id: &CommandId) -> Arc<Turn> {
+        let mut running = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        running.retain(|_, one| one.strong_count() > 0);
+        let key = (device.clone(), id.clone());
+        if let Some(one) = running.get(&key).and_then(Weak::upgrade) {
+            return one;
+        }
+        let one = Arc::default();
+        running.insert(key, Arc::downgrade(&one));
+        one
+    }
+}
+
 impl Server {
     /// Finishes even if the app hangs up. If the server is killed, the app sends the command
     /// again, and nothing half done is in its way.
@@ -59,6 +81,9 @@ impl Server {
         id: &CommandId,
         command: &CloneRepository,
     ) -> Result<CommandOutcome> {
+        // The app sends the command again after a lost connection, while the first one runs.
+        let running = self.cloning.of(device, id);
+        let _turn = running.lock().await;
         let (is_paired, earlier) = self
             .store
             .read(|tx| Ok((tx.is_paired(device)?, tx.earlier_outcome(device, id)?)))?;

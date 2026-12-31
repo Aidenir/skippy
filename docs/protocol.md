@@ -86,7 +86,7 @@ A repository can have a setup command, which prepares each new worktree. A file 
 
 `cloneRepository` copies a repository to the server and answers with its new folder, which can take minutes. `addRepository` or `createProject` then takes that folder.
 
-A worktree with something that would get lost is `kept`, with a message that says what. To remove it anyway, `removeWorktree` repeats that message in `discard`, so that the user only loses what they saw.
+A worktree with something that would get lost is `kept`, with a message that says what. To remove it anyway, `removeWorktree` repeats its `snapshot` in `discard`. Any later change gives another snapshot, so that the user only loses what they saw. Without a snapshot, the worktree cannot be removed from the app.
 
 A `WebPage` is something that an agent or a terminal started and that a browser can open.
 

@@ -13,6 +13,7 @@ use tracing::{error, info};
 
 use crate::agent_events::Session;
 use crate::changes::ReadChanges;
+use crate::cloning::Cloning;
 use crate::driver::{Driver, Drivers, Phase};
 use crate::github;
 use crate::holder::{FromHolder, HolderFiles, ToHolder};
@@ -35,6 +36,7 @@ pub struct Server {
     pub dir: DataDir,
     pub drivers: Drivers,
     pub versions: Arc<AgentVersions>,
+    pub cloning: Cloning,
     pub holders: Holders,
     pub runners: Runners,
     pub options: KnownOptions,

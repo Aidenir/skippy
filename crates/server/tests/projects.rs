@@ -16,6 +16,7 @@ use tokio::net::UnixStream;
 
 struct Setting {
     server: TestServer,
+    device: common::TestDevice,
     client: Client,
     project: ProjectId,
     chat: ChatId,
@@ -34,6 +35,7 @@ async fn begin(repositories: &[&str]) -> Setting {
     let (project, chat) = client.create_project("fake", folders).await;
     Setting {
         server,
+        device,
         client,
         project,
         chat,
@@ -352,6 +354,20 @@ async fn files_are_read_only_from_the_folder_that_skipper_made() {
     assert!(matches!(found, QueryOutcome::File(FileContent::Text(_))));
 }
 
+/// Waits until the worktree is kept with something else to lose than before.
+async fn kept_after(
+    set: &mut Setting,
+    id: &WorktreeId,
+    before: Option<&KeptWorktree>,
+) -> KeptWorktree {
+    let find = |app: &App| match &app.worktrees[id].state {
+        WorktreeState::Kept(kept) if Some(kept) != before => Some(kept.clone()),
+        _ => None,
+    };
+    set.client.until(|app| find(app).is_some()).await;
+    find(&set.client.app).unwrap()
+}
+
 #[tokio::test]
 async fn an_unpushed_commit_keeps_its_worktree() {
     let mut set = begin(&["website"]).await;
@@ -368,31 +384,35 @@ async fn an_unpushed_commit_keeps_its_worktree() {
         discard: None,
     };
     set.client.command(Command::RemoveWorktree(remove)).await;
-    let expected = |message: &str| {
-        WorktreeState::Kept(KeptWorktree {
-            message: message.into(),
-        })
-    };
-    let first = "It has 1 commit that is not pushed.";
-    set.client.worktree_in(&task, expected(first)).await;
+    let first = kept_after(&mut set, &worktree.id, None).await;
+    assert_eq!(first.message, "It has 1 commit that is not pushed.");
 
     // The user agrees to lose that, but there is more by now.
-    let discard = |message: &str| {
+    let discard = |seen: &KeptWorktree| {
         Command::RemoveWorktree(RemoveWorktree {
             worktree_id: worktree.id.clone(),
-            discard: Some(message.into()),
+            discard: seen.snapshot.clone(),
         })
     };
     std::fs::write(folder.join("form.html"), "<form>").unwrap();
-    let outcome = set.client.command(discard(first)).await;
+    let outcome = set.client.command(discard(&first)).await;
     assert_eq!(outcome, CommandOutcome::Done);
-    let both = "It has 1 changed file that is not committed and 1 commit that is not pushed.";
-    set.client.worktree_in(&task, expected(both)).await;
+    let both = kept_after(&mut set, &worktree.id, Some(&first)).await;
+    let message = "It has 1 changed file that is not committed and 1 commit that is not pushed.";
+    assert_eq!(both.message, message);
     assert!(folder.join("form.html").exists());
-    let outdated = set.client.command(discard(first)).await;
+    let outdated = set.client.command(discard(&first)).await;
     assert!(matches!(outdated, CommandOutcome::Failed(_)));
 
-    let outcome = set.client.command(discard(both)).await;
+    // Other work in the same file counts too, although the message stays the same.
+    std::fs::write(folder.join("form.html"), "<form>!").unwrap();
+    let outcome = set.client.command(discard(&both)).await;
+    assert_eq!(outcome, CommandOutcome::Done);
+    let newest = kept_after(&mut set, &worktree.id, Some(&both)).await;
+    assert_eq!(newest.message, message);
+    assert!(folder.join("form.html").exists());
+
+    let outcome = set.client.command(discard(&newest)).await;
     assert_eq!(outcome, CommandOutcome::Done);
     set.client.worktree_in(&task, WorktreeState::Removed).await;
     assert!(!folder.exists());
@@ -1393,6 +1413,30 @@ async fn clones_a_repository_from_its_address() {
         work.canonicalize().unwrap().join("api")
     );
     assert!(work.join("api/README.md").exists());
+
+    // Sent again after a lost connection, while the first one still runs.
+    let other = work.join("other");
+    std::fs::create_dir(&other).unwrap();
+    let call = ClientMessage::Command(CommandCall {
+        id: CommandId("clone".into()),
+        command: Command::CloneRepository(CloneRepository {
+            address: "example/api".into(),
+            parent: Some(other.display().to_string()),
+        }),
+    });
+    let mut second = set.server.connect(&set.device, App::default()).await;
+    set.client.wire.send(&call).await;
+    second.wire.send(&call).await;
+    for client in [&mut set.client, &mut second] {
+        let id = CommandId("clone".into());
+        client.until(|app| app.results.contains_key(&id)).await;
+        let outcome = &client.app.results[&id];
+        assert!(
+            matches!(outcome, CommandOutcome::RepositoryCloned(_)),
+            "{outcome:?}"
+        );
+    }
+    std::fs::remove_dir_all(&other).unwrap();
 
     std::fs::write(work.join("api/README.md"), "mine").unwrap();
     for address in ["example/api", "example/missing", "file:///etc"] {
