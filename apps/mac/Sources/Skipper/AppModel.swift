@@ -344,11 +344,12 @@ final class AppModel {
 
     /// Returns what went wrong, if anything.
     func createChat(
-        on session: ServerSession, agentId: AgentId, folder: String?, message: String
+        on session: ServerSession, agentId: AgentId, settings: ChatSettings?, folder: String?,
+        message: String
     ) async -> String? {
         let create = CreateChat(
             agentId: agentId, folder: folder, title: nil, projectId: nil, taskId: nil,
-            settings: nil)
+            settings: settings)
         switch await session.perform(.createChat(create)) {
         case .chatCreated(let created):
             destinations[session.server.id] = .chat(created.chatId)
@@ -361,13 +362,20 @@ final class AppModel {
 
     // MARK: Projects
 
-    /// Returns what went wrong, if anything.
+    /// Returns what went wrong, if anything. The settings are for the project's own chat.
     func createProject(
-        _ create: CreateProject, on session: ServerSession, message: String
+        _ create: CreateProject, settings: ChatSettings?, on session: ServerSession, message: String
     ) async -> String? {
         switch await session.perform(.createProject(create)) {
         case .projectCreated(let created):
             destinations[session.server.id] = .chat(created.chatId)
+            // Before the message, so that the first answer already uses them.
+            if let settings {
+                let edit = EditChatSettings(chatId: created.chatId, settings: settings)
+                if case .failed(let failure) = await session.perform(.editChatSettings(edit)) {
+                    alert = failure.message
+                }
+            }
             if !message.isEmpty { session.sendMessage(message, to: created.chatId) }
             return nil
         case .failed(let failure): return failure.message
