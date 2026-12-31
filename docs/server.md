@@ -99,6 +99,8 @@ The server asks Claude and Codex how much of the user's plan is used up, and sho
 
 When a limit that covers everything is reached, Skipper starts nothing with that agent that the user did not just ask for, and asks whether to wait or to go on. Tasks that agents want to start meanwhile wait, and start by themselves when the limit resets or the user goes on. Work that is already running goes on, and so do the user's own messages and the tasks they start. Going on counts until the limit resets, so the next limit pauses again.
 
+The user can also allow going past the limit for good, in a chat, a task, a project or everywhere. Work that comes from there goes on without a question, and the rest still pauses. Once the user takes that back, the pause counts again.
+
 Claude Code marks this question as experimental. If it stops working after an update, the last known limits stay, with the time they were read.
 
 ### Switching agents

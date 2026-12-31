@@ -11,10 +11,10 @@ use std::time::Duration;
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use skipper_protocol::{
-    AskedFirst, AutomaticFix, Chat, ChatStatus, CheckStatus, Decision, DecisionId, DecisionKind,
-    DecisionState, Delivery, FailedCheck, FixProblem, FixState, FixedComment, ItemContent, ItemId,
-    MergeBlocker, PullRequest, PullRequestDetails, PullRequestId, PullRequestState, QuestionOption,
-    Quote, ReviewComment, Sender, Timestamp,
+    AnswerPlace, AskedFirst, AutomaticFix, Chat, ChatStatus, CheckStatus, Decision, DecisionId,
+    DecisionKind, DecisionState, Delivery, FailedCheck, FixProblem, FixState, FixedComment,
+    ItemContent, ItemId, MergeBlocker, PullRequest, PullRequestDetails, PullRequestId,
+    PullRequestState, QuestionOption, Quote, ReviewComment, Sender, Timestamp,
 };
 use tracing::error;
 
@@ -337,7 +337,10 @@ impl Fixing<'_> {
         let problems = todo.problems();
         let (state, problems) = if !problems.is_empty() {
             let is_free = self.chat.status == ChatStatus::Idle
-                && self.tx.may_start_automatic_work(&self.chat.agent_id)?;
+                && self.tx.may_start_automatic_work(
+                    &self.chat.agent_id,
+                    &AnswerPlace::Chat(self.chat.id.clone()),
+                )?;
             if is_free {
                 self.send(&todo)?;
             }
