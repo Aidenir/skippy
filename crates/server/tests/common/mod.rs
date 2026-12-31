@@ -235,15 +235,37 @@ impl TestServer {
         server
     }
 
-    /// A Mac keeps the Linear key in the Keychain, which it looks for in the home folder.
-    /// Without one it asks the user, and waits.
     fn home(&self) -> std::path::PathBuf {
-        let needs_keychain = cfg!(target_os = "macos") && self.linear_url.is_some();
-        let has_real_logins = self.github.as_ref().is_some_and(|github| github.is_real);
-        if needs_keychain || has_real_logins {
+        if self.github.as_ref().is_some_and(|github| github.is_real) {
             return std::env::home_dir().unwrap();
         }
         self.folder.path().join("home")
+    }
+
+    /// A Mac keeps the Linear key in the Keychain, which it looks for in the home folder.
+    /// Without one it asks the user, and waits.
+    fn create_keychain(&self) {
+        let folder = self.home().join("Library/Keychains");
+        if folder.exists() {
+            return;
+        }
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(self.home().join("Library/Preferences")).unwrap();
+        let keychain = folder.join("login.keychain-db");
+        for options in [
+            &["create-keychain", "-p", "test"][..],
+            &["default-keychain", "-s"],
+            &["unlock-keychain", "-p", "test"],
+            // Otherwise it locks again after a while.
+            &["set-keychain-settings"],
+        ] {
+            let status = Program::new("security")
+                .args(options)
+                .arg(&keychain)
+                .env("HOME", self.home())
+                .status();
+            assert!(status.unwrap().success(), "{options:?}");
+        }
     }
 
     pub fn data_dir(&self) -> std::path::PathBuf {
@@ -283,6 +305,9 @@ impl TestServer {
         self.keep_logins_apart(&mut program);
         if let Some(url) = &self.linear_url {
             program.args(["--linear-url", url]);
+            if cfg!(target_os = "macos") {
+                self.create_keychain();
+            }
         }
         if let Some(github) = &self.github {
             program.args(github.options);
