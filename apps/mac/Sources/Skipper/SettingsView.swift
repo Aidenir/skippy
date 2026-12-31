@@ -355,33 +355,36 @@ private struct ServerUpdate: View {
     @State private var isAsking = false
     /// The version that ran when the update began. It is over once another one answers.
     @State private var updating: String?
+    /// The server answered again after its restart.
+    @State private var isBack = false
     @State private var failure: String?
-
-    private var isUpdating: Bool {
-        updating != nil && (updating == session.serverVersion || session.status != .online)
-    }
 
     var body: some View {
         HStack(spacing: 8) {
             Button(isAsking ? "Looking for an update…" : "Update the server") { update() }
                 .buttonStyle(SecondaryButton())
                 .disabled(isAsking || session.status != .online)
-            if isUpdating {
-                Text("Restarting with the new version. Agents work on during that.")
-                    .foregroundStyle(Theme.muted)
-            } else if updating != nil {
-                Text("Updated.").foregroundStyle(Theme.muted)
-            } else if let failure {
-                Text(failure).foregroundStyle(Theme.muted)
-            }
+            if let note { Text(note).foregroundStyle(Theme.muted) }
         }
         .font(.system(size: 13))
         .fixedSize(horizontal: false, vertical: true)
+        .onChange(of: session.status) {
+            if updating != nil, session.status == .online { isBack = true }
+        }
+    }
+
+    private var note: String? {
+        guard let updating else { return failure }
+        if session.status == .online, session.serverVersion != updating { return "Updated." }
+        // The server puts the old version back when the new one does not start.
+        return isBack
+            ? "The new version did not start, so the old one is back. The server’s log says why."
+            : "Restarting with the new version. Agents work on during that."
     }
 
     private func update() {
         let version = session.serverVersion
-        (isAsking, updating, failure) = (true, nil, nil)
+        (isAsking, updating, isBack, failure) = (true, nil, false, nil)
         Task {
             // Such as that there is nothing newer.
             switch await session.perform(.updateServer) {
