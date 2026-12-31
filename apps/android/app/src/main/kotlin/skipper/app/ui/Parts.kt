@@ -38,8 +38,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -182,12 +184,17 @@ fun Field(
     val state = remember { TextFieldState(text) }
     val known by rememberUpdatedState(text)
     val report by rememberUpdatedState(onChange)
+    var last by remember { mutableStateOf(text) }
     LaunchedEffect(state) {
-        snapshotFlow { state.text.toString() }.collect { if (it != known) report(it) }
+        snapshotFlow { state.text.toString() }.collect {
+            last = it
+            if (it != known) report(it)
+        }
     }
     LaunchedEffect(text) {
-        // Emptied from outside, such as after sending. Any other text comes from the field itself.
-        if (text.isEmpty()) state.clearText()
+        // Emptied from outside, such as after sending. Any other text comes from the field itself, and
+        // so does this if the user removed it. They can be typing again by now.
+        if (text.isEmpty() && last.isNotEmpty()) state.clearText()
     }
     BasicTextField(
         state, modifier.semantics { contentDescription = hint },

@@ -59,6 +59,15 @@ def tap(words: str, exact: bool = True) -> None:
     shell(f"input tap {(left + right) // 2} {(top + bottom) // 2}")
 
 
+def wait_for_focus() -> None:
+    """Keys that come before the keyboard is ready are lost, which nobody types fast enough for."""
+    for _ in range(20):
+        if any(node.get("focused") == "true" and node.get("class") == "android.widget.EditText" for node in nodes()):
+            return time.sleep(1)
+        time.sleep(1)
+    sys.exit("No field has the focus.")
+
+
 def main() -> None:
     folder = tempfile.mkdtemp(prefix="skipper-")
     program = [str(programs / "skipper-server"), "--data-dir", folder]
@@ -80,7 +89,9 @@ def main() -> None:
         tap("Chats")
         tap("New chat")
         tap("What should be done?")
+        wait_for_focus()
         shell("input text 'count%s40'")
+        find("count 40")
         shell("input keyevent KEYCODE_BACK")
         find("Start folder")
         tap("/", exact=False)
