@@ -42,7 +42,26 @@ private struct MessagesView: View {
     let chat: Chat
     let holder: ChatTimeline
 
+    @Environment(AppModel.self) private var model
+    @State private var openFolds: Set<ItemId> = []
+
     var body: some View {
+        ScrollViewReader { scroll in
+            messages.environment(\.openFolds, openFolds).task(id: model.revealed) {
+                guard let revealed = model.revealed, revealed.chatId == chat.id else { return }
+                let isLoaded = await session.load(back: revealed.position, in: chat.id)
+                openFolds = Set(holder.timeline?.parents(of: revealed.itemId) ?? [])
+                defer { openFolds = [] }
+                // The new rows need a moment to get their places.
+                try? await Task.sleep(for: .milliseconds(100))
+                if Task.isCancelled { return }
+                if isLoaded { scroll.scrollTo(revealed.itemId, anchor: .center) }
+                model.revealed = nil
+            }
+        }
+    }
+
+    private var messages: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 loading

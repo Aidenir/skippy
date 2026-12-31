@@ -206,6 +206,20 @@ extension Timeline {
         return rows
     }
 
+    /// The subagents that an item is inside of, from the inside out. The last one may not be
+    /// loaded.
+    public func parents(of itemId: ItemId) -> [ItemId] {
+        var parents: [ItemId] = []
+        var current = itemId
+        while let parent = items.first(where: { $0.id == current })?.parentId,
+            !parents.contains(parent)
+        {
+            parents.append(parent)
+            current = parent
+        }
+        return parents
+    }
+
     /// The main agent's current to-do list.
     public var plan: Plan? {
         for item in items.reversed() where item.parentId == nil {

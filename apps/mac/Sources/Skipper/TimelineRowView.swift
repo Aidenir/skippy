@@ -16,14 +16,14 @@ struct TimelineRowView: View, Equatable {
                 if message.complete { CopyButton(text: message.text) }
             }
         case .activity(let items): ActivityView(items: items)
-        case .subagent(_, let subagent, let rows):
+        case .subagent(let item, let subagent, let rows):
             Fold(
-                title: subagent.title, symbol: "person.2", status: subagent.status
+                title: subagent.title, symbol: "person.2", status: subagent.status, id: item.id
             ) {
                 ForEach(rows) { TimelineRowView(row: $0) }
             }
-        case .earlierSubagent(_, let rows):
-            Fold(title: "A subagent that started earlier", symbol: "person.2") {
+        case .earlierSubagent(let id, let rows):
+            Fold(title: "A subagent that started earlier", symbol: "person.2", id: id) {
                 ForEach(rows) { TimelineRowView(row: $0) }
             }
         case .shell(_, let shell):
@@ -183,8 +183,11 @@ struct Fold<Content: View>: View {
     let title: String
     let symbol: String
     var status: WorkStatus?
+    /// Lets it be opened from outside, through `openFolds`.
+    var id: ItemId?
     @ViewBuilder let content: Content
     @State private var isOpen = false
+    @Environment(\.openFolds) private var openFolds
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -214,6 +217,9 @@ struct Fold<Content: View>: View {
                     }
                     .padding(.leading, 8)
             }
+        }
+        .onChange(of: id.map { openFolds.contains($0) } ?? false, initial: true) { _, isWanted in
+            if isWanted { isOpen = true }
         }
     }
 
@@ -370,4 +376,9 @@ struct CodeView: View {
         }
         .onHover { isHovered = $0 }
     }
+}
+
+extension EnvironmentValues {
+    /// The folds around a message that is about to be shown.
+    @Entry var openFolds: Set<ItemId> = []
 }
