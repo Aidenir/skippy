@@ -267,7 +267,7 @@ impl SignedIn {
             server_name: name.unwrap_or_default(),
             server_version: env!("CARGO_PKG_VERSION").to_owned(),
             log_id,
-            agents: server.drivers.agents(),
+            agents: server.versions.fill_in(server.drivers.agents()),
         });
         self.connection.send(&welcome).await
     }
@@ -355,6 +355,26 @@ impl SignedIn {
                     }
                 };
                 ServerMessage::CommandResult(CommandResult { id, outcome })
+            });
+            return Ok(Ok(()));
+        }
+        if let Command::CloneRepository(clone) = call.command {
+            let device = self.device.clone();
+            let id = call.id;
+            let result = id.clone();
+            // Finished even if the app hangs up.
+            let running =
+                tokio::spawn(async move { server.clone_repository(&device, &id, &clone).await });
+            self.slow.spawn(async move {
+                let outcome = running.await.map_err(Into::into).flatten();
+                let outcome = outcome.unwrap_or_else(|error| {
+                    error!("a command failed: {error:#}");
+                    CommandOutcome::Failed(internal_failure())
+                });
+                ServerMessage::CommandResult(CommandResult {
+                    id: result,
+                    outcome,
+                })
             });
             return Ok(Ok(()));
         }

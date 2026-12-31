@@ -37,6 +37,10 @@ skipper-server uninstall     # stop for good, and keep the data
 
 On a Mac the app does this. On Linux an app can ask for the update too, and then the server runs the same steps itself. The server gets the `PATH` of the user's own shell, so that agents find the same tools. Options for `run` go after `--`, and stay until they are given again.
 
+On a Mac, `awake.rs` runs `caffeinate -i` while an agent works, so that the Mac does not fall asleep by itself. The screen may turn off, and closing the lid still puts it to sleep.
+
+Agents update themselves. `versions.rs` looks every hour which versions are installed, and apps can show when one is not the version that Skipper was tested with.
+
 ## What waits for the user
 
 Agents do not ask for permission, with these exceptions, which count for every chat and for subagents:
@@ -122,7 +126,13 @@ A project has a chat of its own, which plans, and tasks, each with its own agent
 
 An agent asks for a worktree, and the server makes it inside the task's folder, on a new branch from the newest state of the main branch. The user's own checkout is never touched. A task has at most one worktree for each repository.
 
-When the task is done or closed and its agents are quiet, the server removes the worktree. If files are not committed or commits are not pushed, it is `kept` instead, with the reason, and checked again every five minutes. Nothing is ever forced. Files that git ignores do go, and the branch stays in the repository.
+When the task is done or closed and its agents are quiet, the server removes the worktree. If files are not committed or commits are not pushed, it is `kept` instead, with the reason, and checked again every five minutes. Only the user can have it removed anyway, from an app, and only while exactly what they saw would get lost. Files that git ignores do go, and the branch stays in the repository.
+
+### More repositories
+
+A project can use every repository on the machine, but an agent has to ask for one that is not in its project yet. `wider_scope.rs` puts that to the user, unless they have allowed it for good. A yes also counts as trust in that repository. A no holds until the user adds it themselves or allows it.
+
+`cloning.rs` clones with the user's own git, and with the login of `gh` where git has none for GitHub. The new folder only gets its name once it is complete.
 
 ### Changes
 

@@ -118,16 +118,31 @@ public struct AgentAbilities: Codable, Sendable, Equatable {
 	}
 }
 
+/// Most other versions work too, but this one comes first when something is odd.
+public struct AgentVersion: Codable, Sendable, Equatable {
+	public let installed: String
+	/// The one that Skipper was tested with.
+	public let tested: String
+
+	public init(installed: String, tested: String) {
+		self.installed = installed
+		self.tested = tested
+	}
+}
+
 /// A kind of agent this server can run.
 public struct Agent: Codable, Sendable, Equatable {
 	public let id: AgentId
 	public let name: String
 	public let abilities: AgentAbilities
+	/// Missing if it could not be found out.
+	public let version: AgentVersion?
 
-	public init(id: AgentId, name: String, abilities: AgentAbilities) {
+	public init(id: AgentId, name: String, abilities: AgentAbilities, version: AgentVersion?) {
 		self.id = id
 		self.name = name
 		self.abilities = abilities
+		self.version = version
 	}
 }
 
@@ -1174,6 +1189,21 @@ public struct Check: Codable, Sendable, Equatable {
 	}
 }
 
+/// Copies a repository to the server, with the server's own git and logins. This can take
+/// minutes. It is not added to a project yet.
+public struct CloneRepository: Codable, Sendable, Equatable {
+	/// An address with `https://`, `ssh://` or `git@`, or `owner/name` on GitHub.
+	public let address: String
+	/// The folder on the server that the new one is made in. Missing means the start folder, or the
+	/// user's home until that is set.
+	public let parent: String?
+
+	public init(address: String, parent: String?) {
+		self.address = address
+		self.parent = parent
+	}
+}
+
 public enum TaskClosure: String, Codable, Sendable, Equatable {
 	case done
 	case canceled
@@ -1222,6 +1252,7 @@ public enum Command: Codable, Sendable, Equatable {
 	case editProject(EditProject)
 	case addRepository(AddRepository)
 	case removeRepository(RemoveRepository)
+	case cloneRepository(CloneRepository)
 	case trustRepository(TrustRepository)
 	case setRepositorySetup(SetRepositorySetup)
 	case createTask(CreateTask)
@@ -1265,6 +1296,7 @@ public enum Command: Codable, Sendable, Equatable {
 			editProject,
 			addRepository,
 			removeRepository,
+			cloneRepository,
 			trustRepository,
 			setRepositorySetup,
 			createTask,
@@ -1395,6 +1427,11 @@ public enum Command: Codable, Sendable, Equatable {
 			case .removeRepository:
 				if let content = try? container.decode(RemoveRepository.self, forKey: .data) {
 					self = .removeRepository(content)
+					return
+				}
+			case .cloneRepository:
+				if let content = try? container.decode(CloneRepository.self, forKey: .data) {
+					self = .cloneRepository(content)
 					return
 				}
 			case .trustRepository:
@@ -1549,6 +1586,9 @@ public enum Command: Codable, Sendable, Equatable {
 		case .removeRepository(let content):
 			try container.encode(CodingKeys.removeRepository, forKey: .type)
 			try container.encode(content, forKey: .data)
+		case .cloneRepository(let content):
+			try container.encode(CodingKeys.cloneRepository, forKey: .type)
+			try container.encode(content, forKey: .data)
 		case .trustRepository(let content):
 			try container.encode(CodingKeys.trustRepository, forKey: .type)
 			try container.encode(content, forKey: .data)
@@ -1619,6 +1659,7 @@ public enum CommandOutcome: Codable, Sendable, Equatable {
 	case messageSaved(MessageSaved)
 	case projectCreated(ProjectCreated)
 	case repositoryAdded(RepositoryAdded)
+	case repositoryCloned(RepositoryCloned)
 	case taskCreated(TaskCreated)
 	case pullRequestAdded(PullRequestAdded)
 	case terminalOpened(TerminalOpened)
@@ -1633,6 +1674,7 @@ public enum CommandOutcome: Codable, Sendable, Equatable {
 			messageSaved,
 			projectCreated,
 			repositoryAdded,
+			repositoryCloned,
 			taskCreated,
 			pullRequestAdded,
 			terminalOpened,
@@ -1670,6 +1712,11 @@ public enum CommandOutcome: Codable, Sendable, Equatable {
 			case .repositoryAdded:
 				if let content = try? container.decode(RepositoryAdded.self, forKey: .data) {
 					self = .repositoryAdded(content)
+					return
+				}
+			case .repositoryCloned:
+				if let content = try? container.decode(RepositoryCloned.self, forKey: .data) {
+					self = .repositoryCloned(content)
 					return
 				}
 			case .taskCreated:
@@ -1723,6 +1770,9 @@ public enum CommandOutcome: Codable, Sendable, Equatable {
 			try container.encode(content, forKey: .data)
 		case .repositoryAdded(let content):
 			try container.encode(CodingKeys.repositoryAdded, forKey: .type)
+			try container.encode(content, forKey: .data)
+		case .repositoryCloned(let content):
+			try container.encode(CodingKeys.repositoryCloned, forKey: .type)
 			try container.encode(content, forKey: .data)
 		case .taskCreated(let content):
 			try container.encode(CodingKeys.taskCreated, forKey: .type)
@@ -3954,9 +4004,14 @@ public struct RemoveStandingAnswer: Codable, Sendable, Equatable {
 /// pushed is kept instead.
 public struct RemoveWorktree: Codable, Sendable, Equatable {
 	public let worktreeId: WorktreeId
+	/// Removes it although something would get lost: the message of the kept worktree, as the
+	/// user saw it. If more has changed since, the worktree is kept again. Commits stay in the
+	/// repository, on the worktree's branch.
+	public let discard: String?
 
-	public init(worktreeId: WorktreeId) {
+	public init(worktreeId: WorktreeId, discard: String?) {
 		self.worktreeId = worktreeId
+		self.discard = discard
 	}
 }
 
@@ -4023,6 +4078,15 @@ public struct RepositoryAdded: Codable, Sendable, Equatable {
 
 	public init(repositoryId: RepositoryId) {
 		self.repositoryId = repositoryId
+	}
+}
+
+public struct RepositoryCloned: Codable, Sendable, Equatable {
+	/// Where it is, for `AddRepository` or `CreateProject`.
+	public let folder: String
+
+	public init(folder: String) {
+		self.folder = folder
 	}
 }
 

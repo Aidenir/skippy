@@ -545,7 +545,8 @@
       "command": {
         "type": "removeWorktree",
         "data": {
-          "worktreeId": "worktree-1"
+          "worktreeId": "worktree-1",
+          "discard": null
         }
       }
     }
@@ -554,6 +555,32 @@
     "type": "command",
     "data": {
       "id": "command-33",
+      "command": {
+        "type": "removeWorktree",
+        "data": {
+          "worktreeId": "worktree-1",
+          "discard": "It has 1 changed file that is not committed."
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-34",
+      "command": {
+        "type": "cloneRepository",
+        "data": {
+          "address": "example/website",
+          "parent": "/work"
+        }
+      }
+    }
+  },
+  {
+    "type": "command",
+    "data": {
+      "id": "command-35",
       "command": {
         "type": "addPullRequest",
         "data": {
@@ -566,7 +593,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-34",
+      "id": "command-36",
       "command": {
         "type": "mergePullRequest",
         "data": {
@@ -580,7 +607,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-35",
+      "id": "command-37",
       "command": {
         "type": "openTerminal",
         "data": {
@@ -597,7 +624,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-36",
+      "id": "command-38",
       "command": {
         "type": "openTerminal",
         "data": {
@@ -614,7 +641,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-37",
+      "id": "command-39",
       "command": {
         "type": "openTerminal",
         "data": {
@@ -631,7 +658,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-38",
+      "id": "command-40",
       "command": {
         "type": "resizeTerminal",
         "data": {
@@ -645,7 +672,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-39",
+      "id": "command-41",
       "command": {
         "type": "closeTerminal",
         "data": {
@@ -657,7 +684,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-40",
+      "id": "command-42",
       "command": {
         "type": "connectLinear",
         "data": {
@@ -669,7 +696,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-41",
+      "id": "command-43",
       "command": {
         "type": "disconnectLinear"
       }
@@ -678,7 +705,7 @@
   {
     "type": "command",
     "data": {
-      "id": "command-42",
+      "id": "command-44",
       "command": {
         "type": "updateServer"
       }

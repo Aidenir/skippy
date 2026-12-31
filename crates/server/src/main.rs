@@ -10,6 +10,7 @@ use semver::Version;
 use skipper_protocol::{DeviceId, PairingLink};
 use skipper_server::agent_tools;
 use skipper_server::asks_first;
+use skipper_server::awake::{self, keep_awake};
 use skipper_server::background::{self, Service};
 use skipper_server::changes::ReadChanges;
 use skipper_server::claude_driver::{self, ClaudeDriver};
@@ -34,11 +35,12 @@ use skipper_server::runner::{Runners, Server};
 use skipper_server::setup::look_after_setups;
 use skipper_server::store::Store;
 use skipper_server::updater::Updater;
+use skipper_server::versions::{self, AgentVersions};
 use skipper_server::web_pages::look_after_web_pages;
 use skipper_server::worktrees::look_after_worktrees;
 use tokio::net::{TcpListener, UnixListener};
 use tokio::signal::unix::{SignalKind, signal};
-use tracing::{error, info, warn};
+use tracing::{error, info};
 use tracing_subscriber::EnvFilter;
 
 /// A large database can take a while to bring up to date.
@@ -370,6 +372,10 @@ async fn run(
     server.resume_terminals()?;
     tokio::spawn(look_after_data(server.clone()));
     tokio::spawn(plan_limits::watch(server.clone(), reads_plan_limits));
+    if cfg!(target_os = "macos") {
+        let store = server.store.clone();
+        tokio::spawn(async move { keep_awake(store, Path::new(awake::PROGRAM)).await });
+    }
     tokio::spawn(look_after_worktrees(server.clone()));
     tokio::spawn(look_after_setups(server.clone()));
     tokio::spawn(look_after_web_pages(server.clone()));
@@ -433,11 +439,21 @@ async fn prepare(
     } = agents;
     drivers.add(claude.clone());
     drivers.add(codex.clone());
+    let versions = Arc::new(AgentVersions::default());
+    let found = versions.clone();
     tokio::spawn(async move {
-        let version = claude.version().await;
-        check_version("Claude Code", version, claude_driver::TESTED_VERSION);
-        let version = codex.version().await;
-        check_version("Codex", version, codex_driver::TESTED_VERSION);
+        loop {
+            let version = claude.version().await;
+            found.found(
+                "claude",
+                "Claude Code",
+                version,
+                claude_driver::TESTED_VERSION,
+            );
+            let version = codex.version().await;
+            found.found("codex", "Codex", version, codex_driver::TESTED_VERSION);
+            tokio::time::sleep(versions::LOOK_EVERY).await;
+        }
     });
     if let Some(program) = fake {
         let program = program
@@ -457,6 +473,7 @@ async fn prepare(
         store,
         dir,
         drivers,
+        versions,
         holders: Holders {
             program: std::env::current_exe()?,
         },
@@ -474,18 +491,6 @@ fn machine_name() -> String {
     match name.split('.').next() {
         Some(name) if !name.is_empty() => name.to_owned(),
         _ => "Skipper".to_owned(),
-    }
-}
-
-/// Agents update themselves, and the way they are driven can change with it.
-fn check_version(name: &str, version: Result<String>, tested: &str) {
-    match version {
-        Ok(version) if version == tested => info!("found {name} {version}"),
-        Ok(version) => warn!(
-            "found {name} {version}, but Skipper was tested with {tested}. \
-             Most versions work, but look here first if something is odd."
-        ),
-        Err(error) => warn!("{name} could not be started: {error:#}"),
     }
 }
 

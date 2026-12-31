@@ -140,6 +140,16 @@ pub fn definitions(is_quick: bool) -> Value {
             &["repository"],
         ),
         tool(
+            "add_repository",
+            "Asks the user for another repository in this project, if the work turns out to \
+             need one. It has to be on this machine already.",
+            json!({
+                "folder": text("The whole path of its folder."),
+                "reason": text("One sentence for the user on why it is needed."),
+            }),
+            &["folder", "reason"],
+        ),
+        tool(
             "report_progress",
             "Tells the user and the project's chat how this task is going, in one line. \
              Call it when something worth knowing has changed.",
@@ -372,6 +382,13 @@ impl Tx<'_> {
                 given("branch"),
                 dir,
             ),
+            "add_repository" => done(self.repository_for_agent(
+                &caller.project,
+                caller.task.as_ref().map(|task| task.id.clone()),
+                &caller.chat,
+                given("folder").unwrap_or_default(),
+                given("reason").unwrap_or_default(),
+            )?),
             "report_progress" => {
                 let Some(text) = given("text") else {
                     return done(Err("A text is needed.".into()));

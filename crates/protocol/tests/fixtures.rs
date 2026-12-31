@@ -51,6 +51,10 @@ fn agent() -> Agent {
             edit_waiting: true,
             plan_first: true,
         },
+        version: Some(AgentVersion {
+            installed: "1.2.0".into(),
+            tested: "1.1.0".into(),
+        }),
     }
 }
 
@@ -898,6 +902,15 @@ fn client_messages() {
         }),
         Command::RemoveWorktree(RemoveWorktree {
             worktree_id: WorktreeId("worktree-1".into()),
+            discard: None,
+        }),
+        Command::RemoveWorktree(RemoveWorktree {
+            worktree_id: WorktreeId("worktree-1".into()),
+            discard: Some("It has 1 changed file that is not committed.".into()),
+        }),
+        Command::CloneRepository(CloneRepository {
+            address: "example/website".into(),
+            parent: Some("/work".into()),
         }),
         Command::AddPullRequest(AddPullRequest {
             task_id: task_id(),
