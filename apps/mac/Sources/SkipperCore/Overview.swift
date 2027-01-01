@@ -107,6 +107,12 @@ public struct Overview: Sendable, Equatable {
     /// Chats outside projects.
     public var quickChats: [Chat] { chatsByActivity.filter { $0.projectId == nil } }
 
+    /// Also the archived ones.
+    public var allQuickChats: [Chat] {
+        chats.values.filter { $0.projectId == nil }
+            .sorted { ($0.updatedAt, $0.id) > ($1.updatedAt, $1.id) }
+    }
+
     // MARK: Projects
 
     /// Newest activity first, without archived projects.

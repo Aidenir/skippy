@@ -28,6 +28,8 @@ public struct Draft: Equatable, Sendable {
 
     public var text = ""
     public var attachments: [DraftAttachment] = []
+    /// The folders of the repositories that were picked from the list after @.
+    public var pickedRepositories: [String] = []
 
     public init() {}
 
@@ -36,6 +38,23 @@ public struct Draft: Equatable, Sendable {
     /// Waits for the uploads, and for the user to deal with one that failed.
     public var canBeSent: Bool {
         (!message.isEmpty || !attachments.isEmpty) && attachments.allSatisfy { $0.state == .ready }
+    }
+
+    /// The picked ones that the text still names.
+    public var mentionedRepositories: [String] {
+        pickedRepositories.filter { folder in
+            text.ranges(of: "@\(folder)").contains { range in
+                guard let next = text[range.upperBound...].first else { return true }
+                return !next.isLetter && !next.isNumber && next != "-" && next != "_"
+            }
+        }
+    }
+
+    /// Puts back what could not be sent, before anything written since.
+    public mutating func putBack(_ old: Draft) {
+        text = [old.text, text].filter { !$0.isEmpty }.joined(separator: "\n")
+        attachments = old.attachments + attachments
+        pickedRepositories = old.pickedRepositories + pickedRepositories
     }
 }
 

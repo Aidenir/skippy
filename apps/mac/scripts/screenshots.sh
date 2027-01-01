@@ -37,7 +37,10 @@ shoot details-narrow --example --run=toggleFiles --run=toggleChatSidebar
 shoot tasks --example --run=toggleTasks
 shoot needs-you --example --run=showNeedsYou
 shoot new-project --example --run=newProject
+shoot new-project-repository --example --run=newProject "--draft=Move the button in @sh"
 shoot new-chat --example --run=newChat
+shoot repositories --example "--draft=Also look at @"
+shoot all-chats --example --run=showAllChats
 shoot settings --example --run=general
 shoot agent-settings --example --run=agents
 shoot shortcuts --example --run=shortcuts
