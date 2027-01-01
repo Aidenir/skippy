@@ -20,7 +20,7 @@ use crate::driver::{
     AgentEvent, AskOptions, Beginning, Driver, Judge, Launch, Message, ProjectStart, Start,
 };
 use crate::plan_limits::{LimitsAnswer, LimitsQuestion, is_used_up};
-use crate::programs::{find_program, version_output};
+use crate::programs::{find_program, path_with, version_output};
 
 /// The version this driver was written for and is tested with.
 pub const TESTED_VERSION: &str = "2.1.358";
@@ -196,14 +196,18 @@ impl Driver for ClaudeDriver {
         if let Some(project) = &start.project {
             arguments.extend(project_arguments(project));
         }
+        let program = self.program();
         Launch {
-            program: self.program().to_string_lossy().into_owned(),
             arguments,
-            // Skipper tells Claude to continue itself, so that a turn always starts.
-            environment: BTreeMap::from([(
-                "CLAUDE_CODE_RESUME_INTERRUPTED_TURN".to_owned(),
-                "0".to_owned(),
-            )]),
+            environment: BTreeMap::from([
+                ("PATH".to_owned(), path_with(&program)),
+                // Skipper tells Claude to continue itself, so that a turn always starts.
+                (
+                    "CLAUDE_CODE_RESUME_INTERRUPTED_TURN".to_owned(),
+                    "0".to_owned(),
+                ),
+            ]),
+            program: program.to_string_lossy().into_owned(),
             // With a key, Claude would be billed per use instead of on the user's plan.
             // The last one is set when the server was started from within Claude Code.
             without: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDECODE"]
