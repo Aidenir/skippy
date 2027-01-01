@@ -72,7 +72,7 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 - **Paid extra usage.** A notice appears in the chat when Claude goes past the plan's limit and starts to use it. The chat goes on, but automatic work pauses. See "Plan limits".
 - **Versions.** The server warns in its log when Claude Code is not the version Skipper was tested with. That version is in `claude_driver.rs` and in the checks on GitHub, which run it against a stand-in for the model.
 
-`claude` is looked for in `PATH`, `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. `run --claude <path>` picks another one.
+`claude` is looked for in `PATH`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, and then in every Node version that nvm has installed, the newest first. An agent from such a version runs with its own Node. `run --claude <path>` picks another one.
 
 ### Codex
 
