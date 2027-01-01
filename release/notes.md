@@ -1,6 +1,5 @@
-- Fixed: when OpenCode started slowly, a chat could use one of OpenCode's free online models, so messages went to a service you did not choose. This could happen in 0.1.2 and 0.1.3. Skipper now only uses those models in a chat where you pick one. If an older OpenCode chat says that its model is unavailable, pick a model for it.
-- Use Pi as an agent beside Claude, Codex and OpenCode. It needs Pi 1.1.0 or later.
-- Plan first now also works with OpenCode and Pi.
-- The list of OpenCode models is complete, also when OpenCode starts slowly.
-- Skipper is more careful about what you have allowed for good. It asks when your message didn't clearly say so.
-- A quick second click on the terminal button no longer opens an extra terminal.
+- "New trip" and "New chat" open an empty chat. You write the first message in the chat's own message box, and nothing is made before you send it.
+- You no longer choose repositories when a trip starts. Type `@` in a trip's chat to add one when you need it.
+- "All chats" under Quick chats no longer shows the chats of trips.
+- The settings cog is gone from the sidebar. Open Settings from the Skipper menu or with ⌘ and the comma key.
+- Fixed: Skipper did not find Pi, or another agent, when it was installed under a Node version from nvm that is not your default.
