@@ -87,8 +87,8 @@ struct ComposerView: View {
 
     private var start: String {
         guard let chat else {
-            if work.kind == .project, work.ticket != nil { return "Anything to add to the ticket?" }
-            return "What should be done?"
+            if work.kind == .project, work.ticket != nil { return "Add something to the ticket, or just send" }
+            return "Say what should be done"
         }
         return chat.projectId == nil
             ? "Give it some work" : "Ask about the \(ProjectWord.one), or give it new work"
