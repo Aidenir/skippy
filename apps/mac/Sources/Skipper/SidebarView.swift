@@ -13,7 +13,10 @@ struct SidebarView: View {
         VStack(alignment: .leading, spacing: 12) {
             ServerSwitcher(session: session)
             VStack(spacing: 1) {
-                RowButton(action: { AppAction.newProject.run(in: model) }) {
+                RowButton(
+                    isSelected: model.destination == .newWork,
+                    action: { AppAction.newProject.run(in: model) }
+                ) {
                     symbol("plus")
                     Text("New \(ProjectWord.one) or chat")
                 }
@@ -33,14 +36,6 @@ struct SidebarView: View {
             }
             work
             if !session.usage.isEmpty { UsageMeters(usage: session.usage) }
-            Button("Settings", systemImage: "gearshape") { model.openSettings(.general) }
-                .labelStyle(.iconOnly)
-                .buttonStyle(.plain)
-                .font(.system(size: 15))
-                .foregroundStyle(Theme.muted)
-                .frame(width: 28, height: 28)
-                .contentShape(.rect)
-                .help("Settings (⌘,)")
         }
         .font(.system(size: 13))
         .padding(.horizontal, 12)
@@ -69,7 +64,7 @@ struct SidebarView: View {
                 }
                 section("Quick chats") {
                     ForEach(recent(chats), id: \.id) { ChatRow(chat: $0) }
-                    all("All chats", "bubble.left", .allChats, overview.chats.count)
+                    all("All chats", "bubble.left", .allChats, overview.allQuickChats.count)
                 }
             }
         }

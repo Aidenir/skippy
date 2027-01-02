@@ -18,6 +18,19 @@ public func isRepositoryAddress(_ text: String) -> Bool {
 }
 
 extension ServerSession {
+    /// Adds repositories to a project before anything that is sent after this.
+    public func add(
+        repositories folders: [String], to projectId: ProjectId,
+        onFailure: @escaping @MainActor (String) -> Void
+    ) {
+        for folder in folders {
+            let command = Command.addRepository(AddRepository(projectId: projectId, folder: folder))
+            enqueue(CommandCall(id: UUID().uuidString, command: command)) { outcome in
+                if case .failed(let failure) = outcome { onFailure(failure.message) }
+            }
+        }
+    }
+
     /// Copies a repository to the server, which can take minutes, and answers with its folder.
     public func clone(_ address: String) async -> Result<String, SearchFailure> {
         let address = address.trimmingCharacters(in: .whitespacesAndNewlines)

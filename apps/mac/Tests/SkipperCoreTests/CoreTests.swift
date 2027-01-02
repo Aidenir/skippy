@@ -148,6 +148,24 @@ import Testing
     #expect(completion.map { String(text[$0.range]) } == "@or")
 }
 
+@Test func onlyRepositoriesThatTheTextStillNamesCount() {
+    var draft = Draft()
+    draft.pickedRepositories = ["/work/shop", "/work/shop-old", "/work/new"]
+    draft.text = "Move it from @/work/shop-old to @/work/new."
+    #expect(draft.mentionedRepositories == ["/work/shop-old", "/work/new"])
+    draft.text += " See @/work/shop/README.md"
+    #expect(draft.mentionedRepositories == ["/work/shop", "/work/shop-old", "/work/new"])
+
+    var newer = Draft()
+    newer.text = "And more"
+    newer.putBack(draft)
+    #expect(newer.text == draft.text + "\nAnd more")
+    #expect(newer.mentionedRepositories == draft.mentionedRepositories)
+
+    #expect(Completion.text(for: Folder(path: "/work/new", isRepository: true)) == "@/work/new ")
+    #expect(Completion.text(for: Folder(path: "/work", isRepository: false)) == "@/work/")
+}
+
 @Test func tablesAreFoundInText() {
     let text = """
         Before

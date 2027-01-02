@@ -72,7 +72,7 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 - **Paid extra usage.** A notice appears in the chat when Claude goes past the plan's limit and starts to use it. The chat goes on, but automatic work pauses. See "Plan limits".
 - **Versions.** The server warns in its log when Claude Code is not the version Skipper was tested with. That version is in `claude_driver.rs` and in the checks on GitHub, which run it against a stand-in for the model.
 
-`claude` is looked for in `PATH`, `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. `run --claude <path>` picks another one.
+`claude` is looked for in `PATH`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, and then in every Node version that nvm has installed, the newest first. An agent from such a version runs with its own Node. `run --claude <path>` picks another one.
 
 ### Codex
 
@@ -95,7 +95,7 @@ A driver translates between one kind of agent and Skipper. `crates/server/src/dr
 
 ### OpenCode
 
-`opencode` runs the OpenCode that is installed on the machine, as `opencode acp`. It has to be version 2 or later, and an older one is told how to update. OpenCode uses its own logins and settings. Skipper never sees the logins: run `opencode auth login` once in a terminal to choose a service. The keys `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` in the server's environment are not passed on, but a key that the user gave to OpenCode is billed as usual.
+`opencode` runs the OpenCode that is installed on the machine, as `opencode acp`. It has to be version 2.6.7 or later, and the chat says how to update an older one. Older ones ignore settings that Skipper relies on: in 2.0.30 they do not make it ask first when the user's own settings allow everything, and do not keep it off its free online models. `tests/opencode.rs` shows whether a version does all it should. OpenCode uses its own logins and settings. Skipper never sees the logins: run `opencode auth login` once in a terminal to choose a service. The keys `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` in the server's environment are not passed on, but a key that the user gave to OpenCode is billed as usual.
 
 - **Free online models.** OpenCode has some of its own that need no login, and uses one until it knows the user's models, which can take a while after a slow start. What the user says must not go to a service they did not choose. So Skipper turns these models off (`OPENCODE_DISABLE_FREE_MODELS`) in every chat where the user did not pick one, also if one is the usual model in OpenCode's own settings. OpenCode is started again when the user picks one. Check that this still works with each new version, because OpenCode does not document it: `only_a_user_who_picks_a_free_online_model_gets_one` does.
 - **Permissions.** OpenCode asks Skipper before everything it does, also if the user's own settings allow it. See "What waits for the user". It can call the tools of connected servers from a short script, and then it only shows the script. So Skipper reads the script, and asks if it could merge or push, or if it puts the name of a tool together.

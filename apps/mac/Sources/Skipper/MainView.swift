@@ -44,8 +44,6 @@ struct MainView: View {
         }
         .sheet(item: $model.sheet) { sheet in
             switch sheet {
-            case .newProject: NewWorkView(kind: .project)
-            case .newChat: NewWorkView(kind: .chat)
             case .rename(let chat):
                 RenameView(heading: "Rename chat", title: chat.title) {
                     model.perform(.renameChat(RenameChat(chatId: chat.id, title: $0)))
@@ -91,9 +89,10 @@ struct MainView: View {
     private var title: String {
         if model.pairing != nil { return "Skipper" }
         return switch model.destination {
+        case .newWork: model.session.map { model.work(on: $0).kind.heading } ?? "Skipper"
         case .needsYou: "Needs you"
         case .allProjects: "All \(ProjectWord.many)"
-        case .allChats: "All chats"
+        case .allChats: "All quick chats"
         case .tasks: model.project?.name ?? "Tasks"
         case .chat, nil: model.chat.flatMap { model.session?.overview.name(of: $0) } ?? "Skipper"
         }
@@ -156,6 +155,7 @@ struct MainView: View {
 
     @ViewBuilder private func content(_ session: ServerSession) -> some View {
         switch model.destination {
+        case .newWork: NewWorkView(session: session)
         case .needsYou: NeedsYouView(session: session)
         case .allProjects: AllProjectsView(session: session)
         case .allChats: AllChatsView(session: session)

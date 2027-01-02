@@ -7,7 +7,8 @@ import UniformTypeIdentifiers
 /// Where the user writes: the text, what goes with it, and how the agent should work.
 struct ComposerView: View {
     let session: ServerSession
-    let chat: Chat
+    /// Missing for new work, which this message starts.
+    let chat: Chat?
     @Environment(AppModel.self) private var model
     @State private var height: CGFloat = 20
     @State private var options = AgentOptions(models: [], commands: [])
@@ -15,6 +16,7 @@ struct ComposerView: View {
     /// What the user closed the list for. It opens again for another word.
     @State private var closed: Completion?
     @State private var files: [FoundFile] = []
+    @State private var repositories: [Folder] = []
     @State private var highlighted = 0
     @State private var handle = MessageFieldHandle()
     @State private var isChoosingFiles = false
@@ -44,8 +46,14 @@ struct ComposerView: View {
         ) { result in
             if case .success(let urls) = result { _ = attach(urls) }
         }
-        .task(id: "\(chat.id)-\(chat.agentId)-\(session.status == .online)") { await loadOptions() }
+        .task(id: "\(draftId)-\(agentId)-\(session.status == .online)") { await loadOptions() }
         .task(id: completion) { await findFiles() }
+        .task(id: draftId) {
+            guard chat == nil else { return }
+            // The field needs a moment to get into its window.
+            try? await Task.sleep(for: .milliseconds(50))
+            handle.focus()
+        }
         .onChange(of: completion) { highlighted = 0 }
     }
 
@@ -54,7 +62,7 @@ struct ComposerView: View {
             text: Binding {
                 draft.text
             } set: { text in
-                model.changeDraft(in: chat.id) { $0.text = text }
+                model.changeDraft(in: draftId) { $0.text = text }
             }, height: $height, completion: $completion,
             returnStartsLine: model.preferences.returnStartsLine, handle: handle, onSend: send,
             onKey: take, onPaste: take
@@ -72,8 +80,24 @@ struct ComposerView: View {
     }
 
     private var prompt: String {
-        let start = chat.projectId == nil ? "Give it some work" : "Ask about the \(ProjectWord.one), or give it new work"
-        return options.commands.isEmpty ? start : "\(start). Type @ for files, / for commands"
+        let marks = [markedByAt, options.commands.isEmpty ? nil : "/ for commands"]
+            .compactMap(\.self)
+        return marks.isEmpty ? start : "\(start). Type \(marks.joined(separator: ", "))"
+    }
+
+    private var start: String {
+        guard let chat else {
+            if work.kind == .project, work.ticket != nil { return "Add something to the ticket, or just send" }
+            return "Say what should be done"
+        }
+        return chat.projectId == nil
+            ? "Give it some work" : "Ask about the \(ProjectWord.one), or give it new work"
+    }
+
+    private var markedByAt: String? {
+        if offersRepositories { return "@ for repositories" }
+        // The files of new work are not known yet.
+        return chat == nil ? nil : "@ for files"
     }
 
     private var controls: some View {
@@ -85,22 +109,36 @@ struct ComposerView: View {
                     .foregroundStyle(Theme.muted)
                     .help("Attach files. You can also paste them or drop them here.")
             }
-            AgentMenu(session: session, chat: chat).font(.system(size: 13))
-            ModelMenu(agentId: chat.agentId, options: options, settings: chat.settings) { save($0) }
+            Group {
+                if let chat {
+                    AgentMenu(session: session, chat: chat)
+                } else {
+                    NewAgentMenu(session: session, agentId: agentId) { id in
+                        // Each agent has its own models, so a choice does not go along.
+                        options = AgentOptions(models: [], commands: [])
+                        model.changeWork(on: session) {
+                            $0.agentId = id
+                            $0.settings = nil
+                        }
+                    }
+                }
+            }
+            .font(.system(size: 13))
+            ModelMenu(agentId: agentId, options: options, settings: settings) { save($0) }
             if abilities?.planFirst == true {
                 Toggle(
                     "Plan first",
                     isOn: Binding {
-                        chat.settings.planFirst
+                        settings.planFirst
                     } set: {
-                        save(chat.settings.with(planFirst: $0))
+                        save(settings.with(planFirst: $0))
                     }
                 )
                 .toggleStyle(.checkbox)
                 .font(.system(size: 12)).foregroundStyle(Theme.muted)
                 .help("The agent shows a plan and waits for your yes before it changes anything")
             }
-            if let context = chat.context, context.sizeTokens > 0 {
+            if let context = chat?.context, context.sizeTokens > 0 {
                 let share = Double(context.usedTokens) / Double(context.sizeTokens)
                 Text("Memory \(Int((share * 100).rounded()))% full")
                     .font(.system(size: 12)).foregroundStyle(Theme.muted)
@@ -119,29 +157,63 @@ struct ComposerView: View {
         .lineLimit(1)
     }
 
-    private var agent: Agent? { session.agents.first { $0.id == chat.agentId } }
+    private var agent: Agent? { session.agents.first { $0.id == agentId } }
     private var abilities: AgentAbilities? { agent?.abilities }
-    private var draft: Draft { model.drafts[chat.id] ?? Draft() }
+    private var draftId: String { chat?.id ?? model.newWorkId(on: session) }
+    private var draft: Draft { model.drafts[draftId] ?? Draft() }
+    /// Only counts without a chat.
+    private var work: NewWork { model.work(on: session) }
+    private var agentId: AgentId { chat?.agentId ?? model.agentId(for: work, on: session) }
+    private var settings: ChatSettings {
+        chat?.settings ?? work.settings ?? session.defaults(for: agentId)
+    }
+
+    /// The project that a mentioned repository is added to.
+    private var project: Project? {
+        chat.flatMap { chat in
+            session.overview.project(of: chat).flatMap { $0.chatId == chat.id ? $0 : nil }
+        }
+    }
+
+    private var offersRepositories: Bool {
+        chat == nil ? work.kind == .project : project != nil
+    }
 
     private var canSend: Bool {
+        guard chat != nil else { return model.canStartWork(on: session) }
         if case .stopped = session.status { return false }
         return draft.canBeSent
     }
 
     private func send() {
         guard canSend else { return }
+        guard let chat else {
+            Task { await model.startWork(on: session) }
+            return
+        }
+        if let project {
+            let known = session.overview.repositories(of: project).map(\.folder)
+            session.add(
+                repositories: draft.mentionedRepositories.filter { !known.contains($0) },
+                to: project.id
+            ) { model.alert = $0 }
+        }
         session.sendMessage(
             draft.message, attachments: draft.attachments.map(\.attachment), to: chat.id)
-        model.drafts[chat.id] = nil
+        model.drafts[draftId] = nil
     }
 
     private func save(_ settings: ChatSettings) {
-        model.perform(.editChatSettings(EditChatSettings(chatId: chat.id, settings: settings)))
+        if let chat {
+            model.perform(.editChatSettings(EditChatSettings(chatId: chat.id, settings: settings)))
+        } else {
+            model.changeWork(on: session) { $0.settings = settings }
+        }
     }
 
     private func loadOptions() async {
-        guard session.status == .online,
-            case .success(let found) = await session.findOptions(for: chat.agentId, in: chat.id),
+        guard session.status == .online, !agentId.isEmpty,
+            case .success(let found) = await session.findOptions(for: agentId, in: chat?.id),
             !Task.isCancelled
         else { return }
         options = found
@@ -170,13 +242,22 @@ struct ComposerView: View {
         let title: String
         let detail: String
         let text: String
+        /// Goes into the project when the message is sent.
+        var repository: String?
     }
 
     private var matches: [Match] {
         guard let completion, completion != closed else { return [] }
         switch completion.kind {
         case .file:
-            return files.map { file in
+            let folders = repositories.map { folder in
+                Match(
+                    id: folder.path,
+                    symbol: folder.isRepository ? "arrow.triangle.branch" : "folder",
+                    title: folder.name, detail: folder.parent, text: Completion.text(for: folder),
+                    repository: folder.isRepository ? folder.path : nil)
+            }
+            return folders + files.map { file in
                 Match(
                     id: file.path, symbol: file.isFolder ? "folder" : "doc", title: file.path,
                     detail: "", text: Completion.text(for: file))
@@ -236,15 +317,34 @@ struct ComposerView: View {
 
     private func insert(_ match: Match) {
         guard let completion else { return }
+        if let repository = match.repository {
+            model.changeDraft(in: draftId) { draft in
+                if !draft.pickedRepositories.contains(repository) {
+                    draft.pickedRepositories.append(repository)
+                }
+            }
+        }
         handle.replace(completion.range, with: match.text)
         handle.focus()
     }
 
     private func findFiles() async {
-        guard let completion, completion.kind == .file else { return files = [] }
+        guard let completion, completion.kind == .file else {
+            files = []
+            repositories = []
+            return
+        }
         // Waits for a pause in the typing.
         try? await Task.sleep(for: .milliseconds(120))
         if Task.isCancelled { return }
+        if offersRepositories {
+            let found = await session.findFolders(completion.query, repositoriesOnly: true)
+            if Task.isCancelled { return }
+            repositories = (try? found.get()) ?? []
+        } else {
+            repositories = []
+        }
+        guard let chat else { return files = [] }
         let found = await session.findFiles(completion.query, in: chat.id)
         if !Task.isCancelled { files = found }
     }
@@ -256,7 +356,7 @@ struct ComposerView: View {
             HStack(spacing: 8) {
                 ForEach(draft.attachments) { file in
                     AttachmentChip(attachment: file.attachment, state: file.state) {
-                        model.changeDraft(in: chat.id) { draft in
+                        model.changeDraft(in: draftId) { draft in
                             draft.attachments.removeAll { $0.id == file.id }
                         }
                     }
@@ -326,10 +426,10 @@ struct ComposerView: View {
         }
         let file = DraftAttachment(
             name: name, mimeType: type.preferredMIMEType ?? "application/octet-stream", data: data)
-        model.changeDraft(in: chat.id) { $0.attachments.append(file) }
+        model.changeDraft(in: draftId) { $0.attachments.append(file) }
         Task {
             let failure = await session.upload(data, as: file.attachment)
-            model.changeDraft(in: chat.id) { draft in
+            model.changeDraft(in: draftId) { draft in
                 guard let index = draft.attachments.firstIndex(where: { $0.id == file.id })
                 else { return }
                 draft.attachments[index].state = failure.map { .failed($0) } ?? .ready

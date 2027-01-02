@@ -9,14 +9,14 @@ enum Destination: Hashable {
     case chat(ChatId)
     /// Every task of a project.
     case tasks(ProjectId)
+    /// A project or quick chat that begins with its first message.
+    case newWork
     case needsYou
     case allProjects
     case allChats
 }
 
 enum Sheet: Identifiable, Equatable {
-    case newProject
-    case newChat
     case rename(Chat)
     case renameProject(Project)
     case newTask(Project)
@@ -26,8 +26,6 @@ enum Sheet: Identifiable, Equatable {
 
     var id: String {
         switch self {
-        case .newProject: "newProject"
-        case .newChat: "newChat"
         case .rename(let chat): chat.id
         case .renameProject(let project): project.id
         case .newTask(let project): "newTask-\(project.id)"
@@ -85,7 +83,10 @@ final class AppModel {
     @ObservationIgnored private var chatsBeforeTasks: [UUID: ChatId] = [:]
     /// The layouts that files and terminals were hidden from, to put them back in their places.
     @ObservationIgnored var layoutsBeforeHiding: [ChatId: [AppAction: PanelNode]] = [:]
+    /// What is written and not sent, by chat. New work has its own, see `newWorkId`.
     var drafts: [ChatId: Draft] = [:]
+    /// What is chosen on each server for work that has not begun.
+    var newWork: [UUID: NewWork] = [:]
     /// Takes the keyboard as soon as it is on screen.
     var newTerminal: TerminalId?
     /// The chats that wait for the server to open a terminal.
@@ -119,6 +120,12 @@ final class AppModel {
             }
             destinations[selectedServerId] = newValue
         }
+    }
+
+    /// Goes from new work to its chat, unless the user has gone somewhere else meanwhile.
+    func leaveNewWork(for chatId: ChatId, on session: ServerSession) {
+        guard destinations[session.server.id] == .newWork else { return }
+        destinations[session.server.id] = .chat(chatId)
     }
 
     private var firstChat: Destination? {
@@ -196,6 +203,9 @@ final class AppModel {
                 drafts[chat.id] = Draft()
                 drafts[chat.id]?.text = String(argument.dropFirst("--draft=".count))
                 drafts[chat.id]?.attachments = [file]
+            } else if argument.hasPrefix("--draft="), let session {
+                let text = String(argument.dropFirst("--draft=".count))
+                drafts[newWorkId(on: session), default: Draft()].text = text
             }
             guard argument.hasPrefix("--run=") else { continue }
             let name = String(argument.dropFirst("--run=".count))
@@ -366,46 +376,7 @@ final class AppModel {
         change(&drafts[chatId, default: Draft()])
     }
 
-    /// Returns what went wrong, if anything.
-    func createChat(
-        on session: ServerSession, agentId: AgentId, settings: ChatSettings?, folder: String?,
-        message: String
-    ) async -> String? {
-        let create = CreateChat(
-            agentId: agentId, folder: folder, title: nil, projectId: nil, taskId: nil,
-            settings: settings)
-        switch await session.perform(.createChat(create)) {
-        case .chatCreated(let created):
-            destinations[session.server.id] = .chat(created.chatId)
-            if !message.isEmpty { session.sendMessage(message, to: created.chatId) }
-            return nil
-        case .failed(let failure): return failure.message
-        default: return nil
-        }
-    }
-
     // MARK: Projects
-
-    /// Returns what went wrong, if anything. The settings are for the project's own chat.
-    func createProject(
-        _ create: CreateProject, settings: ChatSettings?, on session: ServerSession, message: String
-    ) async -> String? {
-        switch await session.perform(.createProject(create)) {
-        case .projectCreated(let created):
-            destinations[session.server.id] = .chat(created.chatId)
-            // Before the message, so that the first answer already uses them.
-            if let settings {
-                let edit = EditChatSettings(chatId: created.chatId, settings: settings)
-                if case .failed(let failure) = await session.perform(.editChatSettings(edit)) {
-                    alert = failure.message
-                }
-            }
-            if !message.isEmpty { session.sendMessage(message, to: created.chatId) }
-            return nil
-        case .failed(let failure): return failure.message
-        default: return nil
-        }
-    }
 
     /// Returns what went wrong, if anything.
     func createTask(_ create: CreateTask, startsNow: Bool) async -> String? {

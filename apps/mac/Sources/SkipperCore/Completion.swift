@@ -1,6 +1,6 @@
 import SkipperProtocol
 
-/// The word at the cursor that a list can complete: a file after @, or a command after /.
+/// The word at the cursor that a list can complete: a file or repository after @, or a command after /.
 public struct Completion: Equatable, Sendable {
     public enum Kind: Sendable { case file, command }
 
@@ -28,5 +28,10 @@ public struct Completion: Equatable, Sendable {
     /// A folder has no space after it, so that the user can go on inside it.
     public static func text(for file: FoundFile) -> String {
         file.isFolder ? "@\(file.path)/" : "@\(file.path) "
+    }
+
+    /// The whole path, because agents tell repositories with the same name apart by it.
+    public static func text(for folder: Folder) -> String {
+        folder.isRepository ? "@\(folder.path) " : "@\(folder.path)/"
     }
 }

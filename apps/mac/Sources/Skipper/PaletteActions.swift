@@ -7,7 +7,7 @@ extension AppAction {
     var searchWords: [String] {
         switch self {
         case .newProject: ["Create", "Add", "Ticket", "Linear"]
-        case .newChat: ["Create", "Add", "Conversation"]
+        case .newChat: ["Create", "Add", "Conversation", "Quick Chat"]
         case .newTask: ["Create", "Add", "Todo"]
         case .rename: ["Title", "Name", "Edit"]
         case .pin: ["Favorite", "Star", "Keep"]

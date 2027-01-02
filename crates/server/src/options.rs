@@ -109,7 +109,9 @@ async fn ask(driver: &dyn Driver, folder: &std::path::Path) -> Result<AgentOptio
     for name in &ask.launch.without {
         command.env_remove(name);
     }
-    let mut agent = command.spawn().context("the agent could not be started")?;
+    let mut agent = command
+        .spawn()
+        .with_context(|| format!("{} could not be started", ask.launch.program))?;
     let mut input = agent.stdin.take().context("the agent has no input")?;
     input.write_all(ask.input.as_bytes()).await?;
     let output = agent.stdout.take().context("the agent has no output")?;
