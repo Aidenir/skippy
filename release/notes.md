@@ -1,3 +1,4 @@
+- Skipper now needs OpenCode 2.6.7 or later. The protection against free online models that came with 0.1.4 did not work with some older versions, such as 2.0.30. With those, OpenCode could also push or merge without asking you, if your own OpenCode settings allow everything. To update, run `opencode upgrade` in a terminal.
 - "New trip" and "New chat" open an empty chat. You write the first message in the chat's own message box, and nothing is made before you send it.
 - You no longer choose repositories when a trip starts. Type `@` in a trip's chat to add one when you need it.
 - "All chats" under Quick chats no longer shows the chats of trips.
