@@ -112,16 +112,29 @@ fn end(events: &[AgentEvent]) -> Option<TurnEndReason> {
 
 #[test]
 fn an_old_version_is_refused_with_what_to_do() {
+    for (version, upgrade) in [
+        ("1.19.6", "`opencode upgrade --major`"),
+        ("2.0.30", "`opencode upgrade`"),
+        ("2.6.6", "`opencode upgrade`"),
+        ("", "`opencode upgrade --major`"),
+    ] {
+        let mut state = DRIVER.begin(&Start::default()).state;
+        let events = read(&mut state, &[greeting(version, false)]);
+        assert_eq!(DRIVER.phase(&state), Phase::Broken, "{version}");
+        let [AgentEvent::Item { content, .. }] = events.as_slice() else {
+            panic!("expected one notice, got {events:?}");
+        };
+        let ItemContent::Notice(notice) = content else {
+            panic!("expected a notice");
+        };
+        assert!(notice.text.contains(upgrade), "{}", notice.text);
+        // Its answer to the request that came with the greeting changes nothing.
+        let opened = json!({ "id": "open", "result": { "sessionId": "main" } });
+        assert_eq!(read(&mut state, &[opened]), []);
+        assert_eq!(DRIVER.phase(&state), Phase::Broken, "{version}");
+    }
     let mut state = DRIVER.begin(&Start::default()).state;
-    let events = read(&mut state, &[greeting("1.19.6", false)]);
-    assert_eq!(DRIVER.phase(&state), Phase::Broken);
-    let [AgentEvent::Item { content, .. }] = events.as_slice() else {
-        panic!("expected one notice, got {events:?}");
-    };
-    let ItemContent::Notice(notice) = content else {
-        panic!("expected a notice");
-    };
-    assert!(notice.text.contains("opencode upgrade --major"));
+    assert_eq!(read(&mut state, &[greeting("2.6.7", false)]), []);
 }
 
 #[test]

@@ -18,8 +18,10 @@ use crate::programs::{find_program, path_with, version_output};
 /// The version this was written for and is tested with.
 pub const TESTED_VERSION: &str = "2.7.0";
 
-/// Earlier ones ask about less, and in another way.
-const OLDEST_VERSION: Version = Version::new(2, 0, 0);
+/// The oldest version that was tried and passes all tests in `tests/opencode.rs`. Older ones
+/// ignore settings without a word: 2.0.30 pushes without asking if the user's own settings allow
+/// it, and can send a chat to a free online model that nobody picked.
+const OLDEST_VERSION: Version = Version::new(2, 6, 7);
 
 const SUBAGENT: &str = "opencode/child-session";
 
@@ -112,13 +114,18 @@ impl AcpAgent for OpenCode {
     }
 
     fn objection(&self, version: &str) -> Option<String> {
-        let version: Version = version.parse().ok()?;
-        (version < OLDEST_VERSION).then(|| {
-            format!(
-                "Skipper needs OpenCode 2, and this is {version}. Run `opencode upgrade --major` \
-                 in a terminal, and then send your message again."
-            )
-        })
+        let known: Option<Version> = version.parse().ok();
+        let upgrade = match &known {
+            Some(version) if *version >= OLDEST_VERSION => return None,
+            Some(version) if version.major >= 2 => "opencode upgrade",
+            _ => "opencode upgrade --major",
+        };
+        let version = known.map_or_else(|| "an unknown version".to_owned(), |it| it.to_string());
+        Some(format!(
+            "Skipper needs OpenCode {OLDEST_VERSION} or later, and this is {version}. In an older \
+             one Skipper cannot make sure that it asks you first, or that it only uses models you \
+             chose. Run `{upgrade}` in a terminal, and then send your message again."
+        ))
     }
 
     fn needs_restart_for(&self, model: &str, started_with: Option<&str>) -> bool {
