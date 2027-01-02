@@ -267,6 +267,37 @@ fn a_message_that_came_too_late_is_given_again() {
     }
 }
 
+/// Codex can announce a turn before it answers the request for it.
+#[test]
+fn a_turn_is_told_with_its_reason_in_any_order() {
+    let answer = |id: &str| json!({ "id": id, "result": { "turn": { "id": "t1" } } });
+    let taken = |id: Value| {
+        item(
+            false,
+            "main",
+            &json!({ "type": "userMessage", "id": "i", "clientId": id }),
+        )
+    };
+    let cases = [
+        (answer("recover"), TurnStart::Recovery),
+        (answer("message-m1"), TurnStart::Message),
+        (taken("recover".into()), TurnStart::Recovery),
+        (taken("m1".into()), TurnStart::Message),
+        (taken(Value::Null), TurnStart::Agent),
+        (delta("a", "Hi"), TurnStart::Agent),
+        (turn_completed("main", "t1", "completed"), TurnStart::Agent),
+    ];
+    for (line, by) in cases {
+        let mut state = ready();
+        assert_eq!(read(&mut state, &[turn_started("main", "t1")]), []);
+        let events = read(&mut state, &[line]);
+        assert_eq!(events.first(), Some(&AgentEvent::TurnStarted { by }));
+        let events = read(&mut state, &[delta("a", " there")]);
+        let again = |event: &AgentEvent| matches!(event, AgentEvent::TurnStarted { .. });
+        assert!(!events.iter().any(again));
+    }
+}
+
 #[test]
 fn an_interrupt_reaches_subagents_too() {
     let mut state = ready();

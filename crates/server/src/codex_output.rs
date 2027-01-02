@@ -39,6 +39,8 @@ pub struct State {
     /// The running turn of the chat's own thread, and the one before it.
     turn: Option<String>,
     ended_turn: String,
+    /// The running turn began, but nothing has told why yet.
+    is_unexplained: bool,
     /// The turns that Skipper asked for, and why.
     recovery_turn: String,
     message_turn: String,
@@ -113,6 +115,7 @@ pub fn read(saved: &mut Value, line: &str) -> Vec<AgentEvent> {
     };
     let mut state = State::load(saved);
     if !state.broken {
+        state.explain_turn(&message, &mut events);
         state.message(&message, &mut events);
         *saved = state.save();
     }
@@ -369,6 +372,45 @@ impl State {
 
     // Turns
 
+    /// Codex can begin a turn before it answers the request for it. Then that answer or the
+    /// turn's first item tells why it began. Codex begins some turns by itself.
+    fn explain_turn(&mut self, message: &Value, events: &mut Vec<AgentEvent>) {
+        if !self.is_unexplained {
+            return;
+        }
+        let params = &message["params"];
+        let item = &params["item"];
+        let by = match (message["id"].as_str(), message["method"].as_str()) {
+            (Some(id), None) => {
+                let turn = message["result"]["turn"]["id"].as_str();
+                if turn.is_none() || turn != self.turn.as_deref() {
+                    return;
+                }
+                match id {
+                    RECOVER => TurnStart::Recovery,
+                    _ => TurnStart::Message,
+                }
+            }
+            (_, Some(method))
+                if method == "error"
+                    || method.starts_with("item/")
+                    || method.starts_with("turn/") =>
+            {
+                if params["threadId"] != self.thread.as_str() {
+                    return;
+                }
+                match item["clientId"].as_str() {
+                    Some(RECOVER) => TurnStart::Recovery,
+                    Some(_) => TurnStart::Message,
+                    None => TurnStart::Agent,
+                }
+            }
+            _ => return,
+        };
+        self.is_unexplained = false;
+        events.push(AgentEvent::TurnStarted { by });
+    }
+
     fn turn_started(&mut self, thread: &str, turn: String, events: &mut Vec<AgentEvent>) {
         if thread != self.thread {
             self.meet_subagent(thread, None, "", events);
@@ -379,15 +421,16 @@ impl State {
             return;
         }
         let by = if turn == self.recovery_turn {
-            TurnStart::Recovery
+            Some(TurnStart::Recovery)
         } else if turn == self.message_turn {
-            TurnStart::Message
+            Some(TurnStart::Message)
         } else {
-            TurnStart::Agent
+            None
         };
         self.turn = Some(turn);
         self.told_trouble = false;
-        events.push(AgentEvent::TurnStarted { by });
+        self.is_unexplained = by.is_none();
+        events.extend(by.map(|by| AgentEvent::TurnStarted { by }));
     }
 
     fn turn_completed(&mut self, thread: &str, turn: &Value, events: &mut Vec<AgentEvent>) {
