@@ -82,8 +82,8 @@ enum AppAction: String, CaseIterable, Identifiable {
 
     @MainActor func title(in model: AppModel) -> String {
         switch self {
-        case .newProject: "New \(ProjectWord.capitalOne)…"
-        case .newChat: "New Chat…"
+        case .newProject: "New \(ProjectWord.capitalOne)"
+        case .newChat: "New Chat"
         case .newTask: "New Task…"
         case .rename: "Rename \(kind(in: model))…"
         case .pin: "\(isPinned(in: model) ? "Unpin" : "Pin") \(kind(in: model))"
@@ -111,7 +111,7 @@ enum AppAction: String, CaseIterable, Identifiable {
         case .showNeedsYou: "Show Needs You"
         case .toggleTasks: model.showsTasks ? "Hide All Tasks" : "Show All Tasks"
         case .showAllProjects: "Show All \(ProjectWord.capitalMany)"
-        case .showAllChats: "Show All Chats"
+        case .showAllChats: "Show All Quick Chats"
         case .toggleSidebar: model.showsSidebar ? "Hide Sidebar" : "Show Sidebar"
         case .toggleChatSidebar:
             model.showsDetails ? "Hide Chat Details" : "Show Chat Details"
@@ -165,8 +165,8 @@ enum AppAction: String, CaseIterable, Identifiable {
     @MainActor func run(in model: AppModel) {
         guard isEnabled(in: model) else { return }
         switch self {
-        case .newProject: model.sheet = .newProject
-        case .newChat: model.sheet = .newChat
+        case .newProject: model.openNewWork(.project)
+        case .newChat: model.openNewWork(.chat)
         case .newTask: model.sheet = model.project.map { .newTask($0) }
         case .rename:
             model.sheet = model.project.map { .renameProject($0) } ?? model.chat.map { .rename($0) }
@@ -262,7 +262,9 @@ extension AppModel {
     fileprivate func confirmArchive(_ chat: Chat) {
         confirmation = Confirmation(
             title: "Archive “\(chat.name)”?",
-            message: "It leaves the sidebar. You find it again under All chats.",
+            message: chat.projectId == nil
+                ? "It leaves the sidebar. You find it again under All chats."
+                : "It leaves the sidebar. You find it again through its task.",
             button: "Archive"
         ) { [weak self] in
             guard let self else { return }

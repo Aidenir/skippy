@@ -54,6 +54,27 @@ struct AgentMenu: View {
     }
 }
 
+/// The agent that new work starts with.
+struct NewAgentMenu: View {
+    let session: ServerSession
+    let agentId: AgentId
+    let choose: (AgentId) -> Void
+
+    var body: some View {
+        Circle().fill(Theme.agent(agentId)).frame(width: 7, height: 7)
+        Menu(session.name(ofAgent: agentId)) {
+            Picker("Agent", selection: Binding { agentId } set: { choose($0) }) {
+                ForEach(session.agents, id: \.id) { Text($0.name).tag($0.id) }
+            }
+            .pickerStyle(.inline)
+            .labelsHidden()
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .help("Agent")
+    }
+}
+
 /// In the chat: where another agent took over, and what it was told.
 struct AgentSwitchNotice: View {
     let change: AgentSwitch

@@ -73,18 +73,16 @@ struct AllProjectsView: View {
     }
 }
 
+/// Every quick chat. The chats of a project are in the project.
 struct AllChatsView: View {
     let session: ServerSession
     @Environment(AppModel.self) private var model
     @State private var search = ""
 
     private var chats: [Chat] {
-        session.overview.chats.values
-            .filter {
-                search.isEmpty
-                    || session.overview.name(of: $0).localizedStandardContains(search)
-            }
-            .sorted { $0.updatedAt > $1.updatedAt }
+        session.overview.allQuickChats.filter {
+            search.isEmpty || session.overview.name(of: $0).localizedStandardContains(search)
+        }
     }
 
     var body: some View {
@@ -105,8 +103,7 @@ struct AllChatsView: View {
         RowButton(action: { model.destination = .chat(chat.id) }) {
             if let mark = StatusMark(chat.status) { StatusIcon(mark: mark) }
             Text(session.overview.name(of: chat)).lineLimit(1)
-            // The folders of projects are Skipper's own, and say nothing to the user.
-            Text(session.overview.project(of: chat)?.name ?? chat.folder)
+            Text(chat.folder)
                 .foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.head)
             Spacer()
             Age(isArchived: chat.archived, updatedAt: chat.updatedAt)
